@@ -305,6 +305,14 @@ fi
         st = os.stat(bg_script_path)
         os.chmod(bg_script_path, st.st_mode | stat.S_IEXEC)
 
+        # "Focus ES-DE" setting bridge: the generated launch script is bash
+        # and cannot read the JSON config, so it checks for a flag file whose
+        # presence mirrors the saved setting. Reconcile it here as well as on
+        # toggle/startup so the two can never drift apart.
+        from backend.services.esde_focus_service import sync_focus_flag
+
+        focus_flag_path = sync_focus_flag()
+
         vpx_path = config.vpx_standalone_app_path
 
         # We need the binary path to call it directly so bash waits for it to exit
@@ -314,7 +322,7 @@ fi
         else:
             vpx_bin = vpx_path
 
-        linux_focus_logic = """
+        _linux_focus_body = """
 # Bring ES-DE back to the front on Linux after VPX exits.
 # Strategy 1 (preferred): PID-based focus — immune to window title changes.
 # Strategy 2 (fallback): WM_CLASS and title name matching.
@@ -373,12 +381,26 @@ if [ "$_esde_focused" -eq 1 ]; then
 else
     echo "WARNING: Could not restore ES-DE focus. Install wmctrl or xdotool for automatic focus management."
 fi
-""" if is_linux else ""
+"""
+
+        # Only restore focus when the manager's "Focus ES-DE" option is
+        # enabled. The script cannot read the JSON config, so it checks for
+        # the flag file the manager maintains in its support directory.
+        linux_focus_logic = (
+            f"""
+# Restore ES-DE focus after VPX exits — only when "Focus ES-DE" is enabled
+# in VPX Manager (flag file: {focus_flag_path}).
+if [ -f "{focus_flag_path}" ]; then"""
+            + _linux_focus_body
+            + """fi
+"""
+        ) if is_linux else ""
 
         # Focus logic for macOS using osascript
-        macos_focus_logic = """
-# Bring ES-DE back to the front only on macOS
-if [ "$(uname)" = "Darwin" ]; then
+        macos_focus_logic = f"""
+# Bring ES-DE back to the front only on macOS, and only when "Focus ES-DE"
+# is enabled in VPX Manager (flag file: {focus_flag_path}).
+if [ "$(uname)" = "Darwin" ] && [ -f "{focus_flag_path}" ]; then
 osascript <<'EOF'
 tell application "System Events"
     try

@@ -184,9 +184,15 @@ async def lifespan(app: FastAPI):
     from backend.services.backglass.monitor_service import backglass_monitor
     backglass_monitor.start()
 
+    # Start ES-DE Focus Watcher ("Focus ES-DE" menu toggle)
+    from backend.services.esde_focus_service import esde_focus_watcher, sync_focus_flag
+    sync_focus_flag()
+    esde_focus_watcher.start()
+
     yield
-    
-    # Ensure backglass monitor is stopped cleanly on shutdown
+
+    # Ensure monitors are stopped cleanly on shutdown
+    esde_focus_watcher.stop()
     backglass_monitor.stop()
 
 
@@ -361,6 +367,11 @@ if __name__ == "__main__":
                         self.about_item.icon = info_icon_path
                         self.about_item.template = True
 
+                    self.focus_esde_item = rumps.MenuItem("Focus ES-DE", callback=self.toggle_focus_esde)
+                    # Reflect the saved setting as a checkmark
+                    from backend.core.config import config as _cfg
+                    self.focus_esde_item.state = 1 if _cfg.esde_focus_enabled else 0
+
                     self.settings_item = rumps.MenuItem("Settings...", callback=self.open_settings)
                     # Set icon for Settings
                     settings_icon_path = os.path.join(os.path.dirname(__file__), "resources", "settings_gear.png")
@@ -377,10 +388,22 @@ if __name__ == "__main__":
                         None,  # Separator
                         rumps.MenuItem("Open Web Interface", callback=self.open_web_ui),
                         rumps.MenuItem("Open Emulation Station", callback=self.open_es),
+                        self.focus_esde_item,
                         None,  # Separator
                         rumps.MenuItem("Restart", callback=self.restart),
                         rumps.MenuItem("Quit", callback=self.quit_app),
                     ]
+
+                def toggle_focus_esde(self, sender):
+                    from backend.core.config import config, save_config
+                    from backend.services.esde_focus_service import sync_focus_flag
+                    config.esde_focus_enabled = not config.esde_focus_enabled
+                    save_config(config)
+                    sync_focus_flag()
+                    sender.state = 1 if config.esde_focus_enabled else 0
+                    logger.info(
+                        f"Focus ES-DE {'enabled' if config.esde_focus_enabled else 'disabled'}"
+                    )
 
                 def open_web_ui(self, sender):
                     import webbrowser
@@ -554,6 +577,8 @@ if __name__ == "__main__":
                     return True  # Return True to keep the GLib timeout active
 
                 def build_menu():
+                    from backend.core.config import config, save_config
+                    from backend.services.esde_focus_service import sync_focus_flag
                     menu = Gtk.Menu()
                     menu.append(status_item)
                     menu.append(Gtk.SeparatorMenuItem())
@@ -638,6 +663,18 @@ if __name__ == "__main__":
                             show_info("Failed to Launch", f"Could not launch Emulation Station:\n\n{str(e)}")
                     es_item.connect("activate", on_open_es)
                     menu.append(es_item)
+
+                    focus_item = Gtk.CheckMenuItem(label="Focus ES-DE")
+                    focus_item.set_active(bool(config.esde_focus_enabled))
+                    def on_toggle_focus(w):
+                        config.esde_focus_enabled = bool(w.get_active())
+                        save_config(config)
+                        sync_focus_flag()
+                        logger.info(
+                            f"Focus ES-DE {'enabled' if config.esde_focus_enabled else 'disabled'}"
+                        )
+                    focus_item.connect("toggled", on_toggle_focus)
+                    menu.append(focus_item)
                     menu.append(Gtk.SeparatorMenuItem())
 
                     restart_item = Gtk.MenuItem(label="Restart")
@@ -720,10 +757,22 @@ if __name__ == "__main__":
                     return True
 
                 def build_gtk_menu():
+                    from backend.core.config import config, save_config
+                    from backend.services.esde_focus_service import sync_focus_flag
                     menu = Gtk.Menu()
                     menu.append(status_item_fallback)
                     menu.append(Gtk.SeparatorMenuItem())
-                    
+
+                    focus_item = Gtk.CheckMenuItem(label="Focus ES-DE")
+                    focus_item.set_active(bool(config.esde_focus_enabled))
+                    def on_toggle_focus_fallback(w):
+                        config.esde_focus_enabled = bool(w.get_active())
+                        save_config(config)
+                        sync_focus_flag()
+                    focus_item.connect("toggled", on_toggle_focus_fallback)
+                    menu.append(focus_item)
+                    menu.append(Gtk.SeparatorMenuItem())
+
                     quit_item = Gtk.MenuItem(label="Quit")
                     def on_quit_fallback(w):
                         _shutdown_server()

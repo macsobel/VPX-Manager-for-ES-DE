@@ -62,6 +62,7 @@ class SettingsUpdate(BaseModel):
     displays: Optional[list] = None
     dmd_enabled: Optional[bool] = None
     backglass_enabled: Optional[bool] = None
+    esde_focus_enabled: Optional[bool] = None
 
 
 
@@ -99,6 +100,13 @@ async def update_settings(update: SettingsUpdate):
     for key, val in new_config.model_dump().items():
         setattr(config, key, val)
     save_config(new_config)
+
+    # Keep the "Focus ES-DE" flag file (read by the generated ES-DE launch
+    # script) in sync with the saved setting
+    if "esde_focus_enabled" in update_dict:
+        from backend.services.esde_focus_service import sync_focus_flag
+
+        sync_focus_flag()
 
     # Invalidate cache so ScreenScraper auth is re-checked immediately
     from backend.services.screenscraper import clear_quota_cache
