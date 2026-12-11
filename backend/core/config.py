@@ -205,6 +205,9 @@ class AppConfig(BaseModel):
     backglass_enabled: bool = False
     dmd_enabled: bool = True
 
+    # Spike 2 Patch tool: folder scanned for user-supplied DIF files
+    spike_dif_dir: str = ""
+
 
     # Global Displays Setup (Replaces single screen index)
     displays: list = []
@@ -246,6 +249,7 @@ class AppConfig(BaseModel):
         "esde_app_path",
         "esde_media_dir",
         "esde_gamelists_dir",
+        "spike_dif_dir",
         pre=True,
         always=True,
     )

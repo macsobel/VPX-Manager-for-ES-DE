@@ -94,6 +94,29 @@ const ToolsPage = {
                     </div>
                 </div>
 
+                <!-- Spike 2 Patch Card -->
+                <div class="settings-section">
+                    <div class="settings-section-title">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                        </svg>
+                        Spike 2 Patch
+                    </div>
+                    <div class="card">
+                        <div class="card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                Apply community DIF files to your tables to prepare them for the Stern Spike 2 runtime. Originals are never modified; a patched copy is created beside each table.
+                            </p>
+                            <button class="btn btn-primary" onclick="ToolsPage.openSpikePanel()">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                                </svg>
+                                Open Spike 2 Patch
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- NVRAM Management Card -->
                 <div class="settings-section">
                     <div class="settings-section-title">
@@ -217,6 +240,30 @@ const ToolsPage = {
                 <div class="detail-panel-footer" style="padding: 1rem; border-top: 1px solid var(--glass-border); display: flex; justify-content: flex-end; gap: 0.75rem;">
                     <button class="btn btn-secondary" onclick="ToolsPage.closeBackglassPanel()">Cancel</button>
                     <button class="btn btn-primary" id="btn-save-backglass">Save Changes</button>
+                </div>
+            </div>
+
+            <!-- Spike 2 Patch Panel -->
+            <div class="detail-panel" id="spike-panel">
+                <div class="detail-panel-header">
+                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                         <div style="width: 32px; height: 32px; background: rgba(59, 130, 246, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--accent-blue);">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                            </svg>
+                         </div>
+                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">Spike 2 Patch</h3>
+                    </div>
+                    <button class="btn-icon" onclick="ToolsPage.closeSpikePanel()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                </div>
+                <div class="detail-panel-body" id="spike-panel-body">
+                    <div class="spinner-container"><div class="spinner"></div></div>
+                </div>
+                <div class="detail-panel-footer" style="padding: 1rem; border-top: 1px solid var(--glass-border); display: flex; justify-content: flex-end; gap: 0.75rem;">
+                    <button class="btn btn-secondary" onclick="ToolsPage.closeSpikePanel()">Close</button>
+                    <button class="btn btn-primary" id="btn-patch-spike" onclick="ToolsPage.patchSelectedSpike()">Patch Selected</button>
                 </div>
             </div>
         `;
@@ -608,5 +655,423 @@ const ToolsPage = {
         } catch (e) {
             Toast.error('Failed to trigger screen identification');
         }
+    },
+
+    /* ── Spike 2 Patch ─────────────────────────────────────────── */
+
+    spikeTables: [],
+    spikeUnmatchedDifs: [],
+    spikeImages: [],
+
+    spikeBadge(status) {
+        const map = {
+            patched: ['badge-success', 'Patched'],
+            dif_available: ['badge-info', 'DIF available'],
+            mismatch: ['badge-danger', 'Mismatch'],
+            error: ['badge-danger', 'Error'],
+            none: ['badge-neutral', 'No DIF'],
+        };
+        const [cls, label] = map[status] || map.none;
+        return `<span class="badge ${cls}">${label}</span>`;
+    },
+
+    spikeFormatSize(bytes) {
+        if (!bytes) return '0 B';
+        const units = ['B', 'KB', 'MB', 'GB'];
+        let i = 0, n = bytes;
+        while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+        return `${n.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+    },
+
+    openSpikePanel() {
+        const panel = document.getElementById('spike-panel');
+        panel.classList.add('open');
+
+        document.getElementById('btn-save-spike-dif').onclick = () => this.saveSpikeDifDir();
+        document.getElementById('btn-browse-spike-dif').onclick = async (e) => {
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            try {
+                const res = await fetch(`/api/settings/pick-path?prompt=${encodeURIComponent('Select DIF Folder')}&pick_files=false`, { method: 'POST' });
+                const data = await res.json();
+                if (data.path) {
+                    document.getElementById('spike-dif-dir').value = data.path;
+                    this.saveSpikeDifDir();
+                }
+            } catch (err) {
+                Toast.error('Folder picker failed: ' + err.message);
+            } finally {
+                btn.disabled = false;
+            }
+        };
+
+        const bindDropzone = (zoneId, inputId, handler) => {
+            const zone = document.getElementById(zoneId);
+            const input = document.getElementById(inputId);
+            zone.addEventListener('click', () => input.click());
+            zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.style.background = 'rgba(59, 130, 246, 0.1)'; });
+            zone.addEventListener('dragleave', (e) => { e.preventDefault(); zone.style.background = 'rgba(59, 130, 246, 0.02)'; });
+            zone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                zone.style.background = 'rgba(59, 130, 246, 0.02)';
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) handler(e.dataTransfer.files);
+            });
+            input.addEventListener('change', (e) => {
+                if (e.target.files && e.target.files.length > 0) handler(e.target.files);
+                e.target.value = '';
+            });
+        };
+        bindDropzone('spike-dropzone', 'spike-file-input', (files) => this.uploadSpikeDifs(files));
+        bindDropzone('spike-image-dropzone', 'spike-image-input', (files) => this.uploadSpikeImage(files[0]));
+
+        this.loadSpikeTables();
+    },
+
+    closeSpikePanel() {
+        document.getElementById('spike-panel').classList.remove('open');
+    },
+
+    async loadSpikeTables() {
+        try {
+            const res = await fetch('/api/spike/scan');
+            const data = await res.json();
+            this.spikeTables = data.tables || [];
+            this.spikeUnmatchedDifs = data.unmatched_difs || [];
+            this.spikeImages = data.images || [];
+            const dirInput = document.getElementById('spike-dif-dir');
+            if (dirInput) dirInput.value = data.dif_dir || '';
+            const difCount = document.getElementById('spike-dif-count');
+            if (difCount) {
+                const n = (data.difs || []).length;
+                difCount.textContent = `${n} DIF file${n === 1 ? '' : 's'} available (library + folder)`;
+            }
+            this.renderSpikeTableList();
+            this.renderSpikeUnmatched();
+            this.renderSpikeImages();
+        } catch (e) {
+            console.error('Failed to load Spike scan:', e);
+            Toast.error('Failed to load Spike data: ' + e.message);
+        }
+    },
+
+    renderSpikeTableList() {
+        const list = document.getElementById('spike-table-list');
+        const count = document.getElementById('spike-count');
+        if (!list) return;
+
+        count.textContent = `${this.spikeTables.length} table${this.spikeTables.length === 1 ? '' : 's'}`;
+
+        if (this.spikeTables.length === 0) {
+            list.innerHTML = `
+                <div style="text-align: center; padding: 3rem 1rem; color: var(--text-tertiary); font-style: italic; font-size: 0.9rem;">
+                    No tables in your library yet.
+                </div>
+            `;
+            return;
+        }
+
+        list.innerHTML = this.spikeTables.map(t => {
+            const meta = [
+                t.rom_name ? `ROM: ${t.rom_name}` : '',
+                t.author ? `by ${t.author}` : '',
+                t.version ? `v${t.version}` : '',
+            ].filter(Boolean).join(' · ');
+            const readiness = [
+                `Image ${t.has_image ? '✓' : '—'}`,
+                `Table ✓`,
+                `DIF ${t.matched_dif ? '✓' : '—'}`,
+                `Patched ${t.status === 'patched' ? '✓' : '—'}`,
+            ].join('  ·  ');
+            return `
+            <div style="display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.75rem; background: var(--bg-surface); border-radius: 8px; margin-bottom: 0.4rem; border: 1px solid var(--glass-border);">
+                <label style="display: flex; align-items: center; gap: 0.6rem; overflow: hidden; cursor: ${t.matched_dif ? 'pointer' : 'default'}; flex: 1;">
+                    <input type="checkbox" class="spike-table-check" data-table-id="${t.id}" ${t.matched_dif ? '' : 'disabled'}>
+                    <span style="overflow: hidden;">
+                        <span style="display: block; font-size: 0.85rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${t.display_name}</span>
+                        <span style="display: block; font-size: 0.72rem; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${meta || t.filename}</span>
+                        <span style="display: block; font-size: 0.72rem; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${t.matched_dif ? 'DIF: ' + t.matched_dif + (t.match_reasons && t.match_reasons.length ? ' (' + t.match_reasons.join(', ') + ')' : '') : 'No matching DIF'}</span>
+                        <span style="display: block; font-size: 0.72rem; color: var(--text-muted);">${readiness}</span>
+                    </span>
+                </label>
+                <span style="display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0;">
+                    ${this.spikeBadge(t.status)}
+                    ${['patched', 'mismatch', 'error'].includes(t.status) ? `
+                    <button class="btn-icon" style="padding: 4px; color: var(--text-tertiary);" title="Clear Spike prep" onclick="ToolsPage.clearSpike(${t.id})">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>` : ''}
+                </span>
+            </div>`;
+        }).join('');
+    },
+
+    renderSpikeUnmatched() {
+        const section = document.getElementById('spike-unmatched-section');
+        const list = document.getElementById('spike-unmatched-list');
+        if (!section || !list) return;
+
+        if (this.spikeUnmatchedDifs.length === 0) {
+            section.style.display = 'none';
+            return;
+        }
+        section.style.display = 'block';
+        list.innerHTML = this.spikeUnmatchedDifs.map(d => `
+            <div style="display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.75rem; background: var(--bg-surface); border-radius: 8px; margin-bottom: 0.4rem; border: 1px solid var(--glass-border);">
+                <div style="display: flex; align-items: center; gap: 0.6rem; overflow: hidden;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                        <polyline points="14 2 14 8 20 8"></polyline>
+                    </svg>
+                    <span style="font-size: 0.85rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${d.name}</span>
+                    <span class="badge badge-neutral">${d.source === 'library' ? 'Library' : 'Folder'}</span>
+                </div>
+                ${d.source === 'library' ? `
+                <button class="btn-icon" style="padding: 4px; color: var(--text-tertiary);" title="Remove from DIF library" onclick="ToolsPage.deleteSpikeDif('${d.name.replace(/'/g, "\\'")}')">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>` : ''}
+            </div>
+        `).join('');
+    },
+
+    renderSpikeImages() {
+        const section = document.getElementById('spike-images-section');
+        const list = document.getElementById('spike-images-list');
+        if (!section || !list) return;
+
+        if (this.spikeImages.length === 0) {
+            section.style.display = 'none';
+            return;
+        }
+        section.style.display = 'block';
+
+        const gameOptions = this.spikeTables
+            .filter(t => t.rom_name)
+            .map(t => ({ rom: t.rom_name, label: `${t.display_name} (${t.rom_name})` }));
+
+        list.innerHTML = this.spikeImages.map((img, idx) => {
+            const current = img.rom_name || img.suggested_rom_name || '';
+            const hint = img.rom_name ? 'Assigned' : (img.suggested_rom_name ? 'Suggested from filename — confirm or correct' : 'Unassigned — pick the game');
+            const options = gameOptions.map(g =>
+                `<option value="${g.rom}" ${g.rom === current ? 'selected' : ''}>${g.label}</option>`
+            ).join('');
+            return `
+            <div style="padding: 0.6rem 0.75rem; background: var(--bg-surface); border-radius: 8px; margin-bottom: 0.4rem; border: 1px solid var(--glass-border);">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;">
+                    <span style="font-size: 0.85rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${img.name}</span>
+                    <span style="display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0;">
+                        <span class="badge badge-neutral">${this.spikeFormatSize(img.size)}</span>
+                        <button class="btn-icon" style="padding: 4px; color: var(--text-tertiary);" title="Delete image" onclick="ToolsPage.deleteSpikeImage('${img.name.replace(/'/g, "\\'")}')">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                        </button>
+                    </span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem;">
+                    <select id="spike-image-game-${idx}" class="input-field" style="flex: 1;">
+                        <option value="">— Select game —</option>
+                        ${options}
+                    </select>
+                    <button class="btn btn-secondary" style="flex-shrink: 0;" onclick="ToolsPage.assignSpikeImage(${idx})">Save</button>
+                </div>
+                <div style="font-size: 0.72rem; color: var(--text-tertiary); margin-top: 3px;">${hint}</div>
+            </div>`;
+        }).join('');
+    },
+
+    async uploadSpikeDifs(files) {
+        const progress = document.getElementById('spike-upload-progress');
+        const progressText = document.getElementById('spike-progress-text');
+        progress.style.display = 'block';
+        progressText.textContent = `Importing ${files.length} file${files.length === 1 ? '' : 's'}...`;
+        try {
+            const formData = new FormData();
+            for (const f of files) formData.append('files', f);
+            const res = await fetch('/api/spike/difs/upload', { method: 'POST', body: formData });
+            const data = await res.json();
+            if (data.success) {
+                Toast.success(`Added ${data.added.length} DIF file${data.added.length === 1 ? '' : 's'} to the library`);
+            }
+            (data.errors || []).forEach(err => Toast.error(err));
+            this.loadSpikeTables();
+        } catch (e) {
+            Toast.error('DIF import failed: ' + e.message);
+        } finally {
+            progress.style.display = 'none';
+        }
+    },
+
+    async uploadSpikeImage(file) {
+        if (!file) return;
+        const progress = document.getElementById('spike-upload-progress');
+        const progressText = document.getElementById('spike-progress-text');
+        progress.style.display = 'block';
+        progressText.textContent = `Importing image ${file.name} (${this.spikeFormatSize(file.size)})... this can take a while for large images.`;
+        try {
+            const formData = new FormData();
+            formData.append('file', file);
+            const res = await fetch('/api/spike/images/upload', { method: 'POST', body: formData });
+            const data = await res.json();
+            if (data.success) {
+                Toast.success(`Imported image ${data.name}`);
+                this.loadSpikeTables();
+            } else {
+                Toast.error('Image import failed: ' + (data.error || 'unknown error'));
+            }
+        } catch (e) {
+            Toast.error('Image import failed: ' + e.message);
+        } finally {
+            progress.style.display = 'none';
+        }
+    },
+
+    async assignSpikeImage(idx) {
+        const img = this.spikeImages[idx];
+        const select = document.getElementById(`spike-image-game-${idx}`);
+        const rom = select ? select.value : '';
+        if (!rom) {
+            Toast.error('Pick a game for this image first.');
+            return;
+        }
+        const table = this.spikeTables.find(t => t.rom_name === rom);
+        try {
+            const res = await fetch('/api/spike/images/assign', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ image_name: img.name, rom_name: rom, display_name: table ? table.display_name : '' })
+            });
+            const data = await res.json();
+            if (data.success) {
+                Toast.success(`Assigned ${img.name} to ${table ? table.display_name : rom}`);
+                this.loadSpikeTables();
+            } else {
+                Toast.error('Failed to save assignment');
+            }
+        } catch (e) {
+            Toast.error('Error saving assignment: ' + e.message);
+        }
+    },
+
+    async deleteSpikeImage(filename) {
+        Modal.confirm('Delete Spike image', `Delete <strong>${filename}</strong> from the Spike images library? This removes the image file itself.`, async () => {
+            try {
+                const res = await fetch(`/api/spike/images/${encodeURIComponent(filename)}`, { method: 'DELETE' });
+                const data = await res.json();
+                if (data.success) {
+                    Toast.success(`Deleted ${filename}`);
+                    this.loadSpikeTables();
+                } else {
+                    Toast.error('Failed to delete: ' + (data.error || 'unknown error'));
+                }
+            } catch (e) {
+                Toast.error('Error deleting image: ' + e.message);
+            }
+        });
+    },
+
+    async deleteSpikeDif(filename) {
+        Modal.confirm('Remove DIF file', `Remove <strong>${filename}</strong> from the DIF library?`, async () => {
+            try {
+                const res = await fetch(`/api/spike/difs/${encodeURIComponent(filename)}`, { method: 'DELETE' });
+                const data = await res.json();
+                if (data.success) {
+                    Toast.success(`Removed ${filename}`);
+                    this.loadSpikeTables();
+                } else {
+                    Toast.error('Failed to remove: ' + (data.error || 'unknown error'));
+                }
+            } catch (e) {
+                Toast.error('Error removing DIF: ' + e.message);
+            }
+        });
+    },
+
+    async saveSpikeDifDir() {
+        const dir = document.getElementById('spike-dif-dir').value.trim();
+        try {
+            const res = await fetch('/api/spike/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ dif_dir: dir })
+            });
+            const data = await res.json();
+            if (data.success) {
+                Toast.success('DIF folder saved');
+                this.loadSpikeTables();
+            } else {
+                Toast.error('Failed to save DIF folder');
+            }
+        } catch (e) {
+            Toast.error('Error saving DIF folder: ' + e.message);
+        }
+    },
+
+    async patchSelectedSpike() {
+        const checks = [...document.querySelectorAll('.spike-table-check:checked')];
+        if (checks.length === 0) {
+            Toast.error('Select at least one table with a matching DIF.');
+            return;
+        }
+        const items = checks.map(c => ({ table_id: parseInt(c.dataset.tableId) }));
+
+        Modal.confirm(
+            'Patch tables for Spike 2?',
+            `The patcher cannot verify that a DIF belongs to a table release; matches are made from the ROM name and table name/version shown in the list, so check them before continuing.<br><br>` +
+            `${items.length} table${items.length === 1 ? '' : 's'} will be patched. A new <strong>[Spike2]</strong> copy is created for each and validated afterwards; original files are never modified.`,
+            async () => {
+                const btn = document.getElementById('btn-patch-spike');
+                const resultsBox = document.getElementById('spike-results');
+                btn.disabled = true;
+                btn.innerHTML = '<div class="spinner" style="width: 14px; height: 14px;"></div> Patching...';
+                try {
+                    const res = await fetch('/api/spike/patch', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ items, confirm_unverified: true })
+                    });
+                    const data = await res.json();
+                    const lines = [];
+                    let ok = 0;
+                    for (const r of data.results || []) {
+                        const label = r.display_name || `Table ${r.table_id}`;
+                        if (r.success) {
+                            ok++;
+                            lines.push(`✓ ${label}: ${r.status === 'already_patched' ? 'already patched' : 'patched'}`);
+                        } else {
+                            lines.push(`✗ ${label}: ${r.error || r.status}`);
+                        }
+                        if (r.log && r.log.length) lines.push(r.log.map(l => '    ' + l).join('\n'));
+                    }
+                    resultsBox.style.display = 'block';
+                    resultsBox.textContent = lines.join('\n');
+                    if (ok > 0) Toast.success(`Patched ${ok} table${ok === 1 ? '' : 's'}`);
+                    if (ok < items.length) Toast.error(`${items.length - ok} table${items.length - ok === 1 ? '' : 's'} could not be patched; see details in the panel.`);
+                    this.loadSpikeTables();
+                } catch (e) {
+                    Toast.error('Patch failed: ' + e.message);
+                } finally {
+                    btn.disabled = false;
+                    btn.innerHTML = 'Patch Selected';
+                }
+            }
+        );
+    },
+
+    async clearSpike(tableId) {
+        Modal.confirm('Clear Spike prep', 'Delete this table\'s patched <strong>[Spike2]</strong> copy and reset its Spike status? The original table file is not affected.', async () => {
+            try {
+                const res = await fetch('/api/spike/clear', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ table_id: tableId })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    Toast.success('Spike prep cleared');
+                    this.loadSpikeTables();
+                } else {
+                    Toast.error('Failed to clear: ' + (data.error || 'unknown error'));
+                }
+            } catch (e) {
+                Toast.error('Error clearing Spike prep: ' + e.message);
+            }
+        });
     }
 };

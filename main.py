@@ -65,6 +65,7 @@ from backend.routers import (
     updates,
     backglass,
     puppack,
+    spike,
     displays,
     snapshots,
     vpx_snapshots,
@@ -212,6 +213,7 @@ app.include_router(ini_manager.router)
 app.include_router(updates.router)
 app.include_router(backglass.router)
 app.include_router(puppack.router)
+app.include_router(spike.router)
 app.include_router(displays.router)
 app.include_router(snapshots.router)
 app.include_router(vpx_snapshots.router)

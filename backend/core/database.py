@@ -70,6 +70,13 @@ CREATE TABLE IF NOT EXISTS tables (
     has_manual INTEGER DEFAULT 0,
     mtime INTEGER DEFAULT 0,
     players TEXT DEFAULT '1',
+    spike_status TEXT DEFAULT '',
+    spike_dif_path TEXT DEFAULT '',
+    spike_source_sha256 TEXT DEFAULT '',
+    spike_source_size INTEGER DEFAULT 0,
+    spike_patched_path TEXT DEFAULT '',
+    spike_patched_sha256 TEXT DEFAULT '',
+    spike_updated_at TEXT DEFAULT '',
     UNIQUE(filename)
 );
 
@@ -175,6 +182,22 @@ async def init_db():
         if "has_music" not in columns:
             await db.execute(
                 "ALTER TABLE tables ADD COLUMN has_music INTEGER DEFAULT 0"
+            )
+        for spike_col in (
+            "spike_status",
+            "spike_dif_path",
+            "spike_source_sha256",
+            "spike_patched_path",
+            "spike_patched_sha256",
+            "spike_updated_at",
+        ):
+            if spike_col not in columns:
+                await db.execute(
+                    f"ALTER TABLE tables ADD COLUMN {spike_col} TEXT DEFAULT ''"
+                )
+        if "spike_source_size" not in columns:
+            await db.execute(
+                "ALTER TABLE tables ADD COLUMN spike_source_size INTEGER DEFAULT 0"
             )
         try:
             await db.execute("ALTER TABLE tables ADD COLUMN theme TEXT DEFAULT ''")
@@ -398,6 +421,45 @@ async def get_table(table_id: int) -> dict | None:
         return _format_table_row(row)
     finally:
         await db.close()
+
+
+async def update_spike_state(
+    table_id: int,
+    status: str,
+    dif_path: str = "",
+    source_sha256: str = "",
+    source_size: int = 0,
+    patched_path: str = "",
+    patched_sha256: str = "",
+) -> None:
+    """Record the Spike 2 patch state for one table."""
+    db = await get_db()
+    try:
+        await db.execute(
+            """UPDATE tables SET spike_status = ?, spike_dif_path = ?,
+               spike_source_sha256 = ?, spike_source_size = ?,
+               spike_patched_path = ?, spike_patched_sha256 = ?,
+               spike_updated_at = ?
+               WHERE id = ?""",
+            (
+                status,
+                dif_path,
+                source_sha256,
+                source_size,
+                patched_path,
+                patched_sha256,
+                datetime.now().isoformat(timespec="seconds"),
+                table_id,
+            ),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def clear_spike_state(table_id: int) -> None:
+    """Reset a table's Spike 2 patch state to blank."""
+    await update_spike_state(table_id, "")
 
 
 async def get_table_by_filename(filename: str) -> dict | None:
