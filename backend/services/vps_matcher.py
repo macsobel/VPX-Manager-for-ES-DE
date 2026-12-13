@@ -382,13 +382,13 @@ class VPSMatcher:
     def is_usable_altcolor(self, ac: dict) -> bool:
         """
         Identify if an AltColor file is in a supported format.
-        Supported: .cromc, .pal, .vni, .crz, or Serum (implies .crz/.cromc).
+        Supported: .cromc, .pal, .vni, or Serum (implies .cromc).
         """
         # We search across filename, type, comment, and folder fields
         text_to_search = f"{ac.get('fileName', '')} {ac.get('type', '')} {ac.get('comment', '')} {ac.get('folder', '')}".lower()
         
         # Look for supported extensions or keywords
-        supported_tokens = [".cromc", ".pal", ".vni", ".crz", ".pac", ".vpp", ".serum", "serum", "pin2dmd"]
+        supported_tokens = [".cromc", ".pal", ".vni", ".pac", ".vpp", ".serum", "serum", "pin2dmd"]
         if any(token in text_to_search for token in supported_tokens):
             return True
 
