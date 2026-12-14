@@ -24,6 +24,11 @@ from backend.services.pac_service import (
     mask_key,
     scan_tables,
 )
+from backend.services.spike_service import (
+    convert_table,
+    place_set,
+    table_spike_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -864,3 +869,57 @@ async def convert_pac_files(req: PacConvertRequest):
     results = convert_rows(config.expanded_tables_dir, config.pac_key, req.ids or [])
     converted = sum(1 for r in results if r.get("success"))
     return {"success": True, "results": results, "converted": converted}
+
+
+# ── Spike / VPMU Logic ──────────────────────────────────────────────
+# Recognizes Stern Spike 2 ROM sets and SD-card images in a table's
+# folders, reports whether the table is wired for the VPMU plugin (or
+# convertible with a vendored vpmu-patcher map), places built sets into
+# pinmame/roms, and runs conversions. Building a set from an SD image
+# is VPMU.app's job, not this backend's — see spike_service.
+
+
+class SpikePlaceSetRequest(BaseModel):
+    table_id: int
+    filename: str
+
+
+class SpikeConvertRequest(BaseModel):
+    table_id: int
+
+
+async def _spike_table_folder(table_id: int):
+    """Resolve a table_id to its folder, the tables.py way."""
+    import backend.core.database as db
+
+    table = await db.get_table(table_id)
+    if not table or not table.get("folder_path"):
+        return None
+    return Path(table["folder_path"])
+
+
+@router.get("/spike/status/{table_id}")
+async def get_spike_status(table_id: int):
+    """Spike/VPMU status for one table (wiring, required set, files)."""
+    folder = await _spike_table_folder(table_id)
+    if folder is None:
+        return {"success": False, "error": "Table not found"}
+    return {"success": True, **table_spike_status(folder)}
+
+
+@router.post("/spike/place-set")
+async def place_spike_set(req: SpikePlaceSetRequest):
+    """Move a built set zip from the table folder into pinmame/roms."""
+    folder = await _spike_table_folder(req.table_id)
+    if folder is None:
+        return {"success": False, "error": "Table not found"}
+    return place_set(folder, req.filename)
+
+
+@router.post("/spike/convert")
+async def convert_spike_table(req: SpikeConvertRequest):
+    """Convert the table with the vendored vpmu-patcher (writes a copy)."""
+    folder = await _spike_table_folder(req.table_id)
+    if folder is None:
+        return {"success": False, "error": "Table not found"}
+    return convert_table(folder)

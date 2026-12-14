@@ -495,6 +495,7 @@ const UploadPage = {
             slot.classList.remove('has-file');
             if (hint) hint.style.display = '';
         }
+        if (slotId === 'rom') this._updateRomSternNote();
         this._updateImportButton();
     },
 
@@ -1095,13 +1096,15 @@ const UploadPage = {
 
                 // Trigger a table scan refresh
                 fetch('/api/tables/scan', { method: 'POST' }).catch(() => { });
-                setTimeout(() => {
+                setTimeout(async () => {
                     overlay.style.display = 'none';
                     const hasPupPack = this._state.puppackFile && (!Array.isArray(this._state.puppackFile) || this._state.puppackFile.length > 0);
                     if (hasPupPack && tableId) {
                         this._showPupPackPrompt(tableId, name);
                     } else if (this._hasStagedPac()) {
                         this._showPacPrompt(name);
+                    } else if (tableId && await this._showSpikePromptIfRelevant(tableId, name)) {
+                        // Spike prompt shown (it resets the form itself)
                     } else {
                         this._resetState();
                     }
@@ -1157,6 +1160,221 @@ const UploadPage = {
         } else {
             sessionStorage.setItem('vpx_open_tool', 'pac2vni');
             window.location.hash = '#tools';
+        }
+    },
+
+    /* ── Stern Spike / VPMU ─────────────────────────── */
+
+    // Stern Spike game-code packages look like
+    // "godzilla_pro-1_31_0.Release.sdcard.raw.zip": game words (with an
+    // edition word such as pro/premium/le), a dash, then the version with
+    // underscores. Returns {game, edition, version, isSdImage} or null.
+    _parseSternSpikeFilename(filename) {
+        if (!filename) return null;
+        const name = String(filename).split(/[\\/]/).pop().trim();
+        const isSdImage = /\.sdcard\.raw\.zip$/i.test(name);
+        const m = name.match(/^([a-z0-9]+(?:_[a-z0-9]+)*)-(\d+(?:_\d+)+)(?:[.\-_].*)?\.zip$/i);
+        if (!m && !isSdImage) return null;
+
+        const gamePart = m ? m[1] : name.replace(/\.sdcard\.raw\.zip$/i, '').replace(/-\d+(?:_\d+)+.*$/, '');
+        const words = gamePart.split('_').filter(Boolean);
+        const editions = { pro: 'Pro', premium: 'Premium', le: 'LE', limited: 'Limited' };
+        let edition = '';
+        if (words.length > 1 && editions[words[words.length - 1].toLowerCase()]) {
+            edition = editions[words.pop().toLowerCase()];
+        }
+        const game = words.map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+        return {
+            game,
+            edition,
+            version: m ? m[2].replace(/_/g, '.') : '',
+            isSdImage,
+        };
+    },
+
+    // Immediate feedback when a Stern Spike package lands in the ROM slot.
+    _updateRomSternNote() {
+        const status = document.getElementById('status-rom');
+        if (!status) return;
+        const files = Array.isArray(this._state.romFiles) ? this._state.romFiles : [];
+        const hit = files
+            .map(f => ({ file: f, stern: this._parseSternSpikeFilename(f && f.name) }))
+            .find(x => x.stern);
+        if (!hit) return;
+
+        const { game, edition, version } = hit.stern;
+        const label = [game, edition].filter(Boolean).join(' ');
+        const note = document.createElement('div');
+        note.id = 'stern-note-rom';
+        note.style.cssText = 'margin-top: var(--space-sm); display: flex; align-items: flex-start; gap: var(--space-sm); border: 1px dashed var(--accent-emerald); padding: var(--space-sm) var(--space-md); border-radius: var(--radius-md); background: rgba(16, 185, 129, 0.05); font-size: 0.82rem; line-height: 1.45; text-align: left;';
+        note.innerHTML = `<span style="color: var(--accent-emerald); font-weight: 700; white-space: nowrap;">⚡ Stern Spike</span><span style="color: var(--text-secondary);">Recognized as Stern Spike game code${label ? ` for <strong style="color: var(--text-primary);">${this._esc(label)}</strong>` : ''}${version ? `, version <strong style="color: var(--text-primary);">${this._esc(version)}</strong>` : ''}. After import, VPX Manager will check this table's VPMU set and wiring.</span>`;
+        status.appendChild(note);
+        Toast.success(`Stern Spike game code recognized: ${label || hit.file.name}${version ? ' ' + version : ''}`);
+    },
+
+    _spikeVersionLabel(file) {
+        if (!file || !file.version) return '';
+        const v = String(file.version);
+        return /^\d+(_\d+)+$/.test(v) ? v.replace(/_/g, '.') : v;
+    },
+
+    _spikeGameFile(status) {
+        const files = (status && status.spike_files) || [];
+        return files.find(f => f && f.game) || null;
+    },
+
+    _spikeGameLabel(status) {
+        const f = this._spikeGameFile(status);
+        if (!f) return '';
+        return [f.game, f.edition].filter(Boolean).join(' ');
+    },
+
+    _spikeWiringText(status) {
+        const script = (status && status.script) || {};
+        if (script.wiring === 'wired') return 'Already wired for VPMU';
+        if (script.wiring === 'convertible') return `Conversion available${script.map_title ? ` (${script.map_title})` : ''}`;
+        if (script.wiring === 'unsupported') return 'Not supported for VPMU conversion';
+        return script.wiring || 'Unknown';
+    },
+
+    _spikeSetText(status) {
+        if (!status) return '';
+        const setName = status.required_set || 'set';
+        if (status.set_status === 'present') return `Set ${setName} in place`;
+        if (status.set_status === 'needs_build') return status.message || `Set ${setName} still needs building in VPMU.app`;
+        if (status.set_status === 'missing') return `Set ${setName} missing`;
+        return status.message || status.set_status || '';
+    },
+
+    // The one primary action for a status, if any: place an unplaced set
+    // first, otherwise offer conversion when the set is in place.
+    _spikeActionFor(status) {
+        if (!status || !status.relevant) return null;
+        const files = status.spike_files || [];
+        // A set zip that is not in pinmame/roms yet (the backend reports a
+        // `location` per file; contract-only responses have no location and
+        // every set zip counts). Prefer the one matching the required set.
+        const setZips = files.filter(f => f && f.kind === 'set_zip' && (!f.location || f.location !== 'pinmame/roms'));
+        const setFile = setZips.find(f => status.required_set && f.matched_set === status.required_set)
+            || setZips.find(f => f.matched_set)
+            || (setZips.length && setZips.every(f => !('matched_set' in f)) ? setZips[0] : null);
+        const alreadyPlaced = status.set_status === 'present' && setFile && setFile.matched_set === status.required_set;
+        if (setFile && !alreadyPlaced) {
+            return { type: 'place-set', filename: setFile.filename, label: 'Place set in pinmame/roms' };
+        }
+        const wiring = status.script && status.script.wiring;
+        if (wiring === 'convertible' && status.set_status === 'present') {
+            return { type: 'convert', label: 'Convert table for VPMU' };
+        }
+        return null;
+    },
+
+    _spikeStatusHtml(status) {
+        const gameLabel = this._spikeGameLabel(status);
+        const gameFile = this._spikeGameFile(status);
+        const version = gameFile ? this._spikeVersionLabel(gameFile) : '';
+        const script = status.script || {};
+        const action = this._spikeActionFor(status);
+        const files = status.spike_files || [];
+        const row = (label, value) => `
+            <div style="display: flex; gap: var(--space-md); font-size: 0.88rem; line-height: 1.5;">
+                <span style="color: var(--text-muted); min-width: 92px; flex-shrink: 0;">${label}</span>
+                <span style="color: var(--text-primary);">${value}</span>
+            </div>`;
+        return `
+            <div style="display: grid; gap: var(--space-xs); margin-bottom: var(--space-md);">
+                ${gameLabel ? row('Game', `<strong>${this._esc(gameLabel)}</strong>${version ? ` <span style="color: var(--text-muted);">· game code ${this._esc(version)}</span>` : ''}`) : ''}
+                ${script.c_game_name ? row('Script', `<code>${this._esc(script.c_game_name)}</code>`) : ''}
+                ${status.required_set ? row('Required set', `<code>${this._esc(status.required_set)}</code>`) : ''}
+                ${status.set_status ? row('Set status', this._esc(this._spikeSetText(status))) : ''}
+                ${row('Wiring', this._esc(this._spikeWiringText(status)))}
+            </div>
+            ${files.length ? `<div style="font-size: 0.78rem; color: var(--text-muted); line-height: 1.5; margin-bottom: var(--space-md);">${files.map(f => `<div>${this._esc(f.filename || '')}${f.kind ? ` <span style="color: var(--text-tertiary);">(${this._esc(f.kind)})</span>` : ''}</div>`).join('')}</div>` : ''}
+            ${action && action.type === 'convert' ? `<p style="margin-bottom: var(--space-md); color: var(--text-secondary); line-height: 1.5; font-size: 0.88rem;">Your original table is kept as-is — conversion creates a separate <strong>(VPMU)</strong> copy wired for VPMU.</p>` : ''}
+        `;
+    },
+
+    async _fetchSpikeStatus(tableId) {
+        if (!tableId) return null;
+        try {
+            const data = await apiFetch(`/api/tools/spike/status/${tableId}`);
+            // Backend reports lookup failures as {success: false, error} with a 200
+            if (!data || data.success === false) return null;
+            return data;
+        } catch (e) {
+            return null;
+        }
+    },
+
+    async _showSpikePromptIfRelevant(tableId, tableName, fromEdit = false) {
+        const status = await this._fetchSpikeStatus(tableId);
+        if (!status || !status.relevant) return false;
+        this._showSpikePrompt(tableId, tableName, status, fromEdit);
+        return true;
+    },
+
+    _showSpikePrompt(tableId, tableName, status, fromEdit = false) {
+        const action = this._spikeActionFor(status);
+        Modal.show(`
+            <h3 class="modal-title">Stern Spike / VPMU</h3>
+            <p style="margin-bottom: 1.5rem; color: var(--text-secondary); line-height: 1.5;"><strong>${this._esc(tableName)}</strong> uses a Stern Spike script, so it can run through VPMU with the right game-code set in place.</p>
+            ${this._spikeStatusHtml(status)}
+            <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end;">
+                <button class="btn btn-secondary" onclick="Modal.hide(); window.location.hash='#tables';">Done</button>
+                ${action ? `<button class="btn btn-primary" id="btn-spike-action">${action.label}</button>` : ''}
+            </div>
+        `);
+        if (!fromEdit) this._resetState();
+        const btn = document.getElementById('btn-spike-action');
+        if (btn && action) {
+            btn.onclick = () => this._runSpikeAction(tableId, action, tableName, fromEdit);
+        }
+    },
+
+    async _runSpikeAction(tableId, action, tableName, fromEdit = false) {
+        const btn = document.getElementById('btn-spike-action');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<div class="spinner" style="width: 14px; height: 14px; display: inline-block;"></div> Working...';
+        }
+        try {
+            const url = action.type === 'place-set' ? '/api/tools/spike/place-set' : '/api/tools/spike/convert';
+            const payload = action.type === 'place-set'
+                ? { table_id: tableId, filename: action.filename }
+                : { table_id: tableId };
+            const data = await apiFetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            if (data && data.already_present) {
+                Toast.info(`${data.filename || action.filename || 'Set'} is already in pinmame/roms — already in place`);
+                const freshStatus = await this._fetchSpikeStatus(tableId);
+                if (freshStatus && freshStatus.relevant) {
+                    this._showSpikePrompt(tableId, tableName, freshStatus, fromEdit);
+                } else {
+                    Modal.hide();
+                    window.location.hash = '#tables';
+                }
+                return;
+            }
+            if (data && data.success === false) throw new Error(data.error || data.message || 'Action failed');
+            Toast.success((data && data.message) || (action.type === 'convert'
+                ? `Converted table for VPMU${data && data.output_file ? `: ${data.output_file}` : ''}`
+                : `Set placed in pinmame/roms${data && data.filename ? `: ${data.filename}` : ''}`));
+            const fresh = await this._fetchSpikeStatus(tableId);
+            if (fresh && fresh.relevant) {
+                this._showSpikePrompt(tableId, tableName, fresh, fromEdit);
+            } else {
+                Modal.hide();
+                window.location.hash = '#tables';
+            }
+        } catch (e) {
+            Toast.error('Spike action failed: ' + e.message);
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = action.label;
+            }
         }
     },
 
@@ -1629,16 +1847,17 @@ const UploadPage = {
 
             // Trigger a table scan refresh
             fetch('/api/tables/scan', { method: 'POST' }).catch(() => { });
-            setTimeout(() => {
+            setTimeout(async () => {
                 overlay.style.display = 'none';
                 const hasPupPack = this._state.puppackFile && (!Array.isArray(this._state.puppackFile) || this._state.puppackFile.length > 0);
+                const tableName = document.querySelector('.page-header .badge-neutral')?.nextSibling?.textContent?.trim() || "this table";
                 if (hasPupPack && tableId) {
                     // Re-use the prompt we made earlier, getting the table name if possible
-                    const tableName = document.querySelector('.page-header .badge-neutral')?.nextSibling?.textContent?.trim() || "this table";
                     this._showPupPackPrompt(tableId, tableName);
                 } else if (this._hasStagedPac()) {
-                    const tableName = document.querySelector('.page-header .badge-neutral')?.nextSibling?.textContent?.trim() || "this table";
                     this._showPacPrompt(tableName, true);
+                } else if (tableId && await this._showSpikePromptIfRelevant(tableId, tableName, true)) {
+                    // Spike prompt shown; its Done button returns to #tables
                 } else {
                     window.location.hash = '#tables';
                 }

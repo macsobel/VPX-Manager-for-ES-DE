@@ -54,6 +54,16 @@ if len(sys.argv) > 1:
         from backend.services.pac import pac2vni
         sys.exit(pac2vni.main())
 
+    if "--vpmu-patcher" in sys.argv:
+        patcher_idx = sys.argv.index("--vpmu-patcher")
+        sys.argv = ["vpmu-patcher"] + sys.argv[patcher_idx + 1:]
+        import backend.services.spike as _spike_pkg
+
+        sys.path.insert(0, os.path.dirname(_spike_pkg.__file__))
+        from vpmu_patcher import cli
+
+        sys.exit(cli.program())
+
 import backend.core.database as db
 from backend.core.config import LOG_FILE, VERSION
 from backend.routers import (
