@@ -205,6 +205,9 @@ class AppConfig(BaseModel):
     backglass_enabled: bool = False
     dmd_enabled: bool = True
 
+    # Pac2VNI Converter (user-supplied Pin2DMD PAC key; encoded in the JSON)
+    pac_key: str = ""
+
 
     # Global Displays Setup (Replaces single screen index)
     displays: list = []
@@ -391,6 +394,10 @@ def load_config() -> AppConfig:
                     user_data["screenscraper_password"]
                 )
 
+            # Decode PAC key if present
+            if "pac_key" in user_data:
+                user_data["pac_key"] = decode_password(user_data["pac_key"])
+
             # Update with user data, filtering for valid fields (ignoring legacy paths)
             valid_user_data = {
                 k: v for k, v in user_data.items() if k in AppConfig.model_fields
@@ -441,6 +448,10 @@ def save_config(cfg: AppConfig) -> None:
             data["screenscraper_password"] = encode_password(
                 data["screenscraper_password"]
             )
+
+        # Security: Encode PAC key the same way
+        if data.get("pac_key"):
+            data["pac_key"] = encode_password(data["pac_key"])
 
         # Security: Never save dev credentials to JSON
         data.pop("screenscraper_devid", None)

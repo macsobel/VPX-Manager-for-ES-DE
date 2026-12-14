@@ -119,6 +119,30 @@ const ToolsPage = {
                     </div>
                 </div>
 
+                <!-- Pac2VNI Converter Card -->
+                <div class="settings-section">
+                    <div class="settings-section-title">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
+                        </svg>
+                        Pac2VNI Converter
+                    </div>
+                    <div class="card">
+                        <div class="card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                Convert Pin2DMD .pac colorizations in your table folders into the pin2dmd.pal + pin2dmd.vni pairs VPX can load.
+                            </p>
+                            <button class="btn btn-primary" onclick="ToolsPage.openPacConverter()">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <polyline points="23 4 23 10 17 10"></polyline>
+                                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                                </svg>
+                                Open Pac2VNI Converter
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- ES-DE Integration Card -->
                 <div class="settings-section">
                     <div class="settings-section-title">
@@ -196,6 +220,24 @@ const ToolsPage = {
                 </div>
             </div>
 
+            <!-- Pac2VNI Converter Detail Panel -->
+            <div class="detail-panel" id="pac-converter-panel">
+                <div class="detail-panel-header">
+                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                         <div style="width: 32px; height: 32px; background: rgba(249, 115, 22, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #f97316;">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
+                            </svg>
+                         </div>
+                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">Pac2VNI Converter</h3>
+                    </div>
+                    <button class="btn-icon" onclick="ToolsPage.closePacConverter()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                </div>
+                <div class="detail-panel-body" id="pac-converter-body"></div>
+            </div>
+
             <!-- Backglass Configuration Panel -->
             <div class="detail-panel" id="backglass-panel">
                 <div class="detail-panel-header">
@@ -222,6 +264,11 @@ const ToolsPage = {
         `;
         this.bindEvents();
         this.loadPatchStats();
+        // Arriving from a .pac upload prompt? Open the converter straight away.
+        if (sessionStorage.getItem('vpx_open_tool') === 'pac2vni') {
+            sessionStorage.removeItem('vpx_open_tool');
+            this.openPacConverter();
+        }
     },
 
     bindEvents() {
@@ -468,6 +515,244 @@ const ToolsPage = {
 
     closeNvramManager() {
         document.getElementById('nvram-manager-panel').classList.remove('open');
+    },
+
+    pacItems: [],
+    pacKeySet: false,
+
+    _pacEsc(text) {
+        return String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    },
+
+    _pacFormatBytes(bytes) {
+        if (!bytes && bytes !== 0) return '';
+        const units = ['B', 'KB', 'MB', 'GB'];
+        let i = 0;
+        let n = bytes;
+        while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+        return `${n.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+    },
+
+    openPacConverter() {
+        const panel = document.getElementById('pac-converter-panel');
+        const body = document.getElementById('pac-converter-body');
+
+        body.innerHTML = `
+            <div style="padding: 0.5rem; height: 100%; display: flex; flex-direction: column;">
+                <p style="margin-bottom: 1rem; line-height: 1.6; color: var(--text-secondary); font-size: 0.92rem;">
+                    VPX can't load Pin2DMD .pac colorizations directly. This tool finds unconverted .pac files in your
+                    tables' <code>pinmame/altcolor/</code> folders and converts them in place to the
+                    <code>pin2dmd.pal</code> + <code>pin2dmd.vni</code> pair VPX uses. Source files are never modified or deleted.
+                </p>
+
+                <!-- Key Section -->
+                <div style="background: var(--bg-surface); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1.5rem;">
+                    <div style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">PAC Key</div>
+                    <div style="display: flex; gap: 0.5rem; align-items: center;">
+                        <input type="password" id="pac-key-input" placeholder="32-character hex key" autocomplete="off"
+                            style="flex: 1; padding: 0.55rem 0.75rem; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.15); color: var(--text-primary); font-size: 0.9rem;">
+                        <button class="btn btn-primary" id="btn-save-pac-key" onclick="ToolsPage.savePacKey()">Save Key</button>
+                    </div>
+                    <div id="pac-key-status" style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.5rem;">Checking…</div>
+                    <div style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.35rem;">
+                        <a href="https://www.vpforums.org/index.php?showtopic=56287" target="_blank" style="color: var(--accent-blue); text-decoration: none;">Where do I find the key?</a>
+                        Windows users: it's the <code>vni.key</code> value in your DmdDevice.ini.
+                    </div>
+                </div>
+
+                <!-- Scan List Section -->
+                <div style="flex: 1; min-height: 0; display: flex; flex-direction: column;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
+                        <span style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Unconverted PAC Files</span>
+                        <span id="pac-count" class="badge" style="background: var(--glass-border); color: var(--text-secondary);">0 files</span>
+                    </div>
+                    <div id="pac-file-list" style="flex: 1; overflow-y: auto; background: rgba(0,0,0,0.1); border-radius: 12px; border: 1px solid var(--glass-border); padding: 0.5rem;">
+                        <div style="text-align: center; padding: 3rem 1rem; color: var(--text-tertiary); font-style: italic; font-size: 0.9rem;">
+                            Scanning…
+                        </div>
+                    </div>
+                </div>
+
+                <div style="display: flex; justify-content: flex-end; margin-top: 1rem;">
+                    <button class="btn btn-primary" id="btn-convert-pacs" onclick="ToolsPage.convertPacs()">
+                        Convert Selected
+                    </button>
+                </div>
+
+                <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1rem; text-align: center;">
+                    Conversion by <a href="https://github.com/KrakenByteKraken/pac2vni" target="_blank" style="color: var(--accent-blue); text-decoration: none;">pac2vni © KrakenByte</a> (GPL-3.0)
+                </div>
+            </div>
+        `;
+
+        panel.classList.add('open');
+        this.loadPacKey();
+        this.loadPacScan();
+    },
+
+    closePacConverter() {
+        document.getElementById('pac-converter-panel').classList.remove('open');
+    },
+
+    async loadPacKey() {
+        const status = document.getElementById('pac-key-status');
+        try {
+            const res = await fetch('/api/tools/pac/key');
+            const data = await res.json();
+            this.pacKeySet = !!data.key_set;
+            if (status) {
+                status.textContent = data.key_set
+                    ? `Key saved (${data.key_masked}). Enter a new one only to replace it.`
+                    : 'No key saved yet. Conversion needs your key.';
+            }
+        } catch (e) {
+            if (status) status.textContent = 'Could not check key status.';
+        }
+    },
+
+    async savePacKey() {
+        const input = document.getElementById('pac-key-input');
+        const btn = document.getElementById('btn-save-pac-key');
+        const key = (input.value || '').trim();
+        if (!key) {
+            Toast.error('Paste the 32-character key first.');
+            return;
+        }
+        btn.disabled = true;
+        try {
+            const res = await fetch('/api/tools/pac/key', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ key })
+            });
+            const data = await res.json();
+            if (data.success) {
+                input.value = '';
+                this.pacKeySet = true;
+                Toast.success('PAC key saved.');
+                this.loadPacKey();
+            } else {
+                Toast.error(data.error || 'Failed to save key.');
+            }
+        } catch (e) {
+            Toast.error('Error saving key: ' + e.message);
+        } finally {
+            btn.disabled = false;
+        }
+    },
+
+    async loadPacScan() {
+        try {
+            const res = await fetch('/api/tools/pac/scan');
+            const data = await res.json();
+            this.pacItems = data.items || [];
+            this.renderPacList();
+        } catch (e) {
+            console.error('Failed to scan PAC files:', e);
+        }
+    },
+
+    renderPacList() {
+        const list = document.getElementById('pac-file-list');
+        const count = document.getElementById('pac-count');
+        const btnConvert = document.getElementById('btn-convert-pacs');
+        if (!list) return;
+
+        count.textContent = `${this.pacItems.length} file${this.pacItems.length === 1 ? '' : 's'}`;
+        if (btnConvert) {
+            btnConvert.disabled = this.pacItems.length === 0;
+            btnConvert.style.opacity = this.pacItems.length === 0 ? '0.5' : '1';
+        }
+
+        if (this.pacItems.length === 0) {
+            list.innerHTML = `
+                <div style="text-align: center; padding: 3rem 1rem; color: var(--text-tertiary); font-style: italic; font-size: 0.9rem;">
+                    No unconverted PAC files found.
+                </div>
+            `;
+            return;
+        }
+
+        list.innerHTML = this.pacItems.map((item, i) => `
+            <div style="display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.75rem; background: var(--bg-surface); border-radius: 8px; margin-bottom: 0.4rem; border: 1px solid var(--glass-border);">
+                <div style="display: flex; align-items: center; gap: 0.6rem; overflow: hidden;">
+                    <input type="checkbox" class="pac-row-check" data-idx="${i}" checked>
+                    <div style="overflow: hidden;">
+                        <div style="font-size: 0.85rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                            ${this._pacEsc(item.table)}
+                            ${item.zipped ? '<span class="badge" style="background: var(--glass-border); color: var(--text-secondary); margin-left: 0.35rem;">zipped</span>' : ''}
+                        </div>
+                        <div style="font-size: 0.78rem; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                            ${this._pacEsc(item.rom)} / ${this._pacEsc(item.filename)} · ${this._pacFormatBytes(item.size)}
+                        </div>
+                    </div>
+                </div>
+                <span id="pac-status-${i}" style="font-size: 0.8rem; color: var(--text-tertiary); white-space: nowrap; margin-left: 0.75rem;"></span>
+            </div>
+        `).join('');
+    },
+
+    async convertPacs() {
+        const checks = document.querySelectorAll('.pac-row-check:checked');
+        const ids = Array.from(checks).map(c => this.pacItems[parseInt(c.dataset.idx)].id);
+        if (ids.length === 0) {
+            Toast.error('Nothing selected to convert.');
+            return;
+        }
+        if (!this.pacKeySet) {
+            const input = document.getElementById('pac-key-input');
+            if (!input.value.trim()) {
+                Toast.error('Save your PAC key first.');
+                return;
+            }
+            await this.savePacKey();
+            if (!this.pacKeySet) return;
+        }
+
+        const btn = document.getElementById('btn-convert-pacs');
+        const originalContent = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<div class="spinner" style="width: 14px; height: 14px;"></div> Converting...';
+
+        try {
+            const res = await fetch('/api/tools/pac/convert', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ids })
+            });
+            const data = await res.json();
+            const byId = {};
+            (data.results || []).forEach(r => { byId[r.id] = r; });
+
+            this.pacItems.forEach((item, i) => {
+                const status = document.getElementById(`pac-status-${i}`);
+                const r = byId[item.id];
+                if (!status || !r) return;
+                if (r.success) {
+                    status.style.color = 'var(--accent-emerald)';
+                    status.textContent = `✓ pal ${this._pacFormatBytes(r.pal_size)} · ${r.fsq ? 'fsq' : 'vni'} ${this._pacFormatBytes(r.vni_size)}`;
+                } else {
+                    status.style.color = '#ef4444';
+                    status.textContent = `✗ ${r.error || 'Failed'}`;
+                }
+            });
+
+            if (data.converted > 0) {
+                Toast.success(`Converted ${data.converted} PAC file${data.converted === 1 ? '' : 's'}.`);
+            } else {
+                Toast.error('No files were converted. See the per-file errors.');
+            }
+            // Converted rows drop out of a fresh scan; keep failures visible above,
+            // so only rescan when everything succeeded.
+            if (data.converted === ids.length) {
+                this.loadPacScan();
+            }
+        } catch (e) {
+            Toast.error('Error during conversion: ' + e.message);
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = originalContent;
+        }
     },
 
     async uploadNvramFiles(files) {

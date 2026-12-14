@@ -17,6 +17,13 @@ from pydantic import BaseModel
 
 from backend.core.config import config
 from backend.core.utils import get_clean_env
+from backend.services.pac_service import (
+    KEY_HELP_URL,
+    convert_rows,
+    is_valid_key,
+    mask_key,
+    scan_tables,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -779,3 +786,59 @@ async def migrate_flat_layout():
         "message": f"Successfully migrated {migrated_count} tables to per-table folders. Your original files have been left in place."
     }
 
+
+
+# ── Pac2VNI Converter Logic ─────────────────────────────────────────
+# Converts Pin2DMD .pac colorizations to pin2dmd.pal + pin2dmd.vni pairs
+# with the vendored pac2vni (GPL-3.0, by KrakenByte). The decryption key
+# is user-supplied, stored in config, and only ever returned masked.
+
+
+class PacKeyUpdate(BaseModel):
+    key: str = ""
+
+
+class PacConvertRequest(BaseModel):
+    ids: list = []
+
+
+@router.get("/pac/key")
+async def get_pac_key():
+    """Report whether a PAC key is saved (never the key itself)."""
+    return {
+        "success": True,
+        "key_set": bool(config.pac_key),
+        "key_masked": mask_key(config.pac_key),
+        "help_url": KEY_HELP_URL,
+    }
+
+
+@router.post("/pac/key")
+async def set_pac_key(update: PacKeyUpdate):
+    """Save (or clear, with an empty value) the PAC key in config."""
+    from backend.core.config import save_config
+
+    key = (update.key or "").strip()
+    if key and not is_valid_key(key):
+        return {
+            "success": False,
+            "error": "The key must be 32 hex characters.",
+        }
+    config.pac_key = key
+    save_config(config)
+    return {"success": True, "key_set": bool(key), "key_masked": mask_key(key)}
+
+
+@router.get("/pac/scan")
+async def scan_pac_files():
+    """List unconverted .pac files in table altcolor folders."""
+    items = scan_tables(config.expanded_tables_dir)
+    return {"success": True, "items": items, "key_set": bool(config.pac_key)}
+
+
+@router.post("/pac/convert")
+async def convert_pac_files(req: PacConvertRequest):
+    """Convert the selected scan rows; per-row results, batch never aborts."""
+    results = convert_rows(config.expanded_tables_dir, config.pac_key, req.ids or [])
+    converted = sum(1 for r in results if r.get("success"))
+    return {"success": True, "results": results, "converted": converted}
