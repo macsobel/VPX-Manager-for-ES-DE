@@ -546,18 +546,8 @@ const ToolsPage = {
                 </p>
 
                 <!-- Key Section -->
-                <div style="background: var(--bg-surface); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1.5rem;">
-                    <div style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">PAC Key</div>
-                    <div style="display: flex; gap: 0.5rem; align-items: center;">
-                        <input type="password" id="pac-key-input" placeholder="32-character hex key" autocomplete="off"
-                            style="flex: 1; padding: 0.55rem 0.75rem; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.15); color: var(--text-primary); font-size: 0.9rem;">
-                        <button class="btn btn-primary" id="btn-save-pac-key" onclick="ToolsPage.savePacKey()">Save Key</button>
-                    </div>
-                    <div id="pac-key-status" style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.5rem;">Checking…</div>
-                    <div style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.35rem;">
-                        <a href="https://www.vpforums.org/index.php?showtopic=56287" target="_blank" style="color: var(--accent-blue); text-decoration: none;">Where do I find the key?</a>
-                        Windows users: it's the <code>vni.key</code> value in your DmdDevice.ini.
-                    </div>
+                <div id="pac-key-section" style="background: var(--bg-surface); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1.5rem;">
+                    <div style="font-size: 0.82rem; color: var(--text-tertiary);">Checking PAC key…</div>
                 </div>
 
                 <!-- Scan List Section -->
@@ -594,31 +584,77 @@ const ToolsPage = {
         document.getElementById('pac-converter-panel').classList.remove('open');
     },
 
+    _renderPacKeySection(keySet, keyMasked = '') {
+        const box = document.getElementById('pac-key-section');
+        if (!box) return;
+
+        if (keySet) {
+            box.style.background = 'rgba(16, 185, 129, 0.08)';
+            box.style.border = '1px solid rgba(16, 185, 129, 0.32)';
+            box.innerHTML = `
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;">
+                    <div style="display: flex; align-items: center; gap: 0.65rem; min-width: 0;">
+                        <div style="width: 28px; height: 28px; border-radius: 50%; background: rgba(16, 185, 129, 0.16); color: #34d399; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                <polyline points="20 6 9 17 4 12"></polyline>
+                            </svg>
+                        </div>
+                        <div style="min-width: 0;">
+                            <div style="font-size: 0.9rem; font-weight: 600; color: #34d399;">PAC key saved</div>
+                            <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1px;">Ready to convert · <span style="letter-spacing: 0.08em;">${this._pacEsc(keyMasked)}</span></div>
+                        </div>
+                    </div>
+                    <button class="btn-icon" id="btn-delete-pac-key" title="Remove saved PAC key" onclick="ToolsPage.deletePacKey()"
+                        style="padding: 6px; border-radius: 8px; color: var(--text-tertiary); flex-shrink: 0;">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <line x1="18" y1="6" x2="6" y2="18"></line>
+                            <line x1="6" y1="6" x2="18" y2="18"></line>
+                        </svg>
+                    </button>
+                </div>
+            `;
+        } else {
+            box.style.background = 'var(--bg-surface)';
+            box.style.border = '1px solid var(--glass-border)';
+            box.innerHTML = `
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.6rem;">
+                    <span style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">PAC Key</span>
+                    <span class="badge" style="background: rgba(245, 158, 11, 0.14); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3);">Required</span>
+                </div>
+                <div style="display: flex; gap: 0.5rem; align-items: center;">
+                    <input type="password" id="pac-key-input" placeholder="32-character hex key" autocomplete="off"
+                        style="flex: 1; padding: 0.55rem 0.75rem; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.15); color: var(--text-primary); font-size: 0.9rem;">
+                    <button class="btn btn-primary" id="btn-save-pac-key" onclick="ToolsPage.savePacKey()">Save Key</button>
+                </div>
+                <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 0.55rem;">
+                    No key saved yet. <a href="https://www.vpforums.org/index.php?showtopic=56287" target="_blank" style="color: var(--accent-blue); text-decoration: none;">Where do I find the key?</a>
+                    Windows users: it's the <code>vni.key</code> value in your DmdDevice.ini.
+                </div>
+            `;
+        }
+    },
+
     async loadPacKey() {
-        const status = document.getElementById('pac-key-status');
         try {
             const res = await fetch('/api/tools/pac/key');
             const data = await res.json();
             this.pacKeySet = !!data.key_set;
-            if (status) {
-                status.textContent = data.key_set
-                    ? `Key saved (${data.key_masked}). Enter a new one only to replace it.`
-                    : 'No key saved yet. Conversion needs your key.';
-            }
+            this._renderPacKeySection(this.pacKeySet, data.key_masked || '');
         } catch (e) {
-            if (status) status.textContent = 'Could not check key status.';
+            const box = document.getElementById('pac-key-section');
+            if (box) box.innerHTML = '<div style="font-size: 0.82rem; color: #f87171;">Could not check key status.</div>';
         }
     },
 
     async savePacKey() {
         const input = document.getElementById('pac-key-input');
         const btn = document.getElementById('btn-save-pac-key');
-        const key = (input.value || '').trim();
+        const key = ((input && input.value) || '').trim();
         if (!key) {
             Toast.error('Paste the 32-character key first.');
             return;
         }
-        btn.disabled = true;
+        if (btn) btn.disabled = true;
         try {
             const res = await fetch('/api/tools/pac/key', {
                 method: 'POST',
@@ -627,18 +663,43 @@ const ToolsPage = {
             });
             const data = await res.json();
             if (data.success) {
-                input.value = '';
                 this.pacKeySet = true;
                 Toast.success('PAC key saved.');
-                this.loadPacKey();
+                this._renderPacKeySection(true, data.key_masked || '');
             } else {
                 Toast.error(data.error || 'Failed to save key.');
             }
         } catch (e) {
             Toast.error('Error saving key: ' + e.message);
         } finally {
-            btn.disabled = false;
+            if (btn) btn.disabled = false;
         }
+    },
+
+    async deletePacKey() {
+        Modal.confirm(
+            'Remove PAC Key',
+            'Remove your saved PAC key? You will need to enter it again before converting <code>.pac</code> files.',
+            async () => {
+                try {
+                    const res = await fetch('/api/tools/pac/key', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ key: '' })
+                    });
+                    const data = await res.json();
+                    if (data.success) {
+                        this.pacKeySet = false;
+                        Toast.success('PAC key removed.');
+                        this._renderPacKeySection(false, '');
+                    } else {
+                        Toast.error(data.error || 'Failed to remove key.');
+                    }
+                } catch (e) {
+                    Toast.error('Error removing key: ' + e.message);
+                }
+            }
+        );
     },
 
     async loadPacScan() {
@@ -701,7 +762,7 @@ const ToolsPage = {
         }
         if (!this.pacKeySet) {
             const input = document.getElementById('pac-key-input');
-            if (!input.value.trim()) {
+            if (!input || !input.value.trim()) {
                 Toast.error('Save your PAC key first.');
                 return;
             }
