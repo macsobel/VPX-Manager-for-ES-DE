@@ -23,7 +23,7 @@ jobs:
             arch: x86_64
             display_name: macOS_Intel
             suffix: dmg
-          - os: macos-14
+          - os: macos-15
             arch: arm64
             display_name: macOS_Apple_Silicon
             suffix: dmg
