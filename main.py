@@ -48,6 +48,12 @@ if len(sys.argv) > 1:
             print(f"Identification crash: {e}")
         sys.exit(0)
 
+    if "--pac2vni" in sys.argv:
+        pac_idx = sys.argv.index("--pac2vni")
+        sys.argv = ["pac2vni.py"] + sys.argv[pac_idx + 1:]
+        from backend.services.pac import pac2vni
+        sys.exit(pac2vni.main())
+
 import backend.core.database as db
 from backend.core.config import LOG_FILE, VERSION
 from backend.routers import (

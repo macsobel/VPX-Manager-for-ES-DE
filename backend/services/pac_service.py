@@ -136,9 +136,11 @@ def _run_converter(pac_path: Path, key: str, out_dir: Path) -> tuple:
     the key) is never logged; converter output is scrubbed of the key
     before being used in messages.
     """
-    cmd = [
-        sys.executable,
-        str(PAC2VNI_SCRIPT),
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "--pac2vni"]
+    else:
+        cmd = [sys.executable, str(PAC2VNI_SCRIPT)]
+    cmd += [
         str(pac_path),
         "--key",
         key,
