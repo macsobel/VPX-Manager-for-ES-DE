@@ -1100,6 +1100,8 @@ const UploadPage = {
                     const hasPupPack = this._state.puppackFile && (!Array.isArray(this._state.puppackFile) || this._state.puppackFile.length > 0);
                     if (hasPupPack && tableId) {
                         this._showPupPackPrompt(tableId, name);
+                    } else if (this._hasStagedPac()) {
+                        this._showPacPrompt(name);
                     } else {
                         this._resetState();
                     }
@@ -1126,6 +1128,36 @@ const UploadPage = {
             </div>
         `);
         this._resetState();
+    },
+
+    _hasStagedPac() {
+        const staged = this._state.altcolorFile;
+        if (!staged) return false;
+        const list = Array.isArray(staged) ? staged : [staged];
+        return list.some(f => f && f.name && f.name.toLowerCase().endsWith('.pac'));
+    },
+
+    _showPacPrompt(tableName, fromEdit = false) {
+        Modal.show(`
+            <h3 class="modal-title">Convert PAC Colorization?</h3>
+            <p style="margin-bottom: 1.5rem; color: var(--text-secondary); line-height: 1.5;">You uploaded a Pin2DMD <strong>.pac</strong> colorization for <strong>${this._esc(tableName)}</strong>.</p>
+            <p style="margin-bottom: 2rem; color: var(--text-secondary); line-height: 1.5;">VPX can't use .pac files directly. The Pac2VNI Converter in Tools turns them into the pin2dmd.pal + pin2dmd.vni pair VPX loads. Open it now?</p>
+            <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end;">
+                <button class="btn btn-secondary" onclick="Modal.hide(); window.location.hash='#tables';">No, Thanks</button>
+                <button class="btn btn-primary" onclick="UploadPage._openPacConverter();">Yes, Open Converter</button>
+            </div>
+        `);
+        if (!fromEdit) this._resetState();
+    },
+
+    _openPacConverter() {
+        Modal.hide();
+        if (window.location.hash === '#tools' && typeof ToolsPage !== 'undefined') {
+            ToolsPage.openPacConverter();
+        } else {
+            sessionStorage.setItem('vpx_open_tool', 'pac2vni');
+            window.location.hash = '#tools';
+        }
     },
 
     /* ═══════════════════════════════════════════════════
@@ -1604,6 +1636,9 @@ const UploadPage = {
                     // Re-use the prompt we made earlier, getting the table name if possible
                     const tableName = document.querySelector('.page-header .badge-neutral')?.nextSibling?.textContent?.trim() || "this table";
                     this._showPupPackPrompt(tableId, tableName);
+                } else if (this._hasStagedPac()) {
+                    const tableName = document.querySelector('.page-header .badge-neutral')?.nextSibling?.textContent?.trim() || "this table";
+                    this._showPacPrompt(tableName, true);
                 } else {
                     window.location.hash = '#tables';
                 }
