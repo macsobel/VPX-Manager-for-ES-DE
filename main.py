@@ -190,7 +190,7 @@ async def lifespan(app: FastAPI):
     from backend.services.backglass.monitor_service import backglass_monitor
     backglass_monitor.start()
 
-    # Start ES-DE Focus Watcher ("Focus ES-DE" menu toggle)
+    # Start ES-DE Focus Watcher ("Auto-Focus ES-DE" menu toggle)
     from backend.services.esde_focus_service import esde_focus_watcher, sync_focus_flag
     sync_focus_flag()
     esde_focus_watcher.start()
@@ -373,7 +373,7 @@ if __name__ == "__main__":
                         self.about_item.icon = info_icon_path
                         self.about_item.template = True
 
-                    self.focus_esde_item = rumps.MenuItem("Focus ES-DE", callback=self.toggle_focus_esde)
+                    self.focus_esde_item = rumps.MenuItem("Auto-Focus ES-DE", callback=self.toggle_focus_esde)
                     # Reflect the saved setting as a checkmark
                     from backend.core.config import config as _cfg
                     self.focus_esde_item.state = 1 if _cfg.esde_focus_enabled else 0
@@ -408,7 +408,7 @@ if __name__ == "__main__":
                     sync_focus_flag()
                     sender.state = 1 if config.esde_focus_enabled else 0
                     logger.info(
-                        f"Focus ES-DE {'enabled' if config.esde_focus_enabled else 'disabled'}"
+                        f"Auto-Focus ES-DE {'enabled' if config.esde_focus_enabled else 'disabled'}"
                     )
 
                 def open_web_ui(self, sender):
@@ -670,14 +670,14 @@ if __name__ == "__main__":
                     es_item.connect("activate", on_open_es)
                     menu.append(es_item)
 
-                    focus_item = Gtk.CheckMenuItem(label="Focus ES-DE")
+                    focus_item = Gtk.CheckMenuItem(label="Auto-Focus ES-DE")
                     focus_item.set_active(bool(config.esde_focus_enabled))
                     def on_toggle_focus(w):
                         config.esde_focus_enabled = bool(w.get_active())
                         save_config(config)
                         sync_focus_flag()
                         logger.info(
-                            f"Focus ES-DE {'enabled' if config.esde_focus_enabled else 'disabled'}"
+                            f"Auto-Focus ES-DE {'enabled' if config.esde_focus_enabled else 'disabled'}"
                         )
                     focus_item.connect("toggled", on_toggle_focus)
                     menu.append(focus_item)
@@ -769,7 +769,7 @@ if __name__ == "__main__":
                     menu.append(status_item_fallback)
                     menu.append(Gtk.SeparatorMenuItem())
 
-                    focus_item = Gtk.CheckMenuItem(label="Focus ES-DE")
+                    focus_item = Gtk.CheckMenuItem(label="Auto-Focus ES-DE")
                     focus_item.set_active(bool(config.esde_focus_enabled))
                     def on_toggle_focus_fallback(w):
                         config.esde_focus_enabled = bool(w.get_active())
