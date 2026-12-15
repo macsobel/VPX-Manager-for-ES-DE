@@ -1270,7 +1270,20 @@ const TablesPage = {
         });
     },
 
-    async _loadSpikeCard(tableId, statusOverride = null, readinessOverride = undefined) {
+    _spikeStagesHtml(stages) {
+        if (!Array.isArray(stages) || !stages.length) return '';
+        const items = stages.map(s => {
+            const icon = s.status === 'ok' ? '✓' : (s.status === 'error' ? '✕' : '–');
+            const color = s.status === 'ok' ? 'var(--accent-emerald)' : (s.status === 'error' ? '#f87171' : 'var(--text-muted)');
+            return `<div style="display: flex; gap: 0.45rem; font-size: 0.8rem; line-height: 1.45;">
+                <span style="color: ${color}; font-weight: 700; flex-shrink: 0;">${icon}</span>
+                <span><strong style="color: var(--text-primary);">${this.escHtml(s.name || '')}:</strong> <span style="color: ${s.status === 'error' ? '#f87171' : 'var(--text-secondary)'};">${this.escHtml(s.detail || '')}</span></span>
+            </div>`;
+        }).join('');
+        return `<div style="border-top: 1px solid var(--glass-border); margin-top: var(--space-sm); padding-top: var(--space-sm); display: grid; gap: 0.25rem;">${items}</div>`;
+    },
+
+    async _loadSpikeCard(tableId, statusOverride = null, readinessOverride = undefined, stagesOverride = null) {
         const slot = document.getElementById('detail-spike-slot');
         if (!slot) return;
         let status = statusOverride;
@@ -1297,6 +1310,7 @@ const TablesPage = {
                     ${this._spikeStatusHtml(status)}
                     ${autoFix ? `<button class="btn btn-primary" id="btn-spike-autofix" style="width: 100%; margin-bottom: ${action ? 'var(--space-sm)' : '0'};">Fix automatically</button>` : ''}
                     ${action ? `<button class="btn ${autoFix ? 'btn-secondary' : 'btn-primary'}" id="btn-spike-action" style="width: 100%;">${action.label}</button>` : ''}
+                    ${this._spikeStagesHtml(stagesOverride)}
                     ${showReadiness ? this._vpmuReadinessHtml(readiness) : ''}
                 </div>
             </div>
@@ -1325,13 +1339,16 @@ const TablesPage = {
                 body: JSON.stringify({ table_id: tableId }),
             });
             const data = await res.json().catch(() => ({}));
+            const stages = Array.isArray(data.stages) ? data.stages : null;
             if (!res.ok || data.success === false) {
-                throw new Error(data.error || data.message || data.detail || 'Automatic setup failed');
+                Toast.error('Automatic setup failed: ' + (data.error || data.message || data.detail || 'Automatic setup failed'));
+                await this._loadSpikeCard(tableId, data.status || null, undefined, stages);
+                return;
             }
             Toast.success(data.message || 'Set up complete');
             // Re-render from the returned status when the pipeline sends
             // one; otherwise refetch. Readiness is refetched either way.
-            await this._loadSpikeCard(tableId, data.status || null);
+            await this._loadSpikeCard(tableId, data.status || null, undefined, stages);
         } catch (e) {
             Toast.error('Automatic setup failed: ' + e.message);
             await this._loadSpikeCard(tableId);

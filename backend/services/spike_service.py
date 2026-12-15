@@ -84,6 +84,9 @@ def parse_stern_filename(name):
     if not sep or not game_part or not rest:
         return None
     version_token = rest.split(".", 1)[0]
+    # Newer Stern SD downloads append a platform suffix after the version,
+    # e.g. "godzilla_le-1_16_0_spike2.Release.8G.sdcard.raw.zip".
+    version_token = re.sub(r"_spike\d+$", "", version_token)
     if not re.fullmatch(r"\d+(?:_\d+)+", version_token):
         return None
     if not re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+)*", game_part):
@@ -873,10 +876,17 @@ def _run_patcher(vpx_path: Path) -> tuple:
         cmd = [sys.executable, "--vpmu-patcher", str(vpx_path)]
     else:
         existing = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = str(SPIKE_DIR) + (
-            os.pathsep + existing if existing else ""
-        )
-        cmd = [sys.executable, "-m", "vpmu_patcher", str(vpx_path)]
+        repo_root = str(Path(__file__).resolve().parents[2])
+        paths = [repo_root, str(SPIKE_DIR)]
+        if existing:
+            paths.append(existing)
+        env["PYTHONPATH"] = os.pathsep.join(paths)
+        cmd = [
+            sys.executable,
+            "-m",
+            "backend.services.spike.run_patcher_cli",
+            str(vpx_path),
+        ]
     try:
         proc = subprocess.run(
             cmd, capture_output=True, text=True, timeout=600, env=env
@@ -1362,6 +1372,7 @@ def run_spike_pipeline(table_folder, extra_files=None):
         "success": False,
         "error": "",
         "steps": [],
+        "stages": [],
         "match_state": None,
         "readiness": None,
         "status": None,
@@ -1480,13 +1491,34 @@ def run_spike_pipeline(table_folder, extra_files=None):
     final = table_spike_status(table_folder)
     result["status"] = final
 
+    stages = result["stages"]
     if not error and required and final["set_status"] != "present":
         error = final["message"] or (
             f"The ROM set {required}.zip is not in pinmame/roms."
         )
 
+    if required:
+        if final["set_status"] == "present":
+            stages.append(
+                {
+                    "name": "ROM set",
+                    "status": "ok",
+                    "detail": f"{required}.zip is in pinmame/roms.",
+                }
+            )
+        else:
+            stages.append(
+                {
+                    "name": "ROM set",
+                    "status": "error",
+                    "detail": error or f"{required}.zip is missing.",
+                }
+            )
+    elif error:
+        stages.append({"name": "Game code", "status": "error", "detail": error})
+
+    script_info = final.get("script") or {}
     if not error:
-        script_info = final.get("script") or {}
         if (
             script_info.get("wiring") == "convertible"
             and final["set_status"] == "present"
@@ -1496,27 +1528,74 @@ def run_spike_pipeline(table_folder, extra_files=None):
                 steps.append(converted["message"])
                 final = table_spike_status(table_folder)
                 result["status"] = final
+                stages.append(
+                    {
+                        "name": "Table conversion",
+                        "status": "ok",
+                        "detail": converted["message"],
+                    }
+                )
             else:
                 error = converted["message"] or "Conversion failed."
+                stages.append(
+                    {
+                        "name": "Table conversion",
+                        "status": "error",
+                        "detail": error,
+                    }
+                )
+        elif script_info.get("wiring") == "wired":
+            stages.append(
+                {
+                    "name": "Table conversion",
+                    "status": "skipped",
+                    "detail": "Already wired for VPMU.",
+                }
+            )
 
-    if not error and final.get("is_spike2"):
+    # Always ensure the ScoreView .nix layout for Spike 2 tables even if
+    # conversion or another stage reported an error.
+    if final.get("is_spike2"):
         vpx_path = _find_vpx(table_folder)
         if vpx_path is not None:
             nix_res = nix_layout.ensure_spike2_nix(vpx_path)
             if nix_res.get("ok"):
                 if nix_res.get("changed"):
                     verb = "Created" if nix_res["action"] == "created" else "Updated"
-                    steps.append(
-                        f"{verb} ScoreView layout {Path(nix_res['path']).name}."
-                    )
+                    detail = f"{verb} ScoreView layout {Path(nix_res['path']).name}."
+                    steps.append(detail)
+                else:
+                    detail = f"{Path(nix_res['path']).name} is valid."
                 final["nix"] = nix_layout.inspect_nix(vpx_path.with_suffix(".nix"))
+                stages.append(
+                    {"name": "ScoreView layout (.nix)", "status": "ok", "detail": detail}
+                )
             else:
-                error = nix_res.get("error") or (
+                nix_err = nix_res.get("error") or (
                     f"Could not write ScoreView layout {vpx_path.with_suffix('.nix').name}."
                 )
+                stages.append(
+                    {
+                        "name": "ScoreView layout (.nix)",
+                        "status": "error",
+                        "detail": nix_err,
+                    }
+                )
+                if not error:
+                    error = nix_err
 
-    if not error and readiness is not None and not readiness.get("ready"):
-        error = readiness.get("message") or "VPMU is not set up yet."
+    if readiness is not None:
+        if readiness.get("ready"):
+            stages.append(
+                {"name": "VPMU readiness", "status": "ok", "detail": "VPMU is ready."}
+            )
+        else:
+            r_msg = readiness.get("message") or "VPMU is not set up yet."
+            stages.append(
+                {"name": "VPMU readiness", "status": "error", "detail": r_msg}
+            )
+            if not error:
+                error = r_msg
 
     # Reconcile the conversion state (stored original / restore)
     # with whatever this run (or a manual file change) left behind.

@@ -47,12 +47,17 @@ version_txt = os.path.join(root_dir, 'backend/core/version.txt')
 if os.path.exists(version_txt):
     datas.append((version_txt, 'backend/core'))
 
+from PyInstaller.utils.hooks import collect_all
+
+_crypto_datas, _crypto_binaries, _crypto_hidden = collect_all('Crypto')
+datas.extend(_crypto_datas)
+
 a = Analysis(
     [os.path.join(root_dir, 'main.py')],
     pathex=[],
-    binaries=[],
+    binaries=_crypto_binaries,
     datas=datas,
-    hiddenimports=['uvicorn', 'fastapi', 'aiosqlite', 'pydantic', 'httpx', 'olefile', 'PIL', 'setproctitle', 'rumps', 'pystray', 'pygame', 'gi', 'gi._gi', 'gi.repository.Gtk', 'gi.repository.Gdk', 'gi.repository.GLib', 'gi.repository.GObject', 'gi.repository.Gio', 'gi.repository.GdkPixbuf', 'gi.repository.Pango', 'gi.repository.AyatanaAppIndicator3', 'jaraco', 'platformdirs'],
+    hiddenimports=['uvicorn', 'fastapi', 'aiosqlite', 'pydantic', 'httpx', 'olefile', 'Crypto', 'Crypto.Hash', 'Crypto.Hash.MD2', 'PIL', 'setproctitle', 'rumps', 'pystray', 'pygame', 'gi', 'gi._gi', 'gi.repository.Gtk', 'gi.repository.Gdk', 'gi.repository.GLib', 'gi.repository.GObject', 'gi.repository.Gio', 'gi.repository.GdkPixbuf', 'gi.repository.Pango', 'gi.repository.AyatanaAppIndicator3', 'jaraco', 'platformdirs'] + _crypto_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
