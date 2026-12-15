@@ -1179,40 +1179,158 @@ const TablesPage = {
                 ${script.c_game_name ? row('Script', `<code>${this.escHtml(script.c_game_name)}</code>`) : ''}
                 ${status.required_set ? row('Required set', `<code>${this.escHtml(status.required_set)}</code>`) : ''}
                 ${status.set_status ? row('Set status', this.escHtml(this._spikeSetText(status))) : ''}
+                ${status.expected && (status.set_status === 'missing' || status.set_status === 'needs_build') ? row('Expected', `<strong>${this.escHtml(status.expected.image_display || '')}</strong> (or the built set ${this.escHtml(status.expected.set || '')}.zip)`) : ''}
                 ${row('Wiring', this.escHtml(this._spikeWiringText(status)))}
             </div>
             ${files.length ? `<div style="font-size: 0.78rem; color: var(--text-muted); line-height: 1.5; margin-bottom: var(--space-md);">${files.map(f => `<div>${this.escHtml(f.filename || '')}${f.kind ? ` <span style="color: var(--text-tertiary);">(${this.escHtml(f.kind)})</span>` : ''}</div>`).join('')}</div>` : ''}
+            ${(status.game_code || []).filter(g => g && (g.state === 'incompatible' || g.state === 'unrecognized')).map(g => `
+                <div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: ${g.state === 'incompatible' ? '#f87171' : 'var(--text-muted)'};">${this.escHtml(g.detail || (g.state === 'incompatible' ? 'This file is Stern game code for a different game or version than this table needs.' : 'This file could not be recognized as the game code this table needs.'))}</div>
+            `).join('')}
             ${action && action.type === 'convert' ? `<p style="margin-bottom: var(--space-md); color: var(--text-secondary); line-height: 1.5; font-size: 0.88rem;">Your original table is kept as-is — conversion creates a separate <strong>(VPMU)</strong> copy wired for VPMU.</p>` : ''}
         `;
     },
 
-    async _loadSpikeCard(tableId) {
+    // A gap the automatic pipeline can address: a set that needs
+    // building/placing while a game-code file is present, or wiring that
+    // can be converted once the set is in place.
+    _spikeAutoFixFor(status) {
+        if (!status || !status.relevant) return false;
+        const wiring = status.script && status.script.wiring;
+        if (wiring === 'convertible' && status.set_status === 'present') return true;
+        if (status.set_status === 'needs_build' || status.set_status === 'missing') {
+            const fromGameCode = Array.isArray(status.game_code) && status.game_code.length > 0;
+            const fromFiles = (status.spike_files || []).some(f => f && (f.kind === 'sd_image' || f.kind === 'set_zip'));
+            return fromGameCode || fromFiles;
+        }
+        return false;
+    },
+
+    async _fetchVpmuReadiness() {
+        try {
+            const res = await fetch('/api/tools/vpmu/readiness');
+            if (!res.ok) return null;
+            const data = await res.json();
+            return data && data.success === false ? null : data;
+        } catch (e) {
+            return null;
+        }
+    },
+
+    // Compact readiness drop area (same idiom as upload.js): plain text,
+    // a small plain link to the official VPMU releases, and the area
+    // itself is the .tar.gz drop target.
+    _vpmuReadinessHtml(readiness) {
+        const message = (readiness && readiness.message) || 'Visual Pinball X needs the VPMU plugin to run this table.';
+        return `
+            <div id="vpmu-drop-card" style="border: 1px dashed var(--glass-border); border-radius: var(--radius-md); padding: var(--space-md); margin-top: var(--space-md); font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5; cursor: pointer;">
+                <div>${this.escHtml(message)}</div>
+                <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 0.35rem;">
+                    Drop the VPMU package (.tar.gz) here to install it, or choose the file.
+                    <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">Download the VPMU package (.tar.gz for your system) from the official releases</a>
+                </div>
+                ${readiness && readiness.ini_pending ? `<div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.35rem;">VPMU will be switched on the next time Visual Pinball X is closed.</div>` : ''}
+                <input type="file" id="vpmu-file-card" accept=".tar.gz,.tgz" style="display: none;">
+            </div>
+        `;
+    },
+
+    _bindVpmuDrop(tableId) {
+        const zone = document.getElementById('vpmu-drop-card');
+        const input = document.getElementById('vpmu-file-card');
+        if (!zone || !input) return;
+        const install = async (file) => {
+            if (!file) return;
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+                const res = await fetch('/api/tools/vpmu/install', { method: 'POST', body: formData });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Install failed');
+                Toast.success('VPMU package installed');
+                await this._loadSpikeCard(tableId);
+            } catch (e) {
+                Toast.error('VPMU install failed: ' + e.message);
+            }
+        };
+        zone.addEventListener('click', () => input.click());
+        input.addEventListener('change', async (e) => {
+            await install(e.target.files && e.target.files[0]);
+            input.value = '';
+        });
+        zone.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); zone.style.borderColor = 'var(--accent-blue)'; });
+        zone.addEventListener('dragleave', (e) => { e.preventDefault(); e.stopPropagation(); zone.style.borderColor = 'var(--glass-border)'; });
+        zone.addEventListener('drop', async (e) => {
+            e.preventDefault(); e.stopPropagation();
+            zone.style.borderColor = 'var(--glass-border)';
+            await install(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
+        });
+    },
+
+    async _loadSpikeCard(tableId, statusOverride = null, readinessOverride = undefined) {
         const slot = document.getElementById('detail-spike-slot');
         if (!slot) return;
-        let status = null;
-        try {
-            const res = await fetch(`/api/tools/spike/status/${tableId}`);
-            if (res.ok) status = await res.json();
-            // Backend reports lookup failures as {success: false, error} with a 200
-            if (status && status.success === false) status = null;
-        } catch (e) { /* Spike card is optional — stay quiet for non-Spike tables */ }
+        let status = statusOverride;
+        if (!status) {
+            try {
+                const res = await fetch(`/api/tools/spike/status/${tableId}`);
+                if (res.ok) status = await res.json();
+                // Backend reports lookup failures as {success: false, error} with a 200
+                if (status && status.success === false) status = null;
+            } catch (e) { /* Spike card is optional — stay quiet for non-Spike tables */ }
+        }
         if (!status || !status.relevant) {
             slot.innerHTML = '';
             return;
         }
+        const readiness = readinessOverride !== undefined ? readinessOverride : await this._fetchVpmuReadiness();
+        const showReadiness = readiness && !readiness.ready;
         const action = this._spikeActionFor(status);
+        const autoFix = this._spikeAutoFixFor(status);
         slot.innerHTML = `
             <div style="margin-top: var(--space-md); padding-top: var(--space-md); border-top: 1px solid var(--glass-border);">
                 <div class="input-label" style="margin-bottom: var(--space-sm);">Stern Spike / VPMU</div>
                 <div class="card" style="padding: var(--space-md);">
                     ${this._spikeStatusHtml(status)}
-                    ${action ? `<button class="btn btn-primary" id="btn-spike-action" style="width: 100%;">${action.label}</button>` : ''}
+                    ${autoFix ? `<button class="btn btn-primary" id="btn-spike-autofix" style="width: 100%; margin-bottom: ${action ? 'var(--space-sm)' : '0'};">Fix automatically</button>` : ''}
+                    ${action ? `<button class="btn ${autoFix ? 'btn-secondary' : 'btn-primary'}" id="btn-spike-action" style="width: 100%;">${action.label}</button>` : ''}
+                    ${showReadiness ? this._vpmuReadinessHtml(readiness) : ''}
                 </div>
             </div>
         `;
         const btn = document.getElementById('btn-spike-action');
         if (btn && action) {
             btn.onclick = () => this._runSpikeAction(tableId, action);
+        }
+        const fixBtn = document.getElementById('btn-spike-autofix');
+        if (fixBtn) {
+            fixBtn.onclick = () => this._runSpikeBuild(tableId);
+        }
+        if (showReadiness) this._bindVpmuDrop(tableId);
+    },
+
+    async _runSpikeBuild(tableId) {
+        const btn = document.getElementById('btn-spike-autofix');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<div class="spinner" style="width: 14px; height: 14px; display: inline-block;"></div> Working...';
+        }
+        try {
+            const res = await fetch('/api/tools/spike/build', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ table_id: tableId }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.success === false) {
+                throw new Error(data.error || data.message || data.detail || 'Automatic setup failed');
+            }
+            Toast.success(data.message || 'Set up complete');
+            // Re-render from the returned status when the pipeline sends
+            // one; otherwise refetch. Readiness is refetched either way.
+            await this._loadSpikeCard(tableId, data.status || null);
+        } catch (e) {
+            Toast.error('Automatic setup failed: ' + e.message);
+            await this._loadSpikeCard(tableId);
         }
     },
 

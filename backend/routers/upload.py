@@ -62,6 +62,35 @@ def _sanitize_folder_name(name: str) -> str:
     return "".join(c for c in name if c not in '<>:"/\\|?*')
 
 
+async def _run_spike_pipeline_if_game_code(table_dir: Path, candidate_paths):
+    """Run the Spike pipeline when a candidate file is Stern game code.
+
+    Returns the pipeline result dict, an error record if the pipeline
+    itself raised, or None when none of the candidates is a built set
+    zip or an SD-card image. Never raises: a Spike failure must not
+    fail the surrounding upload.
+    """
+    import asyncio
+
+    from backend.services import spike_service
+
+    try:
+        has_game_code = any(
+            Path(p).is_file()
+            and spike_service.inspect_spike_file(p)["kind"]
+            in ("set_zip", "sd_image")
+            for p in candidate_paths
+        )
+        if not has_game_code:
+            return None
+        return await asyncio.to_thread(
+            spike_service.run_spike_pipeline, str(table_dir)
+        )
+    except Exception as e:
+        logger.error(f"Spike pipeline failed during upload: {e}")
+        return {"ran": True, "success": False, "error": str(e)}
+
+
 def _ensure_table_subfolders(table_dir: Path):
     """Pre-create the standard self-contained table structure."""
     for sub in [
@@ -177,12 +206,28 @@ async def parse_vpx(
 
             altcolors = vps_matcher.get_altcolors_by_vps_id(vps_id)
 
+        # Spike/VPMU: what set (and SD image) this table's script needs,
+        # plus the index of known sets. Never fail the parse over this.
+        spike_expected = None
+        spike_index = []
+        try:
+            from backend.services import spike_service
+            from backend.services.spike import set_builder as spike_set_builder
+
+            script_text = spike_service.extract_script(tmp_path)
+            spike_expected = spike_service.expected_for_script(script_text)
+            spike_index = spike_set_builder.sets_index()
+        except Exception as e:
+            logger.warning(f"Spike: parse-vpx spike check failed: {e}")
+
         return {
             "success": True,
             "roms": roms,
             "altcolors": altcolors,
             "nvram": matched_nvram,
             "patch_info": patch_info,
+            "spike_expected": spike_expected,
+            "spike_index": spike_index,
         }
     finally:
         if os.path.exists(tmp_path):
@@ -496,13 +541,31 @@ async def import_table(
                     except Exception as db_err:
                         logger.error(f"Failed to persist media [{cat}] during import: {db_err}")
 
+    # Spike: if Stern game code (a built set zip or an SD-card image)
+    # came in with the ROMs, run the pipeline on the finished folder.
+    rom_paths = [
+        Path(r["destination"])
+        for r in results
+        if r.get("type") == "rom" and r.get("destination")
+    ]
+    if not rom_paths:
+        for folder in (table_dir, table_dir / "pinmame" / "roms"):
+            if folder.is_dir():
+                rom_paths.extend(
+                    p
+                    for p in folder.iterdir()
+                    if p.is_file() and p.suffix.lower() in (".zip", ".raw")
+                )
+    spike_pipeline = await _run_spike_pipeline_if_game_code(table_dir, rom_paths)
+
     return {
         "success": True,
         "id": table_id,
         "folder": folder_name,
         "path": str(table_dir),
         "results": results,
-        "scraped": scrape_result
+        "scraped": scrape_result,
+        "spike_pipeline": spike_pipeline,
     }
 
 
@@ -721,12 +784,19 @@ async def upload_file_to_table(
         if ini_path.exists():
             apply_flexdmd_patch(ini_path, table_dir, table["filename"])
 
-    return {
+    response = {
         "success": True,
         "type": file_type,
         "file": filename,
         "destination": str(target),
     }
+
+    # Spike: a saved set zip / SD image triggers the pipeline.
+    spike_pipeline = await _run_spike_pipeline_if_game_code(table_dir, [target])
+    if spike_pipeline is not None:
+        response["spike_pipeline"] = spike_pipeline
+
+    return response
 
 
 async def _process_slot_media(

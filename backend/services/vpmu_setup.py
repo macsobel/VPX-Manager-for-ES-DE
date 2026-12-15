@@ -1,0 +1,1001 @@
+"""VPMU setup service: readiness checks, one-drop install, library audit.
+
+VPMU (github.com/VPMUnleashed/vpmu) is a VPX plugin that lets Visual
+Pinball X run Stern Spike tables. This service:
+
+- checks whether the user's VPX install is ready for VPMU
+  (:func:`check_readiness`),
+- installs VPMU from an official release ``.tar.gz`` the *user*
+  supplies (:func:`install_package`) — VPMU binaries are never bundled
+  with VPX Manager; the placement rules mirror the package's own
+  ``install.sh`` (v1.2.8), and
+- audits the table library for Spike gaps (:func:`audit_library`).
+
+Differences from the official installer: it refuses to run while VPX
+is running; this service instead defers only the ``VPinballX.ini``
+edit (recorded as ``ini_pending`` in the state file) and applies it on
+a later readiness check once VPX is closed.
+
+Pure stdlib. Every public function takes optional overrides
+(``home``, ``os_name``, ``support_dir``, ``user_dir``, ``app``) so
+tests can point it at synthetic trees.
+"""
+
+import json
+import logging
+import os
+import platform
+import plistlib
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+from backend.core.config import config as _app_config
+from backend.services import spike_service
+
+logger = logging.getLogger(__name__)
+
+SCRIPTS = ("spike2.vbs", "cgc.vbs")
+_MIN_VERSION = (10, 8, 1)
+_USER_DIR_RE = re.compile(r"^10\.(\d+)$")
+_VERSION_RE = re.compile(r"^(\d+(?:\.\d+)*)")
+
+
+# ── Small ini reader/writer (plugin.cfg and VPinballX.ini) ──────────
+
+
+def _parse_ini_text(text):
+    """{section_lower: {key_lower: value}} from ini text.
+
+    Sections and keys are case-insensitive; values are trimmed of
+    surrounding whitespace and quotes.
+    """
+    data = {}
+    section = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith((";", "#")):
+            continue
+        if line.startswith("[") and "]" in line:
+            section = line[1 : line.index("]")].strip().lower()
+            data.setdefault(section, {})
+            continue
+        if section is None or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        data[section][key.strip().lower()] = value.strip().strip("\"'")
+    return data
+
+
+def _read_ini_file(path):
+    try:
+        return _parse_ini_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return {}
+
+
+def ini_get(path, section, key):
+    """One value from an ini file (case-insensitive), or None."""
+    if not path:
+        return None
+    return _read_ini_file(path).get(section.lower(), {}).get(key.lower())
+
+
+def ini_set(path, section, key, value, only_if_empty=False):
+    """Set one ini value, preserving the rest of the file.
+
+    Line endings and unrelated content are preserved. The file is
+    written via a temp file + ``os.replace``. Returns True when the
+    file changed. With ``only_if_empty``, an existing non-empty value
+    is left alone.
+    """
+    path = Path(path)
+    try:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8", errors="replace")
+    except OSError:
+        text = ""
+    lines = text.splitlines(keepends=True)
+    newline = "\r\n" if "\r\n" in text else "\n"
+
+    def _ending(line):
+        if line.endswith("\r\n"):
+            return "\r\n"
+        if line.endswith("\n"):
+            return "\n"
+        return newline
+
+    section_lower = section.lower()
+    key_lower = key.lower()
+    current_section = None
+    section_start = None  # index just past the section header
+    section_end = None  # index of the next header (or len(lines))
+    key_idx = None
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("[") and "]" in stripped:
+            name = stripped[1 : stripped.index("]")].strip().lower()
+            if current_section == section_lower and section_end is None:
+                section_end = i
+            current_section = name
+            if name == section_lower and section_start is None:
+                section_start = i + 1
+            continue
+        if current_section == section_lower and "=" in stripped:
+            k = stripped.split("=", 1)[0].strip().lower()
+            if k == key_lower and key_idx is None:
+                key_idx = i
+    if section_start is not None and section_end is None:
+        section_end = len(lines)
+
+    if key_idx is not None:
+        existing = lines[key_idx].split("=", 1)[1].strip().strip("\"'")
+        if only_if_empty and existing:
+            return False
+        if existing == str(value):
+            return False
+        lines[key_idx] = f"{key} = {value}{_ending(lines[key_idx])}"
+    elif section_start is not None:
+        insert_at = section_end if section_end is not None else len(lines)
+        # Keep a trailing blank line at the end of the section last.
+        new_line = f"{key} = {value}{newline}"
+        if insert_at == len(lines) and lines and not lines[-1].endswith(("\n", "\r")):
+            lines[-1] = lines[-1] + newline
+        lines.insert(insert_at, new_line)
+    else:
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            lines[-1] = lines[-1] + newline
+        lines.append(f"[{section}]{newline}")
+        lines.append(f"{key} = {value}{newline}")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.writelines(lines)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return True
+
+
+# ── Platform / discovery ────────────────────────────────────────────
+
+
+def _norm_os(os_name):
+    name = (os_name or platform.system() or "").strip()
+    if name.lower() in ("darwin", "macos", "mac", "osx"):
+        return "Darwin"
+    if name.lower().startswith("linux"):
+        return "Linux"
+    return name
+
+
+def platform_libkey(os_name=None, machine=None):
+    """The plugin.cfg [libraries] key for this platform."""
+    os_name = _norm_os(os_name)
+    machine = (machine or platform.machine() or "").lower()
+    arm = machine in ("arm64", "aarch64")
+    if os_name == "Darwin":
+        return "macos.arm64" if arm else "macos.x64"
+    return "linux.aarch64" if arm else "linux.x64"
+
+
+def _vpx_base(home=None, os_name=None):
+    """The folder holding the versioned VPX user folders."""
+    os_name = _norm_os(os_name)
+    if os_name == "Darwin":
+        home = Path(home) if home else Path.home()
+        return home / "Library" / "Application Support" / "VPinballX"
+    if home is not None:
+        return Path(home) / ".local" / "share" / "VPinballX"
+    xdg = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".local" / "share"
+    return base / "VPinballX"
+
+
+def find_vpx_user_dir(home=None, os_name=None):
+    """Newest "10.x" (x >= 8) VPX user folder, or None.
+
+    Folders containing ``VPinballX.ini`` are preferred; when none has
+    an ini, the newest versioned folder still wins (the ini then
+    falls back to the app folder's copy — see :func:`_find_ini`).
+    """
+    base = _vpx_base(home, os_name)
+    if not base.is_dir():
+        return None
+    candidates = []
+    for entry in base.iterdir():
+        if not entry.is_dir():
+            continue
+        m = _USER_DIR_RE.match(entry.name)
+        if m and int(m.group(1)) >= 8:
+            candidates.append((int(m.group(1)), entry))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda c: c[0], reverse=True)
+    for _minor, entry in candidates:
+        if (entry / "VPinballX.ini").is_file():
+            return entry
+    return candidates[0][1]
+
+
+def find_vpx_app(home=None, os_name=None):
+    """The VPinballX .app bundle (macOS), or None."""
+    if _norm_os(os_name) != "Darwin":
+        return None
+    roots = [Path("/Applications")]
+    home = Path(home) if home else Path.home()
+    roots.append(home / "Applications")
+    for root in roots:
+        if not root.is_dir():
+            continue
+        apps = sorted(p for p in root.glob("VPinballX*.app") if p.is_dir())
+        if apps:
+            return apps[0]
+    return None
+
+
+def _app_ini(app):
+    """VPinballX.ini in/around the app bundle, if one exists."""
+    if not app:
+        return None
+    app = Path(app)
+    for folder in (app, app / "Contents", app.parent):
+        if not folder.is_dir():
+            continue
+        for entry in folder.iterdir():
+            if entry.is_file() and entry.name.lower() == "vpinballx.ini":
+                return entry
+    return None
+
+
+def _find_ini(user_dir, app):
+    if user_dir:
+        ini = Path(user_dir) / "VPinballX.ini"
+        if ini.is_file():
+            return ini
+        app_ini = _app_ini(app)
+        if app_ini is not None:
+            return app_ini
+        return ini
+    return _app_ini(app)
+
+
+def vpx_version(user_dir, app):
+    """VPX version string: folder name ("10.9"), refined by the app
+    bundle's Info.plist CFBundleShortVersionString when available."""
+    version = None
+    if user_dir:
+        name = Path(user_dir).name
+        if _USER_DIR_RE.match(name):
+            version = name
+    if app:
+        plist_path = Path(app) / "Contents" / "Info.plist"
+        if plist_path.is_file():
+            try:
+                with open(plist_path, "rb") as f:
+                    plist = plistlib.load(f)
+                short = plist.get("CFBundleShortVersionString")
+                if short:
+                    version = str(short).strip()
+            except Exception:
+                pass
+    return version
+
+
+def version_ok(version):
+    """True when ``version`` is >= 10.8.1.
+
+    A bare "10.9" counts (10.9 > 10.8.1); a bare "10.8" does not —
+    without a patch number it cannot be shown to be >= 10.8.1
+    (:func:`vpx_version` refines it from the plist when it can).
+    """
+    if not version:
+        return False
+    m = _VERSION_RE.match(str(version).strip())
+    if not m:
+        return False
+    try:
+        parts = tuple(int(p) for p in m.group(1).split("."))
+    except ValueError:
+        return False
+    if len(parts) == 2 and parts == (10, 8):
+        return False
+    padded = (parts + (0, 0, 0))[:3]
+    return padded >= _MIN_VERSION
+
+
+def vpx_running():
+    """True when a VPinballX process is running (pgrep '^VPinballX')."""
+    try:
+        proc = subprocess.run(
+            ["pgrep", "^VPinballX"], capture_output=True, text=True
+        )
+        return proc.returncode == 0
+    except (FileNotFoundError, OSError):
+        return False
+
+
+# ── Plugin folders and scripts ──────────────────────────────────────
+
+
+def parse_plugin_cfg(path):
+    """Parsed plugin.cfg ({section: {key: value}}, lowercased)."""
+    return _read_ini_file(path)
+
+
+def is_vpmu_plugin_dir(path):
+    """True when ``path`` holds the VPMU plugin for this platform:
+    plugin.cfg [configuration] id = "vpmu" and the library named for
+    this platform in [libraries] exists inside it."""
+    if not path:
+        return False
+    path = Path(path)
+    cfg_path = path / "plugin.cfg"
+    if not path.is_dir() or not cfg_path.is_file():
+        return False
+    cfg = _read_ini_file(cfg_path)
+    if (cfg.get("configuration", {}).get("id") or "").lower() != "vpmu":
+        return False
+    lib = cfg.get("libraries", {}).get(platform_libkey())
+    if not lib:
+        return False
+    return (path / lib).is_file()
+
+
+def _plugin_version(path):
+    if not path:
+        return None
+    cfg = _read_ini_file(Path(path) / "plugin.cfg")
+    return cfg.get("configuration", {}).get("version") or None
+
+
+def find_plugin_target(user_dir, app):
+    """Where the VPMU plugin lives / should live.
+
+    An existing VPMU plugin folder in the app bundle's PlugIns or the
+    user folder's plugins/ wins; otherwise the default
+    ``<user_dir>/plugins/vpmu``.
+    """
+    candidates = []
+    if app:
+        plugins = Path(app) / "Contents" / "PlugIns"
+        if plugins.is_dir():
+            candidates.extend(sorted(p for p in plugins.iterdir() if p.is_dir()))
+    if user_dir:
+        plugins = Path(user_dir) / "plugins"
+        if plugins.is_dir():
+            candidates.extend(sorted(p for p in plugins.iterdir() if p.is_dir()))
+    for cand in candidates:
+        if is_vpmu_plugin_dir(cand):
+            return cand
+    if user_dir:
+        return Path(user_dir) / "plugins" / "vpmu"
+    if app:
+        return Path(app) / "Contents" / "PlugIns" / "vpmu"
+    return None
+
+
+def _find_file_ci(folder, name):
+    """Case-insensitive file lookup directly inside ``folder``."""
+    if not folder or not Path(folder).is_dir():
+        return None
+    for entry in Path(folder).iterdir():
+        if entry.is_file() and entry.name.lower() == name.lower():
+            return entry
+    return None
+
+
+def script_locations(name, user_dir, app):
+    """Where VPX finds the system script ``name``.
+
+    The first existing copy among: app root, app root/user, app
+    root/scripts, app root/tables, user dir, user dir/user, user
+    dir/scripts (case-insensitive). Default: user dir/scripts/<name>.
+    """
+    folders = []
+    if app:
+        app = Path(app)
+        folders.extend([app, app / "user", app / "scripts", app / "tables"])
+    if user_dir:
+        user_dir = Path(user_dir)
+        folders.extend([user_dir, user_dir / "user", user_dir / "scripts"])
+    for folder in folders:
+        found = _find_file_ci(folder, name)
+        if found is not None:
+            return found
+    if user_dir:
+        return Path(user_dir) / "scripts" / name
+    if app:
+        return Path(app) / "scripts" / name
+    return Path(name)
+
+
+# ── State (kept package + pending ini edit) ─────────────────────────
+
+_STATE_NAME = "vpmu-setup-state.json"
+_PACKAGE_DIR_NAME = "vpmu-package"
+
+
+def _support_dir(overrides):
+    support = overrides.get("support_dir")
+    if support:
+        return Path(support)
+    return Path(_app_config.support_dir)
+
+
+def _state_path(support):
+    return Path(support) / _STATE_NAME
+
+
+def _read_state(support):
+    try:
+        data = json.loads(_state_path(support).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_state(support, state):
+    support = Path(support)
+    support.mkdir(parents=True, exist_ok=True)
+    _state_path(support).write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+
+def _kept_dir(support):
+    return Path(support) / _PACKAGE_DIR_NAME
+
+
+def _package_kept(support):
+    kept = _kept_dir(support)
+    return (kept / "plugins" / "vpmu" / "plugin.cfg").is_file()
+
+
+# ── File placement helpers ──────────────────────────────────────────
+
+
+def _copy_atomic(src, dest):
+    """Copy a file with a write-temp-then-rename-onto pattern."""
+    src, dest = Path(src), Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.parent / (dest.name + ".tmp-vpmu")
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dest)
+
+
+def _backup_ini(ini_path):
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = Path(f"{ini_path}.before-vpmu-{stamp}")
+    shutil.copy2(ini_path, backup)
+    return backup
+
+
+def _apply_ini_edit(ini_path):
+    """Enable VPMU in VPinballX.ini (with a timestamped backup).
+
+    Sets [Plugin.VPMU] Enable = 1 and copies PinMAMEPath from
+    [Plugin.PinMAME] only when VPMU's own is unset. Returns True when
+    the ini was (or already was fully) updated.
+    """
+    ini_path = Path(ini_path)
+    if ini_path.is_file():
+        _backup_ini(ini_path)
+    ini_set(ini_path, "Plugin.VPMU", "Enable", "1")
+    pinmame_path = ini_get(ini_path, "Plugin.PinMAME", "PinMAMEPath")
+    if pinmame_path:
+        ini_set(
+            ini_path,
+            "Plugin.VPMU",
+            "PinMAMEPath",
+            pinmame_path,
+            only_if_empty=True,
+        )
+    return True
+
+
+def _ini_enabled(ini_path):
+    value = ini_get(ini_path, "Plugin.VPMU", "Enable")
+    return (value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# ── Resolution of the install layout ────────────────────────────────
+
+
+def _resolve(overrides):
+    """Resolve home/os/support/user_dir/app from overrides + discovery."""
+    home = overrides.get("home")
+    os_name = overrides.get("os_name")
+    user_dir = overrides.get("user_dir")
+    if user_dir is None:
+        user_dir = find_vpx_user_dir(home=home, os_name=os_name)
+    else:
+        user_dir = Path(user_dir)
+    if "app" in overrides:
+        app = Path(overrides["app"]) if overrides["app"] else None
+    else:
+        app = find_vpx_app(home=home, os_name=os_name)
+    return {
+        "home": home,
+        "os_name": os_name,
+        "support_dir": _support_dir(overrides),
+        "user_dir": user_dir,
+        "app": app,
+    }
+
+
+# ── Readiness ───────────────────────────────────────────────────────
+
+_MISSING_TEXT = {
+    "vpx_not_found": "Visual Pinball X was not found",
+    "vpx_version": "Visual Pinball X is too old (VPMU needs version 10.8.1 or newer)",
+    "plugin": "the VPMU plugin is not installed",
+    "script:spike2.vbs": "the spike2.vbs script is missing",
+    "script:cgc.vbs": "the cgc.vbs script is missing",
+    "not_enabled": "VPMU is not enabled in VPinballX.ini",
+}
+
+
+def check_readiness(repair=False, **overrides):
+    """Full VPMU readiness snapshot for the user's VPX install.
+
+    With ``repair=True``, best-effort repairs run first: a deferred
+    ini edit is applied once VPX is closed, and missing plugin/script
+    pieces are re-placed from the kept package copy. Repairs never
+    raise; what happened is recorded in the extra ``repaired`` key.
+    """
+    repaired = []
+    if repair:
+        try:
+            repaired = _repair(overrides)
+        except Exception as e:  # repairs are best-effort
+            logger.warning(f"VPMU repair failed: {e}")
+            repaired = []
+
+    env = _resolve(overrides)
+    user_dir, app, support = env["user_dir"], env["app"], env["support_dir"]
+    ini_path = _find_ini(user_dir, app) if (user_dir or app) else None
+    version = vpx_version(user_dir, app) if (user_dir or app) else None
+    v_ok = version_ok(version)
+    plugin_target = find_plugin_target(user_dir, app) if (user_dir or app) else None
+    plugin_present = bool(plugin_target and is_vpmu_plugin_dir(plugin_target))
+    scripts = {}
+    for name in SCRIPTS:
+        loc = script_locations(name, user_dir, app) if (user_dir or app) else None
+        scripts[name] = bool(loc and Path(loc).is_file())
+    enabled = _ini_enabled(ini_path) if ini_path else False
+    state = _read_state(support)
+    ini_pending = bool(state.get("ini_pending"))
+    running = vpx_running()
+
+    missing = []
+    if not user_dir:
+        missing.append("vpx_not_found")
+    elif not v_ok:
+        missing.append("vpx_version")
+    if not plugin_present:
+        missing.append("plugin")
+    for name in SCRIPTS:
+        if not scripts[name]:
+            missing.append(f"script:{name}")
+    if not enabled:
+        missing.append("not_enabled")
+
+    ready = not missing
+    if ready:
+        message = ""
+    else:
+        parts = [_MISSING_TEXT.get(code, code) for code in missing]
+        message = "VPMU is not ready yet: " + "; ".join(parts) + "."
+
+    result = {
+        "ready": ready,
+        "user_dir": str(user_dir) if user_dir else None,
+        "ini_path": str(ini_path) if ini_path else None,
+        "vpx_version": version,
+        "vpx_version_ok": v_ok,
+        "plugin_present": plugin_present,
+        "plugin_version": _plugin_version(plugin_target) if plugin_present else None,
+        "plugin_target": str(plugin_target) if plugin_target else None,
+        "scripts": scripts,
+        "enabled": enabled,
+        "ini_pending": ini_pending,
+        "vpx_running": running,
+        "package_kept": _package_kept(support),
+        "missing": missing,
+        "message": message,
+    }
+    if repair:
+        result["repaired"] = repaired
+    return result
+
+
+def _repair(overrides):
+    """Best-effort repairs for check_readiness(repair=True)."""
+    repaired = []
+    env = _resolve(overrides)
+    user_dir, app, support = env["user_dir"], env["app"], env["support_dir"]
+    if not user_dir:
+        return repaired
+    ini_path = _find_ini(user_dir, app)
+    state = _read_state(support)
+    running = vpx_running()
+    kept = _kept_dir(support)
+
+    # (1) Deferred ini edit, once VPX is closed.
+    if state.get("ini_pending") and not running and ini_path:
+        try:
+            _apply_ini_edit(ini_path)
+            state["ini_pending"] = False
+            _write_state(support, state)
+            repaired.append("ini")
+        except Exception as e:
+            logger.warning(f"VPMU deferred ini edit failed: {e}")
+
+    # (2) Re-place missing plugin/scripts from the kept package.
+    if _package_kept(support):
+        plugin_target = find_plugin_target(user_dir, app)
+        placed_any = False
+        if plugin_target and not is_vpmu_plugin_dir(plugin_target):
+            try:
+                src_dir = kept / "plugins" / "vpmu"
+                for src in sorted(src_dir.rglob("*")):
+                    if src.is_file():
+                        _copy_atomic(src, plugin_target / src.relative_to(src_dir))
+                repaired.append("plugin")
+                placed_any = True
+            except Exception as e:
+                logger.warning(f"VPMU plugin re-place failed: {e}")
+        for name in SCRIPTS:
+            loc = script_locations(name, user_dir, app)
+            if not Path(loc).is_file():
+                src = kept / "scripts" / name
+                if src.is_file():
+                    try:
+                        _copy_atomic(src, loc)
+                        repaired.append(f"script:{name}")
+                        placed_any = True
+                    except Exception as e:
+                        logger.warning(f"VPMU script re-place failed: {e}")
+        # Placing pieces may also require the ini enable.
+        if placed_any and not running and ini_path and not _ini_enabled(ini_path):
+            try:
+                _apply_ini_edit(ini_path)
+                if state.get("ini_pending"):
+                    state["ini_pending"] = False
+                    _write_state(support, state)
+                repaired.append("ini")
+            except Exception as e:
+                logger.warning(f"VPMU ini edit during repair failed: {e}")
+    return repaired
+
+
+# ── Install ─────────────────────────────────────────────────────────
+
+
+def _find_package_root(extract_dir):
+    """The extracted dir (top level or one level down) that looks
+    like a VPMU package: plugins/vpmu/plugin.cfg + scripts/spike2.vbs."""
+    extract_dir = Path(extract_dir)
+    candidates = [extract_dir]
+    if extract_dir.is_dir():
+        candidates.extend(sorted(p for p in extract_dir.iterdir() if p.is_dir()))
+    for cand in candidates:
+        if (cand / "plugins" / "vpmu" / "plugin.cfg").is_file() and (
+            cand / "scripts" / "spike2.vbs"
+        ).is_file():
+            return cand
+    return None
+
+
+def install_package(package_path, **overrides):
+    """Install VPMU from a user-supplied official release .tar.gz.
+
+    Mirrors the package's install.sh placement rules. Never raises
+    for expected failures — the result dict carries ``error``.
+    """
+    result = {
+        "success": False,
+        "error": "",
+        "version": None,
+        "plugin_target": None,
+        "scripts_placed": [],
+        "ini_updated": False,
+        "ini_deferred": False,
+        "readiness": None,
+    }
+
+    def _finish():
+        try:
+            result["readiness"] = check_readiness(repair=False, **overrides)
+        except Exception:
+            result["readiness"] = None
+        return result
+
+    env = _resolve(overrides)
+    user_dir, app, support = env["user_dir"], env["app"], env["support_dir"]
+    if not user_dir:
+        result["error"] = (
+            "Visual Pinball X was not found, so VPMU cannot be installed."
+        )
+        return _finish()
+
+    package_path = Path(package_path)
+    if not package_path.is_file():
+        result["error"] = "The VPMU package file was not found."
+        return _finish()
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="vpmu-package-"))
+    try:
+        # Safe extraction: reject absolute paths and ".." members.
+        try:
+            with tarfile.open(package_path, "r:*") as tar:
+                for member in tar.getmembers():
+                    name = member.name
+                    parts = [p for p in name.replace("\\", "/").split("/") if p]
+                    if os.path.isabs(name) or ".." in parts:
+                        result["error"] = (
+                            "The package contains unsafe file paths, so "
+                            "nothing was installed."
+                        )
+                        return _finish()
+                tar.extractall(tmp_dir)
+        except (tarfile.TarError, OSError) as e:
+            result["error"] = f"That file could not be read as a VPMU package: {e}"
+            return _finish()
+
+        root = _find_package_root(tmp_dir)
+        if root is None:
+            result["error"] = (
+                "That package does not look like a VPMU release package, "
+                "so nothing was installed."
+            )
+            return _finish()
+
+        plugin_src = root / "plugins" / "vpmu"
+        cfg = _read_ini_file(plugin_src / "plugin.cfg")
+        result["version"] = cfg.get("configuration", {}).get("version") or None
+        libkey = platform_libkey(os_name=env["os_name"])
+        lib_name = cfg.get("libraries", {}).get(libkey)
+        if not lib_name or not (plugin_src / lib_name).is_file():
+            result["error"] = (
+                "This package is for a different system, so nothing "
+                "was installed."
+            )
+            return _finish()
+
+        plugin_target = find_plugin_target(user_dir, app)
+        result["plugin_target"] = str(plugin_target) if plugin_target else None
+
+        # Plugin files, temp-then-rename onto each destination.
+        for src in sorted(plugin_src.rglob("*")):
+            if src.is_file():
+                _copy_atomic(src, plugin_target / src.relative_to(plugin_src))
+
+        # System scripts where VPX finds them.
+        scripts_placed = []
+        for name in SCRIPTS:
+            src = root / "scripts" / name
+            if src.is_file():
+                _copy_atomic(src, script_locations(name, user_dir, app))
+                scripts_placed.append(name)
+        result["scripts_placed"] = scripts_placed
+
+        # Clear quarantine on macOS (best effort).
+        if _norm_os(env["os_name"]) == "Darwin":
+            try:
+                subprocess.run(
+                    ["xattr", "-dr", "com.apple.quarantine", str(plugin_target)],
+                    capture_output=True,
+                    check=False,
+                )
+            except (FileNotFoundError, OSError):
+                pass
+
+        # Keep a copy of the package's plugin + scripts in the state dir.
+        kept = _kept_dir(support)
+        if kept.exists():
+            shutil.rmtree(kept)
+        kept_plugin = kept / "plugins" / "vpmu"
+        kept_plugin.mkdir(parents=True, exist_ok=True)
+        for src in sorted(plugin_src.rglob("*")):
+            if src.is_file():
+                shutil.copy2(src, kept_plugin / src.relative_to(plugin_src))
+        kept_scripts = kept / "scripts"
+        kept_scripts.mkdir(parents=True, exist_ok=True)
+        for name in SCRIPTS:
+            src = root / "scripts" / name
+            if src.is_file():
+                shutil.copy2(src, kept_scripts / name)
+
+        # Ini: defer while VPX is running, otherwise edit now (with backup).
+        ini_path = _find_ini(user_dir, app)
+        state = {
+            "version": result["version"],
+            "plugin_target": str(plugin_target) if plugin_target else None,
+            "ini_path": str(ini_path) if ini_path else None,
+            "ini_pending": False,
+            "scripts": scripts_placed,
+        }
+        if vpx_running():
+            state["ini_pending"] = True
+            result["ini_deferred"] = True
+        elif ini_path:
+            _apply_ini_edit(ini_path)
+            result["ini_updated"] = True
+        _write_state(support, state)
+
+        result["success"] = True
+        return _finish()
+    except Exception as e:
+        logger.warning(f"VPMU install failed: {e}")
+        result["error"] = f"VPMU could not be installed: {e}"
+        return _finish()
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+# ── Library audit ───────────────────────────────────────────────────
+
+
+def _expected_display(status, required_set):
+    """(expected value to report, display name) for a required set."""
+    expected = status.get("expected") if isinstance(status, dict) else None
+    display = None
+    if isinstance(expected, dict):
+        display = expected.get("image_display")
+    elif isinstance(expected, str):
+        display = expected
+    if display is None and required_set:
+        try:
+            from backend.services.spike.set_builder import expected_image
+
+            info = expected_image(required_set)
+            if info:
+                expected = info
+                display = info.get("image_display")
+        except Exception:
+            pass
+    return expected, display
+
+
+def audit_library(tables):
+    """Audit table dicts ({"id", "name", "folder_path"}) for Spike gaps.
+
+    A table counts as relevant when spike_service says so, or when its
+    script's c_game_name is a known set in the sets database.
+    """
+    try:
+        from backend.services.spike.set_builder import sets_index
+
+        known_sets = {e["set"].lower() for e in sets_index() if e.get("set")}
+    except Exception:
+        known_sets = set()
+
+    rows = []
+    for table in tables or []:
+        folder = table.get("folder_path")
+        if not folder:
+            continue
+        folder_path = Path(folder)
+        try:
+            status = spike_service.table_spike_status(folder_path)
+        except Exception as e:
+            logger.warning(f"VPMU audit: status failed for {folder}: {e}")
+            continue
+        script = status.get("script") or {}
+        c_game_name = script.get("c_game_name")
+        relevant = bool(status.get("relevant"))
+        extra_relevant = False
+        if (
+            not relevant
+            and c_game_name
+            and str(c_game_name).lower() in known_sets
+        ):
+            relevant = True
+            extra_relevant = True
+        if not relevant:
+            continue
+
+        if extra_relevant:
+            wiring = "unsupported"
+            required_set = str(c_game_name).lower()
+        else:
+            wiring = script.get("wiring")
+            required_set = status.get("required_set")
+        set_status = status.get("set_status")
+        expected, display = _expected_display(status, required_set)
+
+        set_valid = False
+        present_but_invalid = False
+        if set_status == "present" and required_set:
+            zip_path = folder_path / "pinmame" / "roms" / f"{required_set}.zip"
+            info = None
+            if zip_path.is_file():
+                try:
+                    info = spike_service._set_zip_info(zip_path)
+                except Exception:
+                    info = None
+            set_valid = info is not None
+            present_but_invalid = not set_valid
+
+        gaps = []
+        if present_but_invalid:
+            gaps.append(
+                f"The set file {required_set}.zip is damaged or incomplete."
+            )
+        elif set_status == "missing":
+            if display:
+                gaps.append(
+                    f"The ROM set {required_set}.zip is missing — build it "
+                    f"from the Stern SD-card image {display} in VPMU.app, "
+                    "then place the set in pinmame/roms."
+                )
+            else:
+                gaps.append(
+                    f"The ROM set {required_set}.zip is missing from "
+                    "pinmame/roms."
+                )
+        elif set_status == "needs_build":
+            if display:
+                gaps.append(
+                    f"The ROM set {required_set}.zip still needs to be "
+                    f"built from the Stern SD-card image {display} in "
+                    "VPMU.app."
+                )
+            else:
+                gaps.append(
+                    f"The ROM set {required_set}.zip still needs to be "
+                    "built from the Stern SD-card image in VPMU.app."
+                )
+        if wiring == "convertible":
+            gaps.append(
+                "This table is not yet converted for VPMU — convert it "
+                "to wire its script for the plugin."
+            )
+        elif wiring == "unsupported":
+            gaps.append(
+                "This table's script can't be converted for VPMU "
+                "automatically."
+            )
+
+        spike_files = status.get("spike_files") or []
+        has_set_zip = any(f.get("kind") == "set_zip" for f in spike_files)
+        has_sd_image = any(f.get("kind") == "sd_image" for f in spike_files)
+        can_auto_fix = bool(
+            has_set_zip
+            or has_sd_image
+            or (wiring == "convertible" and set_status == "present")
+        )
+
+        rows.append(
+            {
+                "table_id": table.get("id"),
+                "name": table.get("name"),
+                "wiring": wiring,
+                "required_set": required_set,
+                "set_status": set_status,
+                "set_valid": set_valid,
+                "expected": expected,
+                "can_auto_fix": can_auto_fix,
+                "gaps": gaps,
+            }
+        )
+
+    healthy = sum(1 for r in rows if not r["gaps"])
+    return {
+        "tables": rows,
+        "summary": {
+            "relevant": len(rows),
+            "healthy": healthy,
+            "with_gaps": len(rows) - healthy,
+        },
+    }

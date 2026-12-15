@@ -76,6 +76,7 @@ from backend.routers import (
     scraper,
     patches,
     tools,
+    vpmu,
     vbs_manager,
     ini_manager,
     updates,
@@ -229,6 +230,7 @@ app.include_router(settings_router.router)
 app.include_router(scraper.router)
 app.include_router(patches.router)
 app.include_router(tools.router)
+app.include_router(vpmu.router)
 app.include_router(vbs_manager.router)
 app.include_router(ini_manager.router)
 app.include_router(updates.router)

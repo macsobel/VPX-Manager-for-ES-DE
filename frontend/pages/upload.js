@@ -18,6 +18,8 @@ const UploadPage = {
         vpsId: '',
         vpsType: '',
         deletedFiles: [], // List of relative paths to delete on server
+        spikeExpected: null, // {set, folder, version, image_display} when the table needs a built set
+        spikeIndex: [], // All known sets [{set, folder, version}] for local match checks
     },
     _searchTimeout: null,
 
@@ -112,6 +114,7 @@ const UploadPage = {
                     </button>
                     <div id="import-status" style="font-size: 0.85rem; color: var(--text-muted);"></div>
                 </div>
+                <div id="import-spike-panel"></div>
 
                 <!-- Progress overlay -->
                 <div id="import-overlay" class="import-overlay" style="display: none;">
@@ -193,6 +196,7 @@ const UploadPage = {
             vbsFile: null, iniFile: null,
             vpsId: '', vpsType: '', vpsVersion: '', vpsTableUrl: '', ipdbId: '',
             deletedFiles: [],
+            spikeExpected: null, spikeIndex: [],
         };
         ['vpx', 'b2s', 'rom', 'puppack', 'flexdmd', 'music', 'altsound', 'altcolor', 'nvram', 'vbs', 'ini'].forEach(id => {
             const status = document.getElementById(`status-${id}`);
@@ -495,7 +499,7 @@ const UploadPage = {
             slot.classList.remove('has-file');
             if (hint) hint.style.display = '';
         }
-        if (slotId === 'rom') this._updateRomSternNote();
+        if (slotId === 'rom') this._updateRomMatchIndicator();
         this._updateImportButton();
     },
 
@@ -518,11 +522,17 @@ const UploadPage = {
             console.info('VPIN-MANAGER: VPX Parse Response:', data);
 
             if (data.success) {
+                // Context for the ROM slot: what set this table needs, and the
+                // known sets used to check dropped files locally. Silent —
+                // no UI of its own beyond the ROM guidance/match line below.
+                this._state.spikeExpected = data.spike_expected || null;
+                this._state.spikeIndex = Array.isArray(data.spike_index) ? data.spike_index : [];
                 if (data.roms && data.roms.length > 0) {
                     this._updateRomGuidance(data.roms);
                 } else {
                     this._updateRomGuidance([]);
                 }
+                this._updateRomMatchIndicator();
 
                 if (data.altcolors && data.altcolors.length > 0) {
                     this._updateAltcolorGuidance(data.altcolors);
@@ -577,6 +587,20 @@ const UploadPage = {
     _updateRomGuidance(roms) {
         const romDesc = document.getElementById('desc-rom');
         const romBadge = document.getElementById('badge-rom');
+
+        // Tables that run through a built set: the ROM slot expects that
+        // set's zip, or the SD-card image it is built from.
+        const spikeExpected = this._state.spikeExpected;
+        if (spikeExpected && spikeExpected.set) {
+            if (romDesc) {
+                romDesc.innerHTML = `Expected ROMs: <strong>${this._esc(spikeExpected.set)}.zip</strong> or the Stern SD-card image <strong>${this._esc(spikeExpected.image_display || '')}</strong>`;
+            }
+            if (romBadge) {
+                romBadge.textContent = 'Required';
+                romBadge.className = 'slot-badge required';
+            }
+            return;
+        }
 
         if (!roms || roms.length === 0) {
             if (romBadge) {
@@ -985,6 +1009,8 @@ const UploadPage = {
         const progressText = document.getElementById('import-progress-text');
         overlay.style.display = 'flex';
         progressText.textContent = 'Preparing import...';
+        const spikePanel = document.getElementById('import-spike-panel');
+        if (spikePanel) spikePanel.innerHTML = '';
 
         try {
             const formData = new FormData();
@@ -1037,6 +1063,7 @@ const UploadPage = {
 
             if (data.success) {
                 const tableId = data.id;
+                let spikePipeline = data.spike_pipeline || null;
                 const vpsNote = this._state.vpsId ? ' (VPS matched)' : '';
                 Toast.success(`Table created: ${data.folder}${vpsNote}`);
 
@@ -1080,11 +1107,12 @@ const UploadPage = {
                             headers['x-webkit-relative-path'] = encodeURIComponent(file.webkitRelativePath);
                         }
 
-                        await apiFetch(`/api/upload/file-to-table/${tableId}`, {
+                        const fDataRes = await apiFetch(`/api/upload/file-to-table/${tableId}`, {
                             method: 'POST',
                             headers: headers,
                             body: fData,
                         });
+                        if (fDataRes && fDataRes.spike_pipeline) spikePipeline = fDataRes.spike_pipeline;
                     }
                 }
 
@@ -1098,13 +1126,17 @@ const UploadPage = {
                 fetch('/api/tables/scan', { method: 'POST' }).catch(() => { });
                 setTimeout(async () => {
                     overlay.style.display = 'none';
+                    // Game-code setup runs as part of the import: silent on
+                    // success, a plain error / readiness panel only when a
+                    // step could not complete.
+                    if (spikePipeline && !spikePipeline.success) {
+                        this._handleSpikePipelineFailure(spikePipeline, document.getElementById('import-spike-panel'));
+                    }
                     const hasPupPack = this._state.puppackFile && (!Array.isArray(this._state.puppackFile) || this._state.puppackFile.length > 0);
                     if (hasPupPack && tableId) {
                         this._showPupPackPrompt(tableId, name);
                     } else if (this._hasStagedPac()) {
                         this._showPacPrompt(name);
-                    } else if (tableId && await this._showSpikePromptIfRelevant(tableId, name)) {
-                        // Spike prompt shown (it resets the form itself)
                     } else {
                         this._resetState();
                     }
@@ -1163,12 +1195,13 @@ const UploadPage = {
         }
     },
 
-    /* ── Stern Spike / VPMU ─────────────────────────── */
+    /* ── Game-code set context (silent on the happy path) ── */
 
-    // Stern Spike game-code packages look like
+    // Stern game-code packages look like
     // "godzilla_pro-1_31_0.Release.sdcard.raw.zip": game words (with an
     // edition word such as pro/premium/le), a dash, then the version with
-    // underscores. Returns {game, edition, version, isSdImage} or null.
+    // underscores. Returns {game, edition, folder, version, isSdImage} or
+    // null. Purely a local classifier — it never renders or toasts.
     _parseSternSpikeFilename(filename) {
         if (!filename) return null;
         const name = String(filename).split(/[\\/]/).pop().trim();
@@ -1180,201 +1213,168 @@ const UploadPage = {
         const words = gamePart.split('_').filter(Boolean);
         const editions = { pro: 'Pro', premium: 'Premium', le: 'LE', limited: 'Limited' };
         let edition = '';
+        let editionWord = '';
         if (words.length > 1 && editions[words[words.length - 1].toLowerCase()]) {
-            edition = editions[words.pop().toLowerCase()];
+            editionWord = words.pop().toLowerCase();
+            edition = editions[editionWord];
         }
         const game = words.map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
         return {
             game,
             edition,
+            folder: [...words.map(w => w.toLowerCase()), ...(editionWord ? [editionWord] : [])].join('_'),
             version: m ? m[2].replace(/_/g, '.') : '',
             isSdImage,
         };
     },
 
-    // Immediate feedback when a Stern Spike package lands in the ROM slot.
-    _updateRomSternNote() {
-        const status = document.getElementById('status-rom');
-        if (!status) return;
-        const files = Array.isArray(this._state.romFiles) ? this._state.romFiles : [];
-        const hit = files
-            .map(f => ({ file: f, stern: this._parseSternSpikeFilename(f && f.name) }))
-            .find(x => x.stern);
-        if (!hit) return;
+    // Classify one dropped ROM file against what this table expects.
+    // Returns 'match' | 'incompatible' | 'unrecognized' | null (null =
+    // not game code at all, no indicator). Uses the known-sets index from
+    // parse-vpx when available; without it, a file that is not the
+    // expected set/image can only be reported as unrecognized.
+    _classifyRomFile(file) {
+        const expected = this._state.spikeExpected;
+        if (!expected || !expected.set || !file || !file.name) return null;
+        const name = String(file.name).split(/[\\/]/).pop().trim();
+        if (!/\.zip$/i.test(name)) return null;
+        const index = Array.isArray(this._state.spikeIndex) ? this._state.spikeIndex : [];
 
-        const { game, edition, version } = hit.stern;
-        const label = [game, edition].filter(Boolean).join(' ');
-        const note = document.createElement('div');
-        note.id = 'stern-note-rom';
-        note.style.cssText = 'margin-top: var(--space-sm); display: flex; align-items: flex-start; gap: var(--space-sm); border: 1px dashed var(--accent-emerald); padding: var(--space-sm) var(--space-md); border-radius: var(--radius-md); background: rgba(16, 185, 129, 0.05); font-size: 0.82rem; line-height: 1.45; text-align: left;';
-        note.innerHTML = `<span style="color: var(--accent-emerald); font-weight: 700; white-space: nowrap;">⚡ Stern Spike</span><span style="color: var(--text-secondary);">Recognized as Stern Spike game code${label ? ` for <strong style="color: var(--text-primary);">${this._esc(label)}</strong>` : ''}${version ? `, version <strong style="color: var(--text-primary);">${this._esc(version)}</strong>` : ''}. After import, VPX Manager will check this table's VPMU set and wiring.</span>`;
-        status.appendChild(note);
-        Toast.success(`Stern Spike game code recognized: ${label || hit.file.name}${version ? ' ' + version : ''}`);
-    },
-
-    _spikeVersionLabel(file) {
-        if (!file || !file.version) return '';
-        const v = String(file.version);
-        return /^\d+(_\d+)+$/.test(v) ? v.replace(/_/g, '.') : v;
-    },
-
-    _spikeGameFile(status) {
-        const files = (status && status.spike_files) || [];
-        return files.find(f => f && f.game) || null;
-    },
-
-    _spikeGameLabel(status) {
-        const f = this._spikeGameFile(status);
-        if (!f) return '';
-        return [f.game, f.edition].filter(Boolean).join(' ');
-    },
-
-    _spikeWiringText(status) {
-        const script = (status && status.script) || {};
-        if (script.wiring === 'wired') return 'Already wired for VPMU';
-        if (script.wiring === 'convertible') return `Conversion available${script.map_title ? ` (${script.map_title})` : ''}`;
-        if (script.wiring === 'unsupported') return 'Not supported for VPMU conversion';
-        return script.wiring || 'Unknown';
-    },
-
-    _spikeSetText(status) {
-        if (!status) return '';
-        const setName = status.required_set || 'set';
-        if (status.set_status === 'present') return `Set ${setName} in place`;
-        if (status.set_status === 'needs_build') return status.message || `Set ${setName} still needs building in VPMU.app`;
-        if (status.set_status === 'missing') return `Set ${setName} missing`;
-        return status.message || status.set_status || '';
-    },
-
-    // The one primary action for a status, if any: place an unplaced set
-    // first, otherwise offer conversion when the set is in place.
-    _spikeActionFor(status) {
-        if (!status || !status.relevant) return null;
-        const files = status.spike_files || [];
-        // A set zip that is not in pinmame/roms yet (the backend reports a
-        // `location` per file; contract-only responses have no location and
-        // every set zip counts). Prefer the one matching the required set.
-        const setZips = files.filter(f => f && f.kind === 'set_zip' && (!f.location || f.location !== 'pinmame/roms'));
-        const setFile = setZips.find(f => status.required_set && f.matched_set === status.required_set)
-            || setZips.find(f => f.matched_set)
-            || (setZips.length && setZips.every(f => !('matched_set' in f)) ? setZips[0] : null);
-        const alreadyPlaced = status.set_status === 'present' && setFile && setFile.matched_set === status.required_set;
-        if (setFile && !alreadyPlaced) {
-            return { type: 'place-set', filename: setFile.filename, label: 'Place set in pinmame/roms' };
+        if (/\.sdcard\./i.test(name)) {
+            const parsed = this._parseSternSpikeFilename(name);
+            if (!parsed || !parsed.folder) return 'unrecognized';
+            const sameFolder = index.filter(e => e && e.folder === parsed.folder);
+            const exact = sameFolder.find(e => e.version === parsed.version);
+            if (exact) return exact.set === expected.set ? 'match' : 'incompatible';
+            if (sameFolder.length > 0) return 'incompatible';
+            if (parsed.folder === expected.folder) {
+                return parsed.version === expected.version ? 'match' : 'incompatible';
+            }
+            return 'unrecognized';
         }
-        const wiring = status.script && status.script.wiring;
-        if (wiring === 'convertible' && status.set_status === 'present') {
-            return { type: 'convert', label: 'Convert table for VPMU' };
-        }
+
+        const stem = name.replace(/\.zip$/i, '').toLowerCase();
+        if (stem === String(expected.set).toLowerCase()) return 'match';
+        if (index.some(e => e && String(e.set).toLowerCase() === stem)) return 'incompatible';
+        // Set-shaped name (e.g. "swars_131h") that is not a known set.
+        if (/^[a-z0-9]+_\d+[a-z]?$/.test(stem)) return 'unrecognized';
         return null;
     },
 
-    _spikeStatusHtml(status) {
-        const gameLabel = this._spikeGameLabel(status);
-        const gameFile = this._spikeGameFile(status);
-        const version = gameFile ? this._spikeVersionLabel(gameFile) : '';
-        const script = status.script || {};
-        const action = this._spikeActionFor(status);
-        const files = status.spike_files || [];
-        const row = (label, value) => `
-            <div style="display: flex; gap: var(--space-md); font-size: 0.88rem; line-height: 1.5;">
-                <span style="color: var(--text-muted); min-width: 92px; flex-shrink: 0;">${label}</span>
-                <span style="color: var(--text-primary);">${value}</span>
-            </div>`;
+    // One indicator line under the ROM slot description, in the slot's
+    // existing desc idiom. Shows the worst state across all game-code
+    // files currently in the slot; nothing at all for other tables/files.
+    _updateRomMatchIndicator() {
+        const desc = document.getElementById('desc-rom');
+        let note = document.getElementById('rom-match-note');
+        const clear = () => { if (note) note.remove(); };
+        if (!desc || !this._state.spikeExpected) { clear(); return; }
+
+        const files = Array.isArray(this._state.romFiles) ? this._state.romFiles : [];
+        const states = files.map(f => this._classifyRomFile(f)).filter(Boolean);
+        if (states.length === 0) { clear(); return; }
+        const worst = states.includes('incompatible') ? 'incompatible'
+            : states.includes('unrecognized') ? 'unrecognized' : 'match';
+
+        if (!note) {
+            note = document.createElement('div');
+            note.id = 'rom-match-note';
+            desc.after(note);
+        }
+        note.style.cssText = 'margin-top: 4px; font-size: 0.82rem; line-height: 1.45;';
+        if (worst === 'match') {
+            note.innerHTML = `<span style="color: var(--accent-emerald); font-weight: 600;">✓ looks correct</span>`;
+        } else if (worst === 'incompatible') {
+            note.innerHTML = `<span style="color: #f87171;">✕ This file is Stern game code for a different game or version than this table needs.</span>`;
+        } else {
+            note.innerHTML = `<span style="color: var(--text-muted);">This file could not be recognized as the game code this table needs.</span>`;
+        }
+    },
+
+    /* ── VPMU readiness drop area ─────────────────────── */
+
+    // Compact drop zone shown only when Visual Pinball X is not ready
+    // for the plugin this table needs: plain text, a small plain link to
+    // the official releases (same idiom as the Pac2VNI key link in
+    // tools.js), and the zone itself is the .tar.gz drop target.
+    _vpmuReadinessHtml(readiness, zoneId, inputId) {
+        const message = (readiness && readiness.message) || 'Visual Pinball X needs the VPMU plugin to run this table.';
         return `
-            <div style="display: grid; gap: var(--space-xs); margin-bottom: var(--space-md);">
-                ${gameLabel ? row('Game', `<strong>${this._esc(gameLabel)}</strong>${version ? ` <span style="color: var(--text-muted);">· game code ${this._esc(version)}</span>` : ''}`) : ''}
-                ${script.c_game_name ? row('Script', `<code>${this._esc(script.c_game_name)}</code>`) : ''}
-                ${status.required_set ? row('Required set', `<code>${this._esc(status.required_set)}</code>`) : ''}
-                ${status.set_status ? row('Set status', this._esc(this._spikeSetText(status))) : ''}
-                ${row('Wiring', this._esc(this._spikeWiringText(status)))}
+            <div id="${zoneId}" style="border: 1px dashed var(--glass-border); border-radius: var(--radius-md); padding: var(--space-md); margin-top: var(--space-md); font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5; cursor: pointer;">
+                <div>${this._esc(message)}</div>
+                <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 0.35rem;">
+                    Drop the VPMU package (.tar.gz) here to install it, or choose the file.
+                    <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">Download the VPMU package (.tar.gz for your system) from the official releases</a>
+                </div>
+                ${readiness && readiness.ini_pending ? `<div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.35rem;">VPMU will be switched on the next time Visual Pinball X is closed.</div>` : ''}
+                <input type="file" id="${inputId}" accept=".tar.gz,.tgz" style="display: none;">
             </div>
-            ${files.length ? `<div style="font-size: 0.78rem; color: var(--text-muted); line-height: 1.5; margin-bottom: var(--space-md);">${files.map(f => `<div>${this._esc(f.filename || '')}${f.kind ? ` <span style="color: var(--text-tertiary);">(${this._esc(f.kind)})</span>` : ''}</div>`).join('')}</div>` : ''}
-            ${action && action.type === 'convert' ? `<p style="margin-bottom: var(--space-md); color: var(--text-secondary); line-height: 1.5; font-size: 0.88rem;">Your original table is kept as-is — conversion creates a separate <strong>(VPMU)</strong> copy wired for VPMU.</p>` : ''}
         `;
     },
 
-    async _fetchSpikeStatus(tableId) {
-        if (!tableId) return null;
+    _bindVpmuDrop(zoneId, inputId, onInstalled) {
+        const zone = document.getElementById(zoneId);
+        const input = document.getElementById(inputId);
+        if (!zone || !input) return;
+        zone.addEventListener('click', () => input.click());
+        input.addEventListener('change', async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (file) await this._installVpmuPackage(file, onInstalled);
+            input.value = '';
+        });
+        zone.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); zone.style.borderColor = 'var(--accent-blue)'; });
+        zone.addEventListener('dragleave', (e) => { e.preventDefault(); e.stopPropagation(); zone.style.borderColor = 'var(--glass-border)'; });
+        zone.addEventListener('drop', async (e) => {
+            e.preventDefault(); e.stopPropagation();
+            zone.style.borderColor = 'var(--glass-border)';
+            const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+            if (file) await this._installVpmuPackage(file, onInstalled);
+        });
+    },
+
+    async _installVpmuPackage(file, onInstalled) {
         try {
-            const data = await apiFetch(`/api/tools/spike/status/${tableId}`);
-            // Backend reports lookup failures as {success: false, error} with a 200
-            if (!data || data.success === false) return null;
-            return data;
+            const formData = new FormData();
+            formData.append('file', file);
+            const data = await apiFetch('/api/tools/vpmu/install', { method: 'POST', body: formData });
+            if (data && data.success === false) throw new Error(data.error || 'Install failed');
+            Toast.success('VPMU package installed');
+            if (typeof onInstalled === 'function') onInstalled(data && data.readiness ? data.readiness : null);
         } catch (e) {
-            return null;
+            Toast.error('VPMU install failed: ' + e.message);
         }
     },
 
-    async _showSpikePromptIfRelevant(tableId, tableName, fromEdit = false) {
-        const status = await this._fetchSpikeStatus(tableId);
-        if (!status || !status.relevant) return false;
-        this._showSpikePrompt(tableId, tableName, status, fromEdit);
-        return true;
-    },
-
-    _showSpikePrompt(tableId, tableName, status, fromEdit = false) {
-        const action = this._spikeActionFor(status);
-        Modal.show(`
-            <h3 class="modal-title">Stern Spike / VPMU</h3>
-            <p style="margin-bottom: 1.5rem; color: var(--text-secondary); line-height: 1.5;"><strong>${this._esc(tableName)}</strong> uses a Stern Spike script, so it can run through VPMU with the right game-code set in place.</p>
-            ${this._spikeStatusHtml(status)}
-            <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end;">
-                <button class="btn btn-secondary" onclick="Modal.hide(); window.location.hash='#tables';">Done</button>
-                ${action ? `<button class="btn btn-primary" id="btn-spike-action">${action.label}</button>` : ''}
-            </div>
-        `);
-        if (!fromEdit) this._resetState();
-        const btn = document.getElementById('btn-spike-action');
-        if (btn && action) {
-            btn.onclick = () => this._runSpikeAction(tableId, action, tableName, fromEdit);
-        }
-    },
-
-    async _runSpikeAction(tableId, action, tableName, fromEdit = false) {
-        const btn = document.getElementById('btn-spike-action');
-        if (btn) {
-            btn.disabled = true;
-            btn.innerHTML = '<div class="spinner" style="width: 14px; height: 14px; display: inline-block;"></div> Working...';
-        }
-        try {
-            const url = action.type === 'place-set' ? '/api/tools/spike/place-set' : '/api/tools/spike/convert';
-            const payload = action.type === 'place-set'
-                ? { table_id: tableId, filename: action.filename }
-                : { table_id: tableId };
-            const data = await apiFetch(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-            });
-            if (data && data.already_present) {
-                Toast.info(`${data.filename || action.filename || 'Set'} is already in pinmame/roms — already in place`);
-                const freshStatus = await this._fetchSpikeStatus(tableId);
-                if (freshStatus && freshStatus.relevant) {
-                    this._showSpikePrompt(tableId, tableName, freshStatus, fromEdit);
-                } else {
-                    Modal.hide();
-                    window.location.hash = '#tables';
-                }
+    // Show the readiness drop area in a panel element (upload completion
+    // area / add-files form). Re-renders itself from fresh readiness
+    // after an install; removes itself once everything is ready.
+    _showVpmuReadinessPanel(panel, readiness) {
+        if (!panel) return;
+        const render = (current) => {
+            if (current && current.ready) {
+                panel.innerHTML = '';
                 return;
             }
-            if (data && data.success === false) throw new Error(data.error || data.message || 'Action failed');
-            Toast.success((data && data.message) || (action.type === 'convert'
-                ? `Converted table for VPMU${data && data.output_file ? `: ${data.output_file}` : ''}`
-                : `Set placed in pinmame/roms${data && data.filename ? `: ${data.filename}` : ''}`));
-            const fresh = await this._fetchSpikeStatus(tableId);
-            if (fresh && fresh.relevant) {
-                this._showSpikePrompt(tableId, tableName, fresh, fromEdit);
-            } else {
-                Modal.hide();
-                window.location.hash = '#tables';
-            }
-        } catch (e) {
-            Toast.error('Spike action failed: ' + e.message);
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = action.label;
-            }
+            panel.innerHTML = this._vpmuReadinessHtml(current, 'vpmu-drop-upload', 'vpmu-file-upload');
+            this._bindVpmuDrop('vpmu-drop-upload', 'vpmu-file-upload', async (fresh) => {
+                if (fresh) { render(fresh); return; }
+                try {
+                    const next = await apiFetch('/api/tools/vpmu/readiness');
+                    render(next);
+                } catch (e) { panel.innerHTML = ''; }
+            });
+        };
+        render(readiness);
+    },
+
+    // Post-import/add-files failure handling: a readiness gap gets the
+    // drop area; anything else is a plain error toast. Success is silent.
+    _handleSpikePipelineFailure(pipeline, panel) {
+        if (!pipeline || pipeline.success) return;
+        if (pipeline.readiness && !pipeline.readiness.ready && panel) {
+            this._showVpmuReadinessPanel(panel, pipeline.readiness);
+        } else {
+            Toast.error(pipeline.error || 'The game code for this table could not be set up.');
         }
     },
 
@@ -1530,6 +1530,7 @@ const UploadPage = {
                             Cancel
                         </button>
                     </div>
+                    <div id="addfiles-spike-panel"></div>
 
                     <div id="import-overlay" class="import-overlay" style="display: none;">
                         <div class="import-overlay-content">
@@ -1545,6 +1546,21 @@ const UploadPage = {
             // Re-init file state
             this._resetState();
             this._state.vpsId = t.vps_id;
+
+            // Context-aware ROM slot for tables that run through a built
+            // set: show the expected set / SD-card image and check dropped
+            // files against it (same guidance + match line as import).
+            fetch(`/api/tools/spike/status/${tableId}`)
+                .then(res => res.json())
+                .then(st => {
+                    if (st && st.relevant && st.expected && st.expected.set) {
+                        this._state.spikeExpected = st.expected;
+                        if (Array.isArray(st.spike_index)) this._state.spikeIndex = st.spike_index;
+                        this._updateRomGuidance([]);
+                        this._updateRomMatchIndicator();
+                    }
+                })
+                .catch(() => { });
 
             // If matched to VPS, fetch metadata to show guidance links
             if (t.vps_id) {
@@ -1808,6 +1824,7 @@ const UploadPage = {
         });
 
         let uploaded = 0;
+        let spikePipeline = null;
 
         try {
             // 1. Process deletions first
@@ -1838,17 +1855,29 @@ const UploadPage = {
                     body: formData,
                 });
                 const data = await res.json();
+                if (data.spike_pipeline) spikePipeline = data.spike_pipeline;
                 if (!data.success) {
                     Toast.error(`Failed: ${data.error}`);
                 }
             }
-            Toast.success(`Changes applied successfully`);
+            // Game-code setup is silent on success; failures surface below.
+            if (!(spikePipeline && !spikePipeline.success)) {
+                Toast.success(`Changes applied successfully`);
+            }
             progressText.textContent = 'Done! Updating library...';
 
             // Trigger a table scan refresh
             fetch('/api/tables/scan', { method: 'POST' }).catch(() => { });
             setTimeout(async () => {
                 overlay.style.display = 'none';
+                const spikeFailed = spikePipeline && !spikePipeline.success;
+                const readinessGap = spikeFailed && spikePipeline.readiness && !spikePipeline.readiness.ready;
+                if (spikeFailed) {
+                    this._handleSpikePipelineFailure(spikePipeline, document.getElementById('addfiles-spike-panel'));
+                }
+                // With a readiness gap, stay on this page so the drop area
+                // above can be used; otherwise follow the usual flow.
+                if (readinessGap) return;
                 const hasPupPack = this._state.puppackFile && (!Array.isArray(this._state.puppackFile) || this._state.puppackFile.length > 0);
                 const tableName = document.querySelector('.page-header .badge-neutral')?.nextSibling?.textContent?.trim() || "this table";
                 if (hasPupPack && tableId) {
@@ -1856,8 +1885,6 @@ const UploadPage = {
                     this._showPupPackPrompt(tableId, tableName);
                 } else if (this._hasStagedPac()) {
                     this._showPacPrompt(tableName, true);
-                } else if (tableId && await this._showSpikePromptIfRelevant(tableId, tableName, true)) {
-                    // Spike prompt shown; its Done button returns to #tables
                 } else {
                     window.location.hash = '#tables';
                 }

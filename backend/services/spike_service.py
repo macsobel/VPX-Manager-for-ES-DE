@@ -8,12 +8,12 @@ conversions with the vendored vpmu-patcher (MIT, by stenou and
 contributors — see backend/services/spike/NOTICE.md).
 
 Safety rules:
-- Building a ROM set from a Stern SD-card image is OUT OF SCOPE here:
-  that is VPMU.app's job, because it verifies the image against its own
-  CRC database. The vendored patcher's ``rom.py`` only parses sets that
-  are already built. This service never fakes a build; it reports
-  ``needs_build`` with a message telling the user to build the set in
-  VPMU.app.
+- Building a ROM set from a Stern SD-card image is done by the in-repo
+  set builder (:mod:`backend.services.spike.set_builder`, a port of
+  VPMU's builder): it identifies the image against the CRC database in
+  ``sets_data`` and verifies every ROM file's CRC-32 as it writes the
+  set. ``run_spike_pipeline`` drives it; a set is only ever built from
+  an image that classifies as a match for the table's required set.
 - Conversion never modifies the original table: the patcher writes a
   ``<Table> (VPMU).vpx`` copy beside it.
 - ``place_set`` never overwrites an existing set in ``pinmame/roms``
@@ -29,6 +29,8 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+
+from .spike import set_builder
 
 logger = logging.getLogger(__name__)
 
@@ -313,6 +315,179 @@ def check_wiring(script_text):
     return result
 
 
+def _required_set_from_check(check):
+    """The VPMU set a checked script needs, or None.
+
+    A wired script needs the set named by its own ``cGameName``; a
+    convertible script needs its matched map's set. Anything else
+    needs no set.
+    """
+    if check["wiring"] == "wired" and check["c_game_name"]:
+        return check["c_game_name"].lower()
+    if check["wiring"] == "convertible" and check["map"]:
+        return check["map"]["set"]
+    return None
+
+
+def expected_for_script(script_text):
+    """The set + expected SD image for a script, or None.
+
+    None for a normal table (not wired for VPMU and not convertible).
+    For a wired or convertible script: ``{"set", "folder", "version",
+    "image_display"}`` from the set database; when the required set is
+    not in the database the folder/version/image fields are None.
+    """
+    if not script_text:
+        return None
+    required = _required_set_from_check(check_wiring(script_text))
+    if not required:
+        return None
+    expected = set_builder.expected_image(required)
+    if expected is None:
+        return {
+            "set": required,
+            "folder": None,
+            "version": None,
+            "image_display": None,
+        }
+    return {"set": required, **expected}
+
+
+# ── Game-code classification ────────────────────────────────────────
+
+
+def _sets_db_index():
+    """The known sets as [{"set", "folder", "version"}] (set_builder)."""
+    return set_builder.sets_index()
+
+
+def _set_for_folder_version(index, folder, version):
+    for row in index:
+        if row["folder"] == folder and row["version"] == version:
+            return row["set"]
+    return None
+
+
+def classify_game_code_file(path, required_set):
+    """Classify one file against a table's required set.
+
+    Returns {"state", "set", "detail"} where ``state`` is:
+
+    - ``match`` — this file is (or builds) exactly ``required_set``;
+      a set zip whose *contents* are the required game counts even
+      when its file name is wrong (the pipeline renames it).
+    - ``incompatible`` — recognized game code, but not the set this
+      table needs (another game, or another version of the game).
+    - ``unrecognized`` — looks like Stern game code but cannot be
+      matched to any known set.
+    - ``not_game_code`` — a plain ROM zip or other file.
+
+    ``required_set`` may be None (the table is not wired/convertible,
+    so it has no set requirement). Choice for that case: a file that is
+    exactly a known set is reported ``incompatible`` — it is real game
+    code, but there is no requirement it could ever satisfy on this
+    table — and anything else game-code-shaped is ``unrecognized``.
+    """
+    path = Path(path)
+    info = inspect_spike_file(path)
+    kind = info["kind"]
+
+    if kind in ("rom_zip", "other"):
+        return {
+            "state": "not_game_code",
+            "set": None,
+            "detail": "Not Stern game code.",
+        }
+
+    index = _sets_db_index()
+    known_sets = {row["set"] for row in index}
+
+    if kind == "set_zip":
+        stem = path.stem.lower()
+        if required_set and stem == required_set:
+            return {
+                "state": "match",
+                "set": required_set,
+                "detail": f"{path.name} is the {required_set} set.",
+            }
+        if stem in known_sets:
+            return {
+                "state": "incompatible",
+                "set": stem,
+                "detail": f"{path.name} is the {stem} set.",
+            }
+        contents = _set_zip_info(path)
+        if contents is not None:
+            folder, version_text = contents
+            if required_set:
+                expected = set_builder.expected_image(required_set)
+                if expected is not None and expected["folder"] == folder:
+                    return {
+                        "state": "match",
+                        "set": required_set,
+                        "detail": (
+                            f"{path.name} contains the {folder} game code "
+                            f"for {required_set}; only its name is wrong."
+                        ),
+                    }
+            folder_sets = [r for r in index if r["folder"] == folder]
+            if folder_sets:
+                contents_set = None
+                if version_text:
+                    m = re.search(r"\d+(?:\.\d+)+", version_text)
+                    if m:
+                        contents_set = _set_for_folder_version(
+                            index, folder, m.group(0)
+                        )
+                return {
+                    "state": "incompatible",
+                    "set": contents_set,
+                    "detail": (
+                        f"{path.name} contains game code for {folder}, "
+                        "not the set this table needs."
+                    ),
+                }
+        return {
+            "state": "unrecognized",
+            "set": None,
+            "detail": f"{path.name} could not be matched to a known set.",
+        }
+
+    # sd_image: identify by the (folder, version) parsed from its name.
+    folder = info["game"] or ""
+    if info["edition"]:
+        folder = f"{folder}_{info['edition']}"
+    version = info["version"]
+    exact = _set_for_folder_version(index, folder, version)
+    if exact is not None:
+        if required_set and exact == required_set:
+            return {
+                "state": "match",
+                "set": exact,
+                "detail": f"{path.name} is the image for {exact}.",
+            }
+        return {
+            "state": "incompatible",
+            "set": exact,
+            "detail": f"{path.name} is the image for {exact}.",
+        }
+    if any(row["folder"] == folder for row in index):
+        return {
+            "state": "incompatible",
+            "set": None,
+            "detail": (
+                f"{path.name} is a recognized game ({folder}), but "
+                f"version {version} is not one this table is known to "
+                "work with."
+            ),
+        }
+    return {
+        "state": "unrecognized",
+        "set": None,
+        "detail": f"{path.name} could not be matched to a known game.",
+    }
+
+
 # ── Table status ────────────────────────────────────────────────────
 
 
@@ -380,6 +555,12 @@ def table_spike_status(table_folder):
         "set_status": None,
         "message": "",
         "spike_files": [],
+        "expected": None,
+        "game_code": [],
+        # The full known-set index, so the edit-files UI can classify a
+        # dropped game-code file as match / incompatible / unrecognized
+        # the same way the upload page does.
+        "spike_index": set_builder.sets_index(),
     }
     if not table_folder.is_dir():
         status["message"] = "Table folder not found."
@@ -406,10 +587,7 @@ def table_spike_status(table_folder):
                 "wiring": wiring,
                 "map_title": matched_map["title"] if matched_map else None,
             }
-            if wiring == "wired" and check["c_game_name"]:
-                status["required_set"] = check["c_game_name"].lower()
-            elif wiring == "convertible" and matched_map:
-                status["required_set"] = matched_map["set"]
+            status["required_set"] = _required_set_from_check(check)
 
     spike_files = status["spike_files"]
     status["relevant"] = bool(
@@ -435,11 +613,8 @@ def table_spike_status(table_folder):
             if image_match:
                 status["set_status"] = "needs_build"
                 messages.append(
-                    f"The ROM set {required}.zip still needs to be built from "
-                    "the Stern SD-card image in VPMU.app — VPX Manager cannot "
-                    "build sets (VPMU.app verifies the image against its own "
-                    "CRC database). Build it there, then place the set in "
-                    "pinmame/roms."
+                    f"The set {required}.zip still needs to be built from "
+                    "the Stern SD-card image in this folder."
                 )
             else:
                 status["set_status"] = "missing"
@@ -454,6 +629,15 @@ def table_spike_status(table_folder):
                 "automatically."
             )
     status["message"] = " ".join(messages)
+
+    if required:
+        status["expected"] = set_builder.expected_image(required)
+    for f in spike_files:
+        if f["kind"] not in ("set_zip", "sd_image"):
+            continue
+        base = table_folder if f["location"] == "table" else roms_dir
+        classified = classify_game_code_file(base / f["filename"], required)
+        status["game_code"].append({"file": f["filename"], **classified})
     return status
 
 
@@ -634,4 +818,222 @@ def convert_table(table_folder):
     result["success"] = True
     result["message"] = f"Converted table written to {result['output_file']}."
     logger.info(f"Spike: converted {vpx_path.name} -> {result['output_file']}")
+    return result
+
+
+# ── Pipeline ────────────────────────────────────────────────────────
+
+
+def _check_readiness():
+    """VPMU setup readiness via the vpmu_setup service, or None.
+
+    Imported lazily: vpmu_setup imports this module, so a top-level
+    import would be circular. If the module is absent (or errors), the
+    pipeline degrades gracefully and treats readiness as satisfied.
+    """
+    try:
+        from backend.services import vpmu_setup
+
+        return vpmu_setup.check_readiness(repair=True)
+    except Exception as e:
+        logger.debug(f"Spike: readiness check unavailable: {e}")
+        return None
+
+
+def _ensure_set_placed(table_folder, status, classified):
+    """Get the required set into pinmame/roms from matching game code.
+
+    ``classified`` rows are classify_game_code_file results plus
+    ``file``/``kind``/``location``/``path``. Returns (steps, error):
+    error is None when the set is present afterwards (or was already),
+    else a plain-language message. Cases, in order: already present;
+    a matching set zip already in pinmame/roms under a wrong name
+    (renamed, never overwriting); a matching set zip in the table root
+    (place_set); a matching SD image (set_builder.build_set).
+    """
+    steps = []
+    required = status["required_set"]
+    if not required:
+        return steps, None
+    if status["set_status"] == "present":
+        steps.append(f"{required}.zip is already in pinmame/roms.")
+        return steps, None
+
+    roms_dir = table_folder / "pinmame" / "roms"
+    matches = [c for c in classified if c["state"] == "match"]
+
+    for c in matches:
+        if c["kind"] == "set_zip" and c["location"] == "pinmame/roms":
+            target = roms_dir / f"{required}.zip"
+            if target.exists():
+                steps.append(f"{required}.zip is already in pinmame/roms.")
+                return steps, None
+            try:
+                roms_dir.mkdir(parents=True, exist_ok=True)
+                c["path"].rename(target)
+            except OSError as e:
+                return steps, f"Could not rename {c['file']} to {required}.zip: {e}"
+            steps.append(f"Renamed {c['file']} to {required}.zip in pinmame/roms.")
+            return steps, None
+
+    for c in matches:
+        if c["kind"] == "set_zip" and c["location"] == "table":
+            placed = place_set(table_folder, c["file"])
+            if placed["success"] or placed.get("already_present"):
+                steps.append(f"Placed {required}.zip in pinmame/roms.")
+                return steps, None
+            return steps, placed["error"] or "Could not place the set."
+
+    for c in matches:
+        if c["kind"] == "sd_image":
+            built = set_builder.build_set(
+                c["path"], out_dir=roms_dir, expected_set=required
+            )
+            if built["success"] or built.get("already_present"):
+                steps.append(
+                    f"Built {required}.zip from {c['file']}."
+                )
+                return steps, None
+            return steps, built["error"] or (
+                f"Could not build the {required} set from {c['file']}."
+            )
+
+    return steps, None
+
+
+def run_spike_pipeline(table_folder):
+    """Run the whole Spike setup for one table folder.
+
+    Checks (and repairs) VPMU setup readiness, classifies any Stern
+    game code in the folder against the table's required set, applies
+    a matching set (rename / place / build from the SD image), then
+    converts the table when it is convertible and its set is present.
+    Incompatible or unrecognized game code is never applied.
+
+    Returns {"ran", "success", "error", "steps", "match_state",
+    "readiness", "status"}; ``ran`` is False for tables with nothing
+    Spike about them.
+    """
+    table_folder = Path(table_folder)
+    result = {
+        "ran": False,
+        "success": False,
+        "error": "",
+        "steps": [],
+        "match_state": None,
+        "readiness": None,
+        "status": None,
+    }
+    status = table_spike_status(table_folder)
+    result["status"] = status
+    if not status["relevant"]:
+        return result
+    result["ran"] = True
+    steps = result["steps"]
+    required = status["required_set"]
+
+    readiness = _check_readiness()
+    result["readiness"] = readiness
+    if readiness is not None:
+        steps.append(
+            "VPMU setup is ready."
+            if readiness.get("ready")
+            else "VPMU setup is not fully ready."
+        )
+
+    # Classify the game code on disk against the required set.
+    classified = []
+    for row in status["spike_files"]:
+        if row["kind"] not in ("set_zip", "sd_image"):
+            continue
+        base = (
+            table_folder
+            if row["location"] == "table"
+            else table_folder / "pinmame" / "roms"
+        )
+        entry = classify_game_code_file(base / row["filename"], required)
+        entry.update(
+            {
+                "file": row["filename"],
+                "kind": row["kind"],
+                "location": row["location"],
+                "path": base / row["filename"],
+            }
+        )
+        classified.append(entry)
+
+    states = [c["state"] for c in classified]
+    if "incompatible" in states:
+        result["match_state"] = "incompatible"
+    elif "unrecognized" in states:
+        result["match_state"] = "unrecognized"
+    elif "match" in states:
+        result["match_state"] = "match"
+
+    error = ""
+    blockers = [c for c in classified if c["state"] in ("incompatible", "unrecognized")]
+    if blockers:
+        # Wrong or unknown game code is never applied. Prefer reporting
+        # an incompatible file (we know what it is) over an unrecognized
+        # one.
+        blocker = next(
+            (c for c in blockers if c["state"] == "incompatible"), blockers[0]
+        )
+        if blocker["state"] == "incompatible":
+            if required:
+                other = blocker["set"] or blocker["detail"]
+                error = (
+                    f"The game code file {blocker['file']} is for {other}, "
+                    f"not the {required} this table needs."
+                )
+            else:
+                error = (
+                    f"The game code file {blocker['file']} is Stern game "
+                    "code, but this table does not use a Stern ROM set."
+                )
+        else:
+            error = (
+                f"The game code file {blocker['file']} could not be "
+                "recognized as a known Stern set, so it was not used."
+            )
+    elif required is None:
+        # Relevant but with no set requirement and no game code to
+        # apply: nothing to do in the set steps.
+        pass
+    else:
+        place_steps, place_error = _ensure_set_placed(
+            table_folder, status, classified
+        )
+        steps.extend(place_steps)
+        if place_error:
+            error = place_error
+
+    # Refresh status after any set work.
+    final = table_spike_status(table_folder)
+    result["status"] = final
+
+    if not error and required and final["set_status"] != "present":
+        error = final["message"] or (
+            f"The ROM set {required}.zip is not in pinmame/roms."
+        )
+
+    if not error:
+        script_info = final.get("script") or {}
+        if (
+            script_info.get("wiring") == "convertible"
+            and final["set_status"] == "present"
+        ):
+            converted = convert_table(table_folder)
+            if converted["success"]:
+                steps.append(converted["message"])
+                final = table_spike_status(table_folder)
+                result["status"] = final
+            else:
+                error = converted["message"] or "Conversion failed."
+
+    if not error and readiness is not None and not readiness.get("ready"):
+        error = readiness.get("message") or "VPMU is not set up yet."
+
+    result["error"] = error
+    result["success"] = not error
     return result

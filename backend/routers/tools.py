@@ -27,6 +27,7 @@ from backend.services.pac_service import (
 from backend.services.spike_service import (
     convert_table,
     place_set,
+    run_spike_pipeline,
     table_spike_status,
 )
 
@@ -875,8 +876,10 @@ async def convert_pac_files(req: PacConvertRequest):
 # Recognizes Stern Spike 2 ROM sets and SD-card images in a table's
 # folders, reports whether the table is wired for the VPMU plugin (or
 # convertible with a vendored vpmu-patcher map), places built sets into
-# pinmame/roms, and runs conversions. Building a set from an SD image
-# is VPMU.app's job, not this backend's — see spike_service.
+# pinmame/roms, and runs conversions. POST /spike/build runs the full
+# pipeline (VPMU readiness check/repair, set build from an SD image via
+# the in-repo set builder, placement, and conversion) — see
+# spike_service.run_spike_pipeline.
 
 
 class SpikePlaceSetRequest(BaseModel):
@@ -885,6 +888,10 @@ class SpikePlaceSetRequest(BaseModel):
 
 
 class SpikeConvertRequest(BaseModel):
+    table_id: int
+
+
+class SpikeBuildRequest(BaseModel):
     table_id: int
 
 
@@ -923,3 +930,12 @@ async def convert_spike_table(req: SpikeConvertRequest):
     if folder is None:
         return {"success": False, "error": "Table not found"}
     return convert_table(folder)
+
+
+@router.post("/spike/build")
+async def build_spike_table(req: SpikeBuildRequest):
+    """Run the Spike pipeline: readiness, set build/place, conversion."""
+    folder = await _spike_table_folder(req.table_id)
+    if folder is None:
+        return {"success": False, "error": "Table not found"}
+    return run_spike_pipeline(folder)
