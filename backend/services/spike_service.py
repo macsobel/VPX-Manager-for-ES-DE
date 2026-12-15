@@ -271,6 +271,7 @@ def _match_map(script_text):
     try:
         if str(SPIKE_DIR) not in sys.path:
             sys.path.insert(0, str(SPIKE_DIR))
+        # pyrefly: ignore[missing-import]
         from vpmu_patcher import convert as _convert
 
         _convert.map_folder = lambda: str(MAPS_DIR)
@@ -295,6 +296,7 @@ def extract_script(vpx_path):
     """
     if str(SPIKE_DIR) not in sys.path:
         sys.path.insert(0, str(SPIKE_DIR))
+    # pyrefly: ignore[missing-import]
     from vpmu_patcher import table as vpmu_table
 
     vpx_path = Path(vpx_path)
