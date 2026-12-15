@@ -189,6 +189,35 @@ const ToolsPage = {
                         </div>
                     </div>
                 </div>
+                <!-- Stern Game Database Card -->
+                <div class="settings-section">
+                    <div class="settings-section-title">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                            <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                            <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+                        </svg>
+                        Stern game database
+                    </div>
+                    <div class="card">
+                        <div class="card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                The list of Stern game code this app can recognize. It updates itself in the background; you can also check right now.
+                            </p>
+                            <div id="sets-db-status" style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <button class="btn btn-primary" id="btn-check-sets-db">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <polyline points="23 4 23 10 17 10"></polyline>
+                                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                                </svg>
+                                Check now
+                            </button>
+                            <div id="sets-db-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <!-- NVRAM Manager Detail Panel -->
@@ -263,6 +292,7 @@ const ToolsPage = {
             </div>
         `;
         this.bindEvents();
+        this.loadSetsDbStatus();
         this.loadPatchStats();
         // Arriving from a .pac upload prompt? Open the converter straight away.
         if (sessionStorage.getItem('vpx_open_tool') === 'pac2vni') {
@@ -296,6 +326,74 @@ const ToolsPage = {
         const btnSaveBackglass = document.getElementById('btn-save-backglass');
         if (btnSaveBackglass) {
             btnSaveBackglass.onclick = () => this.saveBackglassSettings();
+        }
+
+        const btnCheckSetsDb = document.getElementById('btn-check-sets-db');
+        if (btnCheckSetsDb) {
+            btnCheckSetsDb.onclick = () => this.checkSetsDbNow();
+        }
+    },
+
+    _renderSetsDbStatus(info) {
+        const el = document.getElementById('sets-db-status');
+        if (!el) return;
+        const version = info.db_version || 'unknown';
+        const source = info.source === 'downloaded' ? 'Downloaded update' : 'Bundled copy';
+        const upstream = info.upstream_repo ? ` · ${this._pacEsc(info.upstream_repo)}` : '';
+        const lastChecked = info.last_check_iso
+            ? `Last checked ${new Date(info.last_check_iso).toLocaleString()}`
+            : 'Not checked yet';
+        el.innerHTML = `
+            <div>Stern game database: <strong style="color: var(--text-primary);">${this._pacEsc(version)}</strong> (${source}${upstream})</div>
+            <div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">${lastChecked}</div>
+        `;
+    },
+
+    async loadSetsDbStatus() {
+        const el = document.getElementById('sets-db-status');
+        try {
+            const res = await fetch('/api/tools/sets-db/status');
+            const data = await res.json();
+            this._renderSetsDbStatus(data);
+        } catch (e) {
+            if (el) el.textContent = 'Could not load database status.';
+        }
+    },
+
+    async checkSetsDbNow() {
+        const btn = document.getElementById('btn-check-sets-db');
+        const outcome = document.getElementById('sets-db-outcome');
+        const originalContent = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<div class="spinner" style="width: 14px; height: 14px;"></div> Checking...';
+        if (outcome) outcome.textContent = '';
+        try {
+            const res = await fetch('/api/tools/sets-db/check', { method: 'POST' });
+            const data = await res.json();
+            this._renderSetsDbStatus(data);
+            if (outcome) {
+                if (data.outcome === 'updated') {
+                    outcome.style.color = 'var(--accent-emerald)';
+                    outcome.textContent = `Updated to version ${data.db_version || ''}`.trim();
+                } else if (data.outcome === 'current' || data.outcome === 'throttled') {
+                    outcome.style.color = 'var(--text-secondary)';
+                    outcome.textContent = "You're up to date";
+                } else if (data.outcome === 'disabled') {
+                    outcome.style.color = 'var(--text-secondary)';
+                    outcome.textContent = 'Database updates are turned off.';
+                } else {
+                    outcome.style.color = '#ef4444';
+                    outcome.textContent = "Couldn't check for an update. Please try again later.";
+                }
+            }
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = "Couldn't check for an update. Please try again later.";
+            }
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = originalContent;
         }
     },
 

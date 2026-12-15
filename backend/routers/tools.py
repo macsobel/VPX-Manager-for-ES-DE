@@ -939,3 +939,30 @@ async def build_spike_table(req: SpikeBuildRequest):
     if folder is None:
         return {"success": False, "error": "Table not found"}
     return run_spike_pipeline(folder)
+
+
+# ── Spike set-database updates ──────────────────────────────────────
+# The Tools page's "Stern game database" card: which database version
+# (a YYYY-MM-DD date) is in use, whether it is the bundled copy or a
+# downloaded update, when it was last checked, and a "Check now"
+# button. Both endpoints are plain ``def`` so FastAPI runs them in a
+# threadpool — the check is synchronous with a 5s fetch timeout, and
+# the POST runs the very same check_for_update(force=True) the
+# automatic startup check uses (one code path, two triggers).
+
+
+@router.get("/sets-db/status")
+def get_sets_db_status():
+    """Set-database status for the Tools page (never raises)."""
+    from backend.services.spike import db_update
+
+    return db_update.current_db_info()
+
+
+@router.post("/sets-db/check")
+def check_sets_db_now():
+    """Run the set-database update check now, ignoring the throttle."""
+    from backend.services.spike import db_update
+
+    outcome = db_update.check_for_update(force=True)
+    return {"outcome": outcome, **db_update.current_db_info()}

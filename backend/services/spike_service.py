@@ -14,10 +14,16 @@ Safety rules:
   ``sets_data`` and verifies every ROM file's CRC-32 as it writes the
   set. ``run_spike_pipeline`` drives it; a set is only ever built from
   an image that classifies as a match for the table's required set.
-- Conversion never modifies the original table: the patcher writes a
-  ``<Table> (VPMU).vpx`` copy beside it.
+- Conversion never modifies the original table's bytes: the patcher
+  writes its own copy, the original is stored as
+  ``<Table> (Original).zip``, and the converted copy takes the plain
+  table name (see convert_table / sync_conversion_state).
 - ``place_set`` never overwrites an existing set in ``pinmame/roms``
   and never deletes its source on failure.
+- An uploaded SD-card image is never filed into the library: it is
+  processed from the upload's staging copy (``extra_files``), only
+  the built set is kept, and the staged copy is cleared by the caller
+  when processing ends, whatever the outcome.
 """
 
 import json
@@ -361,6 +367,21 @@ def _sets_db_index():
     return set_builder.sets_index()
 
 
+def _sets_db_info():
+    """Set-database version/source in use (db_update.current_db_info).
+
+    Lazily imported like vpmu_setup below, and never raises: status
+    display must survive a broken update module.
+    """
+    try:
+        from backend.services.spike import db_update
+
+        return db_update.current_db_info()
+    except Exception as e:
+        logger.warning(f"Spike: sets-db info unavailable: {e}")
+        return {"db_version": None, "source": "bundled"}
+
+
 def _set_for_folder_version(index, folder, version):
     for row in index:
         if row["folder"] == folder and row["version"] == version:
@@ -492,16 +513,45 @@ def classify_game_code_file(path, required_set):
 
 
 def _find_vpx(table_folder: Path):
-    """The table's .vpx: the original (not a ``(VPMU)`` copy) if several."""
-    vpx_files = sorted(
-        f for f in table_folder.glob("*.vpx") if f.is_file()
-    )
+    """The table's primary .vpx.
+
+    The plain-stem file is the table: before conversion it is the
+    original, after conversion it is the converted table (the original
+    is stored away as ``<stem> (Original).zip`` and is not a .vpx at
+    all). A legacy `` (VPMU)``-suffixed file — the converted name from
+    an earlier design — is the fallback when no plain file exists.
+    """
+    vpx_files = sorted(f for f in table_folder.glob("*.vpx") if f.is_file())
     if not vpx_files:
         return None
     for f in vpx_files:
-        if "(vpmu)" not in f.stem.lower():
+        stem = f.stem.lower()
+        if "(vpmu)" not in stem and "(original)" not in stem:
+            return f
+    for f in vpx_files:
+        if "(vpmu)" in f.stem.lower():
             return f
     return vpx_files[0]
+
+
+ORIGINAL_ZIP_SUFFIX = " (Original).zip"
+
+
+def _stored_original(table_folder: Path):
+    """The stored-original zip in a table folder, or None.
+
+    After a conversion, the original table is kept as
+    ``<stem> (Original).zip`` (holding the original .vpx under its
+    plain name). A .zip is not a table file for ES-DE, VPX's built-in
+    frontend, or this manager's scanner, so the stored original never
+    shows up as a second table anywhere.
+    """
+    matches = sorted(
+        f
+        for f in table_folder.glob(f"*{ORIGINAL_ZIP_SUFFIX}")
+        if f.is_file()
+    )
+    return matches[0] if matches else None
 
 
 def _scan_spike_files(table_folder: Path):
@@ -561,6 +611,13 @@ def table_spike_status(table_folder):
         # dropped game-code file as match / incompatible / unrecognized
         # the same way the upload page does.
         "spike_index": set_builder.sets_index(),
+        # Which set database is in use (version date + bundled /
+        # downloaded), for status display.
+        "sets_db": _sets_db_info(),
+        # Conversion state: whether this folder's plain .vpx is a
+        # converted table, and the stored original's filename when
+        # one is kept. Filled in at the end of table_spike_status.
+        "conversion": {"converted": False, "stored_original": None},
     }
     if not table_folder.is_dir():
         status["message"] = "Table folder not found."
@@ -638,6 +695,7 @@ def table_spike_status(table_folder):
         base = table_folder if f["location"] == "table" else roms_dir
         classified = classify_game_code_file(base / f["filename"], required)
         status["game_code"].append({"file": f["filename"], **classified})
+    status["conversion"] = conversion_state(table_folder)
     return status
 
 
@@ -761,8 +819,15 @@ def convert_table(table_folder):
     """Convert a table with the vendored patcher.
 
     Refuses unless the table is ``convertible`` and its required set is
-    already in ``pinmame/roms``. The patcher writes a
-    ``<Table> (VPMU).vpx`` copy; the original is never modified.
+    already in ``pinmame/roms``. The patcher writes its converted copy
+    under a temporary name; this function then stores the original as
+    ``<Table> (Original).zip`` (the original .vpx inside, under its
+    plain name, plus its .vbs sidecar when it has one) and renames the
+    converted copy onto the plain ``<Table>.vpx`` name, so the table's
+    existing companions (.directb2s, .ini, .info, medias) keep serving
+    it and every frontend shows exactly one table. The stored original
+    is the re-conversion source and is restored automatically if the
+    converted file is removed (see sync_conversion_state).
     Returns {success, output_file, message}.
     """
     table_folder = Path(table_folder)
@@ -771,6 +836,12 @@ def convert_table(table_folder):
     vpx_path = _find_vpx(table_folder)
     if vpx_path is None:
         result["message"] = "No .vpx file found in the table folder."
+        return result
+    if _stored_original(table_folder) is not None:
+        result["message"] = (
+            "This table already has a stored original; it has already "
+            "been converted."
+        )
         return result
 
     status = table_spike_status(table_folder)
@@ -800,25 +871,245 @@ def convert_table(table_folder):
         return result
 
     expected = vpx_path.with_name(f"{vpx_path.stem} (VPMU).vpx")
+    converted_path = None
     if expected.exists():
-        result["output_file"] = expected.name
+        converted_path = expected
     else:
         # Fall back to any other .vpx the patcher left beside the source.
         for f in sorted(table_folder.glob("*.vpx")):
             if f.name != vpx_path.name:
-                result["output_file"] = f.name
+                converted_path = f
                 break
-    if result["output_file"] is None:
+    if converted_path is None:
         result["message"] = (
             "The patcher reported success but no converted table was "
             "found beside the original."
         )
         return result
 
+    stored = _store_original(vpx_path)
+    if stored is None:
+        result["message"] = (
+            "Could not store the original table; conversion was not "
+            "applied."
+        )
+        try:
+            converted_path.unlink()
+        except OSError:
+            pass
+        return result
+
+    try:
+        converted_path.replace(vpx_path)
+    except OSError as e:
+        # Roll back: put the original back from its stored zip.
+        _restore_original(table_folder)
+        result["message"] = f"Could not install the converted table: {e}"
+        return result
+
     result["success"] = True
-    result["message"] = f"Converted table written to {result['output_file']}."
-    logger.info(f"Spike: converted {vpx_path.name} -> {result['output_file']}")
+    result["output_file"] = vpx_path.name
+    result["message"] = (
+        f"Converted table installed as {vpx_path.name}; the original "
+        f"is stored as {stored.name}."
+    )
+    logger.info(
+        f"Spike: converted {vpx_path.name} (original stored as {stored.name})"
+    )
     return result
+
+
+# ── Conversion state: the stored original ──────────────────────────
+#
+# A converted table keeps the plain <Table>.vpx name (the converted
+# file), so ES-DE, VPX's built-in frontend, and this manager each see
+# exactly one table, and the companions keyed to the plain stem keep
+# serving it. The original is stored as ``<Table> (Original).zip`` in
+# the same folder — not a table file for any frontend or scanner, so
+# no hidden flags are needed. The zip holds the original .vpx under
+# its plain name (plus its .vbs sidecar, when it has one), so a
+# restore is a straight extract. If the converted file is removed,
+# sync_conversion_state restores the original from the zip (verified
+# against the zip's CRCs) and removes the zip.
+
+
+def _store_original(vpx_path: Path):
+    """Zip the original table (and its .vbs sidecar) for storage.
+
+    Writes ``<stem> (Original).zip`` beside the table, verifies it,
+    then removes the loose original files. Returns the zip path, or
+    None on failure (loose files left untouched in that case).
+    """
+    stored = vpx_path.with_name(f"{vpx_path.stem}{ORIGINAL_ZIP_SUFFIX}")
+    sidecar = vpx_path.with_suffix(".vbs")
+    has_sidecar = sidecar.is_file()
+    try:
+        with zipfile.ZipFile(stored, "w", zipfile.ZIP_STORED) as zf:
+            zf.write(vpx_path, arcname=vpx_path.name)
+            if has_sidecar:
+                zf.write(sidecar, arcname=sidecar.name)
+        with zipfile.ZipFile(stored) as zf:
+            if zf.testzip() is not None:
+                raise zipfile.BadZipFile("stored original failed CRC check")
+            names = set(zf.namelist())
+        if vpx_path.name not in names or (
+            has_sidecar and sidecar.name not in names
+        ):
+            raise zipfile.BadZipFile("stored original is missing entries")
+    except (OSError, zipfile.BadZipFile) as e:
+        logger.warning(f"Spike: could not store original {vpx_path.name}: {e}")
+        try:
+            stored.unlink()
+        except OSError:
+            pass
+        return None
+    try:
+        vpx_path.unlink()
+        if has_sidecar:
+            sidecar.unlink()
+    except OSError as e:
+        logger.warning(
+            f"Spike: stored {stored.name} but could not remove the "
+            f"loose original {vpx_path.name}: {e}"
+        )
+    return stored
+
+
+def _restore_original(table_folder: Path):
+    """Restore the stored original onto its plain name.
+
+    Extracts the .vpx (and .vbs sidecar) from ``<stem> (Original).zip``
+    after verifying every entry's CRC, then removes the zip. Returns
+    True on success; on any failure the zip is left in place and False
+    is returned.
+    """
+    stored = _stored_original(table_folder)
+    if stored is None:
+        return False
+    stem = stored.name[: -len(ORIGINAL_ZIP_SUFFIX)]
+    vpx_name = f"{stem}.vpx"
+    try:
+        with zipfile.ZipFile(stored) as zf:
+            bad = zf.testzip()
+            if bad is not None:
+                logger.warning(
+                    f"Spike: stored original {stored.name} is corrupt "
+                    f"(CRC mismatch in {bad}); not restoring"
+                )
+                return False
+            names = set(zf.namelist())
+            if vpx_name not in names:
+                logger.warning(
+                    f"Spike: stored original {stored.name} does not "
+                    f"contain {vpx_name}; not restoring"
+                )
+                return False
+            for entry in (vpx_name, f"{stem}.vbs"):
+                if entry in names:
+                    target = table_folder / entry
+                    with zf.open(entry) as src, open(target, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+    except (OSError, zipfile.BadZipFile) as e:
+        logger.warning(f"Spike: could not restore {stored.name}: {e}")
+        return False
+    try:
+        stored.unlink()
+    except OSError:
+        pass
+    logger.info(f"Spike: restored original table from {stored.name}")
+    return True
+
+
+def supersede_conversion(table_folder):
+    """Drop the stored original because a new upload superseded it.
+
+    Called when the user uploads a replacement table file for a table
+    that was previously converted: the new upload becomes the table of
+    record, so the previous stored original (the old version's
+    original) must not linger as a third version or a stale pairing.
+    The caller replaces the plain .vpx itself and re-runs the
+    pipeline, which converts the new upload fresh and stores ITS
+    original. Returns True when a stored original was removed.
+    """
+    table_folder = Path(table_folder)
+    stored = _stored_original(table_folder)
+    if stored is None:
+        return False
+    try:
+        stored.unlink()
+        logger.info(
+            f"Spike: removed stored original {stored.name} "
+            "(superseded by a new table upload)"
+        )
+        return True
+    except OSError as e:
+        logger.warning(f"Spike: could not remove {stored.name}: {e}")
+        return False
+
+
+def conversion_state(table_folder):
+    """Read-only conversion state for one table folder.
+
+    Returns {"converted", "stored_original"}: ``converted`` is True
+    when a stored original exists (the plain .vpx is then the
+    converted table), or when only a legacy `` (VPMU)``-suffixed
+    converted file is present. Never raises.
+    """
+    state = {"converted": False, "stored_original": None}
+    try:
+        table_folder = Path(table_folder)
+        stored = _stored_original(table_folder)
+        if stored is not None:
+            state["converted"] = True
+            state["stored_original"] = stored.name
+            return state
+        for f in table_folder.glob("*.vpx"):
+            if "(vpmu)" in f.stem.lower():
+                state["converted"] = True
+                break
+    except Exception as e:
+        logger.debug(f"Spike: conversion state check failed: {e}")
+    return state
+
+
+def sync_conversion_state(table_folder):
+    """Reconcile a folder's conversion state; returns the state.
+
+    - Legacy layout (plain original + `` (VPMU)`` converted copy, no
+      stored zip): normalized — the original is stored as a zip and
+      the converted copy takes the plain name.
+    - Stored original present but the plain .vpx gone (the converted
+      copy was removed): the original is restored from the zip.
+    Never raises.
+    """
+    table_folder = Path(table_folder)
+    try:
+        stored = _stored_original(table_folder)
+        vpx_files = [f for f in table_folder.glob("*.vpx") if f.is_file()]
+        plain = [f for f in vpx_files if "(vpmu)" not in f.stem.lower()]
+        legacy = [f for f in vpx_files if "(vpmu)" in f.stem.lower()]
+        if stored is None and plain and legacy:
+            original = plain[0]
+            converted = legacy[0]
+            if _store_original(original) is not None:
+                try:
+                    converted.replace(original)
+                    logger.info(
+                        f"Spike: normalized legacy conversion in "
+                        f"{table_folder.name}: converted table now "
+                        f"{original.name}, original stored as zip"
+                    )
+                except OSError as e:
+                    logger.warning(
+                        f"Spike: could not rename legacy converted "
+                        f"table {converted.name}: {e}"
+                    )
+                    _restore_original(table_folder)
+        elif stored is not None and not vpx_files:
+            _restore_original(table_folder)
+    except Exception as e:
+        logger.debug(f"Spike: conversion state sync failed: {e}")
+    return conversion_state(table_folder)
 
 
 # ── Pipeline ────────────────────────────────────────────────────────
@@ -901,7 +1192,7 @@ def _ensure_set_placed(table_folder, status, classified):
     return steps, None
 
 
-def run_spike_pipeline(table_folder):
+def run_spike_pipeline(table_folder, extra_files=None):
     """Run the whole Spike setup for one table folder.
 
     Checks (and repairs) VPMU setup readiness, classifies any Stern
@@ -909,6 +1200,12 @@ def run_spike_pipeline(table_folder):
     a matching set (rename / place / build from the SD image), then
     converts the table when it is convertible and its set is present.
     Incompatible or unrecognized game code is never applied.
+
+    ``extra_files`` are game-code files that live OUTSIDE the folder —
+    an upload's staging copies. A staged SD-card image is built from
+    where it sits and is never copied into the folder: the built set
+    is the only artifact the pipeline keeps, and the caller clears the
+    staging copy when processing ends (success or failure alike).
 
     Returns {"ran", "success", "error", "steps", "match_state",
     "readiness", "status"}; ``ran`` is False for tables with nothing
@@ -958,6 +1255,27 @@ def run_spike_pipeline(table_folder):
                 "kind": row["kind"],
                 "location": row["location"],
                 "path": base / row["filename"],
+            }
+        )
+        classified.append(entry)
+
+    # Staged uploads (outside the folder) join the same classification.
+    # Only SD-card images are staged this way; they are processed from
+    # staging and never filed into the library.
+    for extra in extra_files or []:
+        extra = Path(extra)
+        if not extra.is_file():
+            continue
+        info = inspect_spike_file(extra)
+        if info["kind"] != "sd_image":
+            continue
+        entry = classify_game_code_file(extra, required)
+        entry.update(
+            {
+                "file": extra.name,
+                "kind": "sd_image",
+                "location": "staging",
+                "path": extra,
             }
         )
         classified.append(entry)
@@ -1033,6 +1351,12 @@ def run_spike_pipeline(table_folder):
 
     if not error and readiness is not None and not readiness.get("ready"):
         error = readiness.get("message") or "VPMU is not set up yet."
+
+    # Reconcile the conversion state (stored original / restore)
+    # with whatever this run (or a manual file change) left behind.
+    conv_state = sync_conversion_state(table_folder)
+    if result["status"] is not None:
+        result["status"]["conversion"] = conv_state
 
     result["error"] = error
     result["success"] = not error

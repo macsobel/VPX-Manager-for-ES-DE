@@ -206,6 +206,15 @@ async def lifespan(app: FastAPI):
     sync_focus_flag()
     esde_focus_watcher.start()
 
+    # Check for a newer Spike set database (daily, fire-and-forget;
+    # the check itself never raises, and a failure here must not
+    # break startup either)
+    try:
+        from backend.services.spike.db_update import maybe_check_for_update
+        maybe_check_for_update()
+    except Exception:
+        pass
+
     yield
 
     # Ensure monitors are stopped cleanly on shutdown

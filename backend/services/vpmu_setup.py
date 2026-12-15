@@ -976,6 +976,17 @@ def audit_library(tables):
             or (wiring == "convertible" and set_status == "present")
         )
 
+        # Reconcile the conversion state (a converted copy removed
+        # since the last audit restores the stored original) and
+        # surface the result on the row.
+        try:
+            conv = spike_service.sync_conversion_state(folder_path)
+        except Exception:
+            conv = status.get("conversion") or {
+                "converted": False,
+                "stored_original": None,
+            }
+
         rows.append(
             {
                 "table_id": table.get("id"),
@@ -987,6 +998,8 @@ def audit_library(tables):
                 "expected": expected,
                 "can_auto_fix": can_auto_fix,
                 "gaps": gaps,
+                "converted": bool(conv.get("converted")),
+                "stored_original": conv.get("stored_original"),
             }
         )
 

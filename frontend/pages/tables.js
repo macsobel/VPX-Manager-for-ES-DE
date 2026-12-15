@@ -1181,12 +1181,13 @@ const TablesPage = {
                 ${status.set_status ? row('Set status', this.escHtml(this._spikeSetText(status))) : ''}
                 ${status.expected && (status.set_status === 'missing' || status.set_status === 'needs_build') ? row('Expected', `<strong>${this.escHtml(status.expected.image_display || '')}</strong> (or the built set ${this.escHtml(status.expected.set || '')}.zip)`) : ''}
                 ${row('Wiring', this.escHtml(this._spikeWiringText(status)))}
+                ${status.conversion && status.conversion.stored_original ? row('Stored original', this.escHtml(status.conversion.stored_original)) : ''}
             </div>
             ${files.length ? `<div style="font-size: 0.78rem; color: var(--text-muted); line-height: 1.5; margin-bottom: var(--space-md);">${files.map(f => `<div>${this.escHtml(f.filename || '')}${f.kind ? ` <span style="color: var(--text-tertiary);">(${this.escHtml(f.kind)})</span>` : ''}</div>`).join('')}</div>` : ''}
             ${(status.game_code || []).filter(g => g && (g.state === 'incompatible' || g.state === 'unrecognized')).map(g => `
                 <div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: ${g.state === 'incompatible' ? '#f87171' : 'var(--text-muted)'};">${this.escHtml(g.detail || (g.state === 'incompatible' ? 'This file is Stern game code for a different game or version than this table needs.' : 'This file could not be recognized as the game code this table needs.'))}</div>
             `).join('')}
-            ${action && action.type === 'convert' ? `<p style="margin-bottom: var(--space-md); color: var(--text-secondary); line-height: 1.5; font-size: 0.88rem;">Your original table is kept as-is — conversion creates a separate <strong>(VPMU)</strong> copy wired for VPMU.</p>` : ''}
+            ${action && action.type === 'convert' ? `<p style="margin-bottom: var(--space-md); color: var(--text-secondary); line-height: 1.5; font-size: 0.88rem;">Conversion replaces this file with a VPMU-wired copy under the same name. Your original is kept in this folder as a stored <strong>(Original).zip</strong> and comes back automatically if the converted file is removed.</p>` : ''}
         `;
     },
 

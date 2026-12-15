@@ -62,33 +62,94 @@ def _sanitize_folder_name(name: str) -> str:
     return "".join(c for c in name if c not in '<>:"/\\|?*')
 
 
-async def _run_spike_pipeline_if_game_code(table_dir: Path, candidate_paths):
+async def _stage_upload(upload) -> Path | None:
+    """Write an UploadFile to a temp staging file, in chunks.
+
+    Used for files that must be inspected (and possibly processed)
+    before — or instead of — being filed into the library. The caller
+    owns the returned file and must unlink it when done.
+    """
+    import tempfile
+
+    suffix = Path(upload.filename or "").suffix
+    fd, name = tempfile.mkstemp(prefix="vpx-upload-", suffix=suffix)
+    staged = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+    except Exception as e:
+        logger.error(f"Failed to stage upload {upload.filename}: {e}")
+        staged.unlink(missing_ok=True)
+        return None
+    return staged
+
+
+def _stage_bytes(content: bytes, filename: str) -> Path | None:
+    """Write already-read bytes to a temp staging file (see _stage_upload)."""
+    import tempfile
+
+    suffix = Path(filename or "").suffix
+    fd, name = tempfile.mkstemp(prefix="vpx-upload-", suffix=suffix)
+    staged = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(content)
+    except Exception as e:
+        logger.error(f"Failed to stage {filename}: {e}")
+        staged.unlink(missing_ok=True)
+        return None
+    return staged
+
+
+async def _run_spike_pipeline_if_game_code(
+    table_dir: Path, candidate_paths, staged_paths=()
+):
     """Run the Spike pipeline when a candidate file is Stern game code.
 
+    ``candidate_paths`` are files already saved in the table folder;
+    ``staged_paths`` are upload staging copies (SD-card images) that
+    the pipeline processes in place — they are never filed into the
+    library, and they are unlinked here when processing ends, whether
+    the pipeline succeeded, failed, or rejected them. Only the
+    pipeline's result record (and any built set) is retained.
+
     Returns the pipeline result dict, an error record if the pipeline
-    itself raised, or None when none of the candidates is a built set
-    zip or an SD-card image. Never raises: a Spike failure must not
-    fail the surrounding upload.
+    itself raised, or None when none of the files is a built set zip
+    or an SD-card image. Never raises: a Spike failure must not fail
+    the surrounding upload.
     """
     import asyncio
 
     from backend.services import spike_service
 
+    staged_paths = [Path(p) for p in staged_paths]
     try:
         has_game_code = any(
             Path(p).is_file()
             and spike_service.inspect_spike_file(p)["kind"]
             in ("set_zip", "sd_image")
-            for p in candidate_paths
+            for p in list(candidate_paths) + staged_paths
         )
         if not has_game_code:
             return None
         return await asyncio.to_thread(
-            spike_service.run_spike_pipeline, str(table_dir)
+            spike_service.run_spike_pipeline,
+            str(table_dir),
+            [str(p) for p in staged_paths],
         )
     except Exception as e:
         logger.error(f"Spike pipeline failed during upload: {e}")
         return {"ran": True, "success": False, "error": str(e)}
+    finally:
+        for p in staged_paths:
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _ensure_table_subfolders(table_dir: Path):
@@ -322,15 +383,38 @@ async def import_table(
                 }
             )
 
-    # 3. ROMs (optional) — save to pinmame/roms/
+    # 3. ROMs (optional) — save to pinmame/roms/. Each file is staged
+    # first so a Stern SD-card image can be special-cased: images are
+    # processed from staging by the Spike pipeline (step 12) and are
+    # never filed into the library — only the built set is kept.
+    staged_images = []
     for rf in rom_files:
         if rf and rf.filename:
-            rom_content = await rf.read()
-            if rom_content:
+            staged = await _stage_upload(rf)
+            if staged is None:
+                continue
+            kind = None
+            try:
+                from backend.services import spike_service
+
+                kind = spike_service.inspect_spike_file(staged)["kind"]
+            except Exception:
+                kind = None
+            if kind == "sd_image":
+                staged_images.append(staged)
+                results.append(
+                    {
+                        "type": "rom",
+                        "file": rf.filename,
+                        "destination": None,
+                        "spike_staging": True,
+                    }
+                )
+            else:
                 rom_target = table_dir / "pinmame" / "roms" / rf.filename
                 rom_target.parent.mkdir(parents=True, exist_ok=True)
-                with open(rom_target, "wb") as f:
-                    f.write(rom_content)
+                shutil.copyfile(staged, rom_target)
+                staged.unlink(missing_ok=True)
                 results.append(
                     {"type": "rom", "file": rf.filename, "destination": str(rom_target)}
                 )
@@ -556,7 +640,9 @@ async def import_table(
                     for p in folder.iterdir()
                     if p.is_file() and p.suffix.lower() in (".zip", ".raw")
                 )
-    spike_pipeline = await _run_spike_pipeline_if_game_code(table_dir, rom_paths)
+    spike_pipeline = await _run_spike_pipeline_if_game_code(
+        table_dir, rom_paths, staged_images
+    )
 
     return {
         "success": True,
@@ -595,9 +681,59 @@ async def upload_file_to_table(
     filename = file.filename or "unknown"
     ext = Path(filename).suffix.lower()
 
+    # Spike special case: an SD-card image dropped on the ROM slot is
+    # processed from a staging copy and never filed into the library —
+    # only the built set (and the pipeline's result record) is kept.
+    if file_type == "rom":
+        staged = _stage_bytes(content, filename)
+        if staged is not None:
+            try:
+                from backend.services import spike_service
+
+                is_image = (
+                    spike_service.inspect_spike_file(staged)["kind"] == "sd_image"
+                )
+            except Exception:
+                is_image = False
+            if is_image:
+                spike_pipeline = await _run_spike_pipeline_if_game_code(
+                    table_dir, [], [staged]
+                )
+                roms_dir = table_dir / "pinmame" / "roms"
+                if roms_dir.is_dir() and any(roms_dir.glob("*.zip")):
+                    await db.upsert_table(
+                        {"filename": table["filename"], "has_rom": 1}
+                    )
+                return {
+                    "success": True,
+                    "type": file_type,
+                    "file": filename,
+                    "destination": None,
+                    "spike_pipeline": spike_pipeline,
+                    "note": (
+                        "SD-card image processed from staging; it was "
+                        "not saved to the library. Only the built set "
+                        "was kept."
+                    ),
+                }
+            staged.unlink(missing_ok=True)
+
     # Route based on file_type with replacement logic
     # Use standardized name as base if possible
     base_name = Path(table["filename"]).stem
+
+    # Update-over-conversion: a replacement .vpx for a converted table
+    # supersedes the previous converted copy AND its stored original.
+    supersede_stored_original = False
+    if file_type == "vpx":
+        try:
+            from backend.services import spike_service
+
+            supersede_stored_original = (
+                spike_service._stored_original(table_dir) is not None
+            )
+        except Exception:
+            supersede_stored_original = False
 
     if file_type == "vpx":
         target = table_dir / f"{base_name}.vpx"
@@ -791,10 +927,29 @@ async def upload_file_to_table(
         "destination": str(target),
     }
 
-    # Spike: a saved set zip / SD image triggers the pipeline.
-    spike_pipeline = await _run_spike_pipeline_if_game_code(table_dir, [target])
-    if spike_pipeline is not None:
+    # Spike: a saved set zip / SD image triggers the pipeline. A
+    # replacement .vpx for a converted table instead supersedes the
+    # stored original and runs the pipeline so the new upload is
+    # converted fresh.
+    if supersede_stored_original:
+        import asyncio
+
+        from backend.services import spike_service
+
+        spike_service.supersede_conversion(table_dir)
+        try:
+            spike_pipeline = await asyncio.to_thread(
+                spike_service.run_spike_pipeline, str(table_dir)
+            )
+        except Exception as e:
+            logger.error(f"Spike pipeline failed after table update: {e}")
+            spike_pipeline = {"ran": True, "success": False, "error": str(e)}
         response["spike_pipeline"] = spike_pipeline
+        response["superseded_conversion"] = True
+    else:
+        spike_pipeline = await _run_spike_pipeline_if_game_code(table_dir, [target])
+        if spike_pipeline is not None:
+            response["spike_pipeline"] = spike_pipeline
 
     return response
 

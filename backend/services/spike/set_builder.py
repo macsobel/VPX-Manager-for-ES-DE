@@ -4,7 +4,8 @@ This is a port of VPMU's Spike 2 ROM-set builder (``BuildSpike2``):
 it scans a raw Stern SD-card image (MBR partitions; a FAT boot
 partition, an ext root partition and an ext games partition), identifies
 which known set the image contains by matching file sizes against the
-CRC database in :mod:`backend.services.spike.sets_data`, and writes the
+CRC database in ``sets_db.json`` (loaded by
+:mod:`backend.services.spike.sets_db`), and writes the
 set as a STORED (uncompressed) zip, verifying the CRC-32 of every ROM
 file as it streams through.
 
@@ -13,7 +14,7 @@ Attribution: the algorithm and the CRC database are adapted from
 set-builder files (``src/vpmu-app/rombuild/sets.cpp``, ``sets.h`` and
 ``sets_data.cpp``) are licensed under the BSD 3-Clause License
 (``// license:BSD-3-Clause``); see ``backend/services/spike/NOTICE.md``
-and the header of ``sets_data.py``.  No VPMU code is copied verbatim;
+and the ``attribution`` field of ``sets_db.json``.  No VPMU code is copied verbatim;
 this is an independent Python reimplementation of the same behaviour.
 
 Safety rules (mirroring the reference):
@@ -61,9 +62,9 @@ def _load_db(db):
     if db is not None:
         return db
     try:
-        from . import sets_data
-        return sets_data
-    except ImportError:  # pragma: no cover - sets_data ships with the app
+        from . import sets_db
+        return sets_db.load_database()
+    except ImportError:  # pragma: no cover - sets_db ships with the app
         class _Empty:
             SPIKE2_ROOT = []
             SPIKE2_SETS = []
