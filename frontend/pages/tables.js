@@ -1187,6 +1187,8 @@ const TablesPage = {
             ${(status.game_code || []).filter(g => g && (g.state === 'incompatible' || g.state === 'unrecognized')).map(g => `
                 <div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: ${g.state === 'incompatible' ? '#f87171' : 'var(--text-muted)'};">${this.escHtml(g.detail || (g.state === 'incompatible' ? 'This file is Stern game code for a different game or version than this table needs.' : 'This file could not be recognized as the game code this table needs.'))}</div>
             `).join('')}
+            ${status.is_spike2 && status.nix && !status.nix.valid ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b;">ScoreView layout (.nix) for the Stern LCD is missing or incomplete — click Fix automatically to set it up for your DMD screen.</div>` : ''}
+            ${status.is_spike2 && status.scoreview_priority && !status.scoreview_priority.ok && status.scoreview_priority.message ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171;">${this.escHtml(status.scoreview_priority.message)}</div>` : ''}
             ${action && action.type === 'convert' ? `<p style="margin-bottom: var(--space-md); color: var(--text-secondary); line-height: 1.5; font-size: 0.88rem;">Conversion replaces this file with a VPMU-wired copy under the same name. Your original is kept in this folder as a stored <strong>(Original).zip</strong> and comes back automatically if the converted file is removed.</p>` : ''}
         `;
     },
@@ -1198,6 +1200,7 @@ const TablesPage = {
         if (!status || !status.relevant) return false;
         const wiring = status.script && status.script.wiring;
         if (wiring === 'convertible' && status.set_status === 'present') return true;
+        if (status.is_spike2 && status.nix && !status.nix.valid) return true;
         if (status.set_status === 'needs_build' || status.set_status === 'missing') {
             const fromGameCode = Array.isArray(status.game_code) && status.game_code.length > 0;
             const fromFiles = (status.spike_files || []).some(f => f && (f.kind === 'sd_image' || f.kind === 'set_zip'));
@@ -1229,7 +1232,7 @@ const TablesPage = {
                     Drop the VPMU package (.tar.gz) here to install it, or choose the file.
                     <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">Download the VPMU package (.tar.gz for your system) from the official releases</a>
                 </div>
-                ${readiness && readiness.ini_pending ? `<div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.35rem;">VPMU will be switched on the next time Visual Pinball X is closed.</div>` : ''}
+                ${readiness && (readiness.ini_pending || readiness.scoreview_pending) ? `<div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.35rem;">VPMU and ScoreView settings will be applied the next time Visual Pinball X is closed.</div>` : ''}
                 <input type="file" id="vpmu-file-card" accept=".tar.gz,.tgz" style="display: none;">
             </div>
         `;

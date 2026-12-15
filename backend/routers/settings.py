@@ -108,6 +108,17 @@ async def update_settings(update: SettingsUpdate):
 
         sync_focus_flag()
 
+    # Keep VPX's global [ScoreView] window assigned to the cabinet's DMD
+    # monitor whenever display assignments are saved (only while VPX is
+    # closed; otherwise deferred until the next readiness check).
+    if "displays" in update_dict:
+        try:
+            from backend.services import vpmu_setup
+
+            vpmu_setup.sync_scoreview_ini(displays=new_config.displays)
+        except Exception as e:
+            logger.warning(f"ScoreView ini sync after display save failed: {e}")
+
     # Invalidate cache so ScreenScraper auth is re-checked immediately
     from backend.services.screenscraper import clear_quota_cache
 

@@ -37,7 +37,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from .spike import set_builder
+from .spike import nix_layout, set_builder
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +53,7 @@ _SET_NAME_RE = re.compile(r"^[a-z0-9]+_\d+[a-z]?$")
 _CGAME_RE = re.compile(r'^\s*(?:Const\s+)?cGameName\s*=\s*"([^"]*)"', re.I | re.M)
 _LOAD_ALT_RE = re.compile(r"\bLoadVPMALT\b", re.I)
 _SYSTEM_VBS_RE = re.compile(r"""["'](?:spike2|cgc)\.vbs["']""", re.I)
+_SPIKE2_VBS_RE = re.compile(r"""["']spike2\.vbs["']""", re.I)
 
 
 # ── Stern SD-image filenames ────────────────────────────────────────
@@ -373,6 +374,31 @@ def _sets_db_index():
     return set_builder.sets_index()
 
 
+def _scoreview_priority_info():
+    """ScoreView renderer-priority check via vpmu_setup, or None."""
+    try:
+        from backend.services import vpmu_setup
+
+        env = vpmu_setup._resolve({})
+        ini_path = vpmu_setup._find_ini(env["user_dir"], env["app"])
+        return vpmu_setup.check_scoreview_priority(ini_path)
+    except Exception:
+        return None
+
+
+def _is_spike2_table(required_set, wiring, script_text=None):
+    """True when a table is a Stern Spike 2 table (uses the 1360x768 LCD)."""
+    if wiring == "convertible":
+        return True
+    if required_set:
+        spike2_sets = {row["set"] for row in _sets_db_index() if row.get("set")}
+        if str(required_set).lower() in spike2_sets:
+            return True
+    if script_text and _SPIKE2_VBS_RE.search(script_text):
+        return True
+    return False
+
+
 def _sets_db_info():
     """Set-database version/source in use (db_update.current_db_info).
 
@@ -634,6 +660,11 @@ def table_spike_status(table_folder):
         # converted table, and the stored original's filename when
         # one is kept. Filled in at the end of table_spike_status.
         "conversion": {"converted": False, "stored_original": None},
+        # Stern Spike 2 ScoreView layout (.nix) and renderer-priority
+        # status (only populated for Spike 2 tables).
+        "is_spike2": False,
+        "nix": None,
+        "scoreview_priority": None,
     }
     if not table_folder.is_dir():
         status["message"] = "Table folder not found."
@@ -643,6 +674,7 @@ def table_spike_status(table_folder):
 
     wiring = None
     matched_map = None
+    script_text = None
     vpx_path = _find_vpx(table_folder)
     if vpx_path is not None:
         status["vpx_file"] = vpx_path.name
@@ -712,6 +744,10 @@ def table_spike_status(table_folder):
         classified = classify_game_code_file(base / f["filename"], required)
         status["game_code"].append({"file": f["filename"], **classified})
     status["conversion"] = conversion_state(table_folder)
+    if vpx_path is not None and _is_spike2_table(required, wiring, script_text):
+        status["is_spike2"] = True
+        status["nix"] = nix_layout.inspect_nix(vpx_path.with_suffix(".nix"))
+        status["scoreview_priority"] = _scoreview_priority_info()
     return status
 
 
@@ -1451,6 +1487,22 @@ def run_spike_pipeline(table_folder, extra_files=None):
                 result["status"] = final
             else:
                 error = converted["message"] or "Conversion failed."
+
+    if not error and final.get("is_spike2"):
+        vpx_path = _find_vpx(table_folder)
+        if vpx_path is not None:
+            nix_res = nix_layout.ensure_spike2_nix(vpx_path)
+            if nix_res.get("ok"):
+                if nix_res.get("changed"):
+                    verb = "Created" if nix_res["action"] == "created" else "Updated"
+                    steps.append(
+                        f"{verb} ScoreView layout {Path(nix_res['path']).name}."
+                    )
+                final["nix"] = nix_layout.inspect_nix(vpx_path.with_suffix(".nix"))
+            else:
+                error = nix_res.get("error") or (
+                    f"Could not write ScoreView layout {vpx_path.with_suffix('.nix').name}."
+                )
 
     if not error and readiness is not None and not readiness.get("ready"):
         error = readiness.get("message") or "VPMU is not set up yet."

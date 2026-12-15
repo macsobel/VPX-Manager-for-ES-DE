@@ -513,6 +513,207 @@ def _ini_enabled(ini_path):
     return (value or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+# ── ScoreView (DMD monitor assignment & renderer priority) ──────────
+
+
+def find_dmd_display(displays=None):
+    """Return the cabinet profile's DMD display dict, or None.
+
+    Prefers an exact ``role == "DMD"`` match, falling back to combined
+    roles containing ``DMD`` (e.g. ``DMD_FullDMD``).
+    """
+    items = displays if displays is not None else getattr(_app_config, "displays", [])
+    if not items:
+        return None
+    for d in items:
+        if isinstance(d, dict) and (d.get("role") or "").strip().upper() == "DMD":
+            return d
+    for d in items:
+        if isinstance(d, dict) and "DMD" in (d.get("role") or "").strip().upper():
+            return d
+    return None
+
+
+def scoreview_ini_values(dmd_display):
+    """Ordered [(key, value)] for ``[ScoreView]`` from a DMD display dict.
+
+    Configures ScoreView as a floating windowed output (``ScoreViewOutput = 1``,
+    ``ScoreViewFullScreen = 0``) placed on the DMD monitor using the
+    display's scaled geometry (matching ``apply_flexdmd_patch``).
+    """
+    scale_factor = float(dmd_display.get("scale_factor") or 1.0)
+    width = max(1, int(round(float(dmd_display.get("width", 1280)) * scale_factor)))
+    height = max(1, int(round(float(dmd_display.get("height", 720)) * scale_factor)))
+    display_name = (dmd_display.get("name") or "").strip()
+
+    # ScoreViewWndX/Y are relative to the selected display (0..16384).
+    if display_name:
+        wnd_x = 0
+        wnd_y = 0
+    else:
+        wnd_x = max(0, int(round(float(dmd_display.get("x", 0)) * scale_factor)))
+        wnd_y = max(0, int(round(float(dmd_display.get("y", 0)) * scale_factor)))
+
+    pairs = [
+        ("ScoreViewOutput", "1"),
+        ("ScoreViewFullScreen", "0"),
+    ]
+    if display_name:
+        pairs.append(("ScoreViewDisplay", display_name))
+    pairs.extend(
+        [
+            ("ScoreViewWndX", str(wnd_x)),
+            ("ScoreViewWndY", str(wnd_y)),
+            ("ScoreViewWidth", str(width)),
+            ("ScoreViewHeight", str(height)),
+        ]
+    )
+    return pairs
+
+
+def _scoreview_needs_update(ini_path, desired_pairs):
+    for key, val in desired_pairs:
+        current = ini_get(ini_path, "ScoreView", key)
+        if (current or "").strip() != str(val):
+            return True
+    return False
+
+
+def sync_scoreview_ini(displays=None, **overrides):
+    """Sync ``[ScoreView]`` in ``VPinballX.ini`` from the DMD display profile.
+
+    Only edits ``VPinballX.ini`` while VPX is closed (otherwise records
+    ``scoreview_pending = True`` in the setup state file so the next
+    readiness check applies it once VPX exits). Creates a timestamped
+    backup before modifying the ini. Never raises.
+    """
+    result = {
+        "status": "skipped",
+        "reason": "",
+        "changed": False,
+        "deferred": False,
+        "ini_path": None,
+    }
+    try:
+        dmd = find_dmd_display(displays)
+        if dmd is None:
+            result["reason"] = "no_dmd_display"
+            return result
+
+        env = _resolve(overrides)
+        user_dir, app, support = env["user_dir"], env["app"], env["support_dir"]
+        if not user_dir and not app:
+            result["reason"] = "vpx_not_found"
+            return result
+        ini_path = _find_ini(user_dir, app)
+        if not ini_path:
+            result["reason"] = "no_vpx_ini"
+            return result
+        result["ini_path"] = str(ini_path)
+
+        desired = scoreview_ini_values(dmd)
+        state = _read_state(support)
+        if not _scoreview_needs_update(ini_path, desired):
+            if state.get("scoreview_pending"):
+                state["scoreview_pending"] = False
+                _write_state(support, state)
+            result["status"] = "unchanged"
+            return result
+
+        if vpx_running():
+            if not state.get("scoreview_pending"):
+                state["scoreview_pending"] = True
+                _write_state(support, state)
+            result["status"] = "deferred"
+            result["deferred"] = True
+            return result
+
+        if Path(ini_path).is_file():
+            _backup_ini(ini_path)
+        changed = False
+        for key, val in desired:
+            if ini_set(ini_path, "ScoreView", key, val):
+                changed = True
+        if state.get("scoreview_pending"):
+            state["scoreview_pending"] = False
+            _write_state(support, state)
+        result["status"] = "updated" if changed else "unchanged"
+        result["changed"] = changed
+        return result
+    except Exception as e:
+        logger.warning(f"VPMU ScoreView ini sync failed: {e}")
+        result["status"] = "error"
+        result["reason"] = str(e)
+        return result
+
+
+def check_scoreview_priority(ini_path):
+    """Check whether Nixie can win the ``[ScoreView]`` renderer priority.
+
+    Reads ``Priority.*`` keys under ``[ScoreView]`` in ``VPinballX.ini``.
+    Higher integer priority wins; ``0`` or negative disables a renderer.
+    When all ``Priority.*`` keys are blank/unset, VPX's defaults allow
+    Nixie to render. Never raises.
+    """
+    result = {"ok": True, "message": "", "priorities": {}, "blocking": []}
+    if not ini_path or not Path(ini_path).is_file():
+        return result
+    try:
+        section = _read_ini_file(ini_path).get("scoreview", {})
+        priorities = {}
+        for key, raw in section.items():
+            if not key.startswith("priority."):
+                continue
+            name = key[len("priority.") :].strip()
+            raw_str = (raw or "").strip()
+            if not name or not raw_str:
+                continue
+            try:
+                priorities[name] = int(raw_str)
+            except ValueError:
+                continue
+        result["priorities"] = priorities
+        if not priorities:
+            return result
+
+        nixie_val = priorities.get("nixie")
+        if nixie_val is not None and nixie_val <= 0:
+            result["ok"] = False
+            result["blocking"] = ["nixie"]
+            result["message"] = (
+                "ScoreView renderer priority in VPinballX.ini has "
+                f"Priority.Nixie = {nixie_val} (disabled), which prevents the "
+                "Stern LCD from showing on your DMD screen."
+            )
+            return result
+
+        blocking = []
+        for name, val in sorted(priorities.items()):
+            if name == "nixie":
+                continue
+            if val > 0 and (nixie_val is None or val > nixie_val):
+                blocking.append((name, val))
+        if blocking:
+            names = ", ".join(
+                f"{name.upper() if len(name) <= 3 else name.title()} ({val})"
+                for name, val in blocking
+            )
+            nixie_desc = (
+                f"Nixie ({nixie_val})" if nixie_val is not None else "Nixie (default)"
+            )
+            result["ok"] = False
+            result["blocking"] = [name for name, _ in blocking]
+            result["message"] = (
+                "ScoreView renderer priority in VPinballX.ini gives "
+                f"{names} higher priority than {nixie_desc}, which can block "
+                "the Stern LCD from showing on your DMD screen."
+            )
+        return result
+    except Exception as e:
+        logger.debug(f"VPMU ScoreView priority check failed: {e}")
+        return result
+
+
 # ── Resolution of the install layout ────────────────────────────────
 
 
@@ -586,6 +787,8 @@ def check_readiness(repair=False, **overrides):
     enabled = _ini_enabled(ini_path) if ini_path else False
     state = _read_state(support)
     ini_pending = bool(state.get("ini_pending"))
+    scoreview_pending = bool(state.get("scoreview_pending"))
+    scoreview_priority = check_scoreview_priority(ini_path)
     running = vpx_running()
 
     missing = []
@@ -620,6 +823,8 @@ def check_readiness(repair=False, **overrides):
         "scripts": scripts,
         "enabled": enabled,
         "ini_pending": ini_pending,
+        "scoreview_pending": scoreview_pending,
+        "scoreview_priority": scoreview_priority,
         "vpx_running": running,
         "package_kept": _package_kept(support),
         "missing": missing,
@@ -689,6 +894,11 @@ def _repair(overrides):
                 repaired.append("ini")
             except Exception as e:
                 logger.warning(f"VPMU ini edit during repair failed: {e}")
+    # (3) Sync [ScoreView] in VPinballX.ini with the Cabinet Display
+    # Profile's DMD monitor (deferred automatically if VPX is running).
+    sv_res = sync_scoreview_ini(**overrides)
+    if sv_res.get("changed"):
+        repaired.append("scoreview")
     return repaired
 
 
@@ -909,11 +1119,14 @@ def _expected_display(status, required_set):
     return expected, display
 
 
-def audit_library(tables):
+def audit_library(tables, **overrides):
     """Audit table dicts ({"id", "name", "folder_path"}) for Spike gaps.
 
     A table counts as relevant when spike_service says so, or when its
-    script's c_game_name is a known set in the sets database.
+    script's c_game_name is a known set in the sets database. For each
+    Spike 2 table, ensures ``<table>.nix`` has the 1360x768 VPMU
+    ScoreView layout (merging without overwriting user sections) and
+    checks ``[ScoreView]`` ``Priority.*`` in ``VPinballX.ini``.
     """
     try:
         from backend.services.spike.set_builder import sets_index
@@ -921,6 +1134,13 @@ def audit_library(tables):
         known_sets = {e["set"].lower() for e in sets_index() if e.get("set")}
     except Exception:
         known_sets = set()
+
+    try:
+        env = _resolve(overrides)
+        ini_path = _find_ini(env["user_dir"], env["app"]) if (env["user_dir"] or env["app"]) else None
+        scoreview_priority = check_scoreview_priority(ini_path)
+    except Exception:
+        scoreview_priority = {"ok": True, "message": "", "priorities": {}, "blocking": []}
 
     rows = []
     for table in tables or []:
@@ -1016,13 +1236,40 @@ def audit_library(tables):
                 "automatically."
             )
 
+        # Spike 2 ScoreView layout (.nix) and renderer-priority check.
+        nix_info = status.get("nix")
+        if status.get("is_spike2"):
+            vpx_path = spike_service._find_vpx(folder_path)
+            if vpx_path is not None and (not nix_info or not nix_info.get("valid")):
+                try:
+                    from backend.services.spike import nix_layout
+
+                    nix_res = nix_layout.ensure_spike2_nix(vpx_path)
+                    nix_info = nix_layout.inspect_nix(vpx_path.with_suffix(".nix"))
+                    if not nix_res.get("ok") or not nix_info.get("valid"):
+                        gaps.append(
+                            f"Could not set up the ScoreView layout "
+                            f"({vpx_path.with_suffix('.nix').name}) for the Stern LCD."
+                        )
+                except Exception as nix_err:
+                    logger.warning(f"VPMU audit: .nix update failed for {folder}: {nix_err}")
+                    gaps.append(
+                        "The ScoreView layout (.nix) for the Stern LCD could not be updated."
+                    )
+            if not scoreview_priority.get("ok") and scoreview_priority.get("message"):
+                gaps.append(scoreview_priority["message"])
+
         spike_files = status.get("spike_files") or []
         has_set_zip = any(f.get("kind") == "set_zip" for f in spike_files)
         has_sd_image = any(f.get("kind") == "sd_image" for f in spike_files)
+        nix_needs_fix = bool(
+            status.get("is_spike2") and nix_info and not nix_info.get("valid")
+        )
         can_auto_fix = bool(
             has_set_zip
             or has_sd_image
             or (wiring == "convertible" and set_status == "present")
+            or nix_needs_fix
         )
 
         if conv is None:
@@ -1044,6 +1291,8 @@ def audit_library(tables):
                 "gaps": gaps,
                 "converted": bool(conv.get("converted")),
                 "stored_original": conv.get("stored_original"),
+                "nix": nix_info,
+                "scoreview_priority": scoreview_priority if status.get("is_spike2") else None,
             }
         )
 
