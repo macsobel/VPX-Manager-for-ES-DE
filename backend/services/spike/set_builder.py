@@ -32,6 +32,7 @@ Safety rules (mirroring the reference):
 
 import os
 import re
+import tempfile
 import zipfile
 import zlib
 from pathlib import Path
@@ -49,6 +50,7 @@ __all__ = [
 _NO_SET_ERROR = "no set for this code version"
 _ZIMAGE_11 = b"ZIMAGE     "  # raw 8.3 name of the boot kernel
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+)\s*$")
+_SAFE_SET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
 class BuildError(Exception):
@@ -100,14 +102,21 @@ class _Scan:
         self.notes = []               # [str]
 
 
-def _walk_game_tree(vol, dir_inode, folder, prefix_parts, out, notes):
+def _walk_game_tree(vol, dir_inode, folder, prefix_parts, out, notes,
+                    visited=None):
     """Collect regular files under a game folder, noting symlinks."""
+    if visited is None:
+        visited = set()
+    if dir_inode in visited:
+        return
+    visited.add(dir_inode)
     for entry in vol.list_dir(dir_inode):
         inode = vol.read_inode(entry.inode)
         parts = prefix_parts + [entry.name]
         relpath = "/".join(parts)
         if inode.is_dir:
-            _walk_game_tree(vol, entry.inode, folder, parts, out, notes)
+            _walk_game_tree(vol, entry.inode, folder, parts, out, notes,
+                            visited)
         elif inode.is_reg:
             out.append(_TreeFile(relpath, vol._found(entry.name, inode)))
         elif inode.is_symlink:
@@ -342,7 +351,11 @@ def build_set(image_path, out_dir, expected_set=None, db=None,
                 )
                 return result
 
+            if not _SAFE_SET_RE.fullmatch(set_name) or ".." in set_name:
+                raise BuildError(f"unsafe set name in database: {set_name!r}")
             final_path = out_dir / f"{set_name}.zip"
+            if final_path.parent != out_dir:
+                raise BuildError(f"unsafe set name in database: {set_name!r}")
             result["path"] = str(final_path)
             if final_path.exists():
                 result["already_present"] = True
@@ -400,7 +413,13 @@ def build_set(image_path, out_dir, expected_set=None, db=None,
 
             stage("writing set zip")
             out_dir.mkdir(parents=True, exist_ok=True)
-            partial_path = out_dir / f"{set_name}.zip.partial"
+            fd, tmp_name = tempfile.mkstemp(
+                dir=str(out_dir),
+                prefix=f".{set_name}.",
+                suffix=".zip.partial",
+            )
+            os.close(fd)
+            partial_path = Path(tmp_name)
             file_count = 0
             total_bytes = 0
             with zipfile.ZipFile(partial_path, "w",
@@ -440,8 +459,29 @@ def build_set(image_path, out_dir, expected_set=None, db=None,
                     file_count += 1
                     total_bytes += count
             stage("finalizing")
-            os.replace(partial_path, final_path)
-            partial_path = None
+            try:
+                os.link(partial_path, final_path)
+            except FileExistsError:
+                result["already_present"] = True
+                result["error"] = (
+                    f"{set_name}.zip already exists in {out_dir}")
+                return result
+            except OSError:
+                # Filesystems without hardlink support (e.g. FAT/exFAT):
+                # re-check before replacing.
+                if final_path.exists():
+                    result["already_present"] = True
+                    result["error"] = (
+                        f"{set_name}.zip already exists in {out_dir}")
+                    return result
+                os.replace(partial_path, final_path)
+                partial_path = None
+            else:
+                try:
+                    partial_path.unlink()
+                except OSError:
+                    pass
+                partial_path = None
             result["success"] = True
             result["file_count"] = file_count
             result["total_bytes"] = total_bytes

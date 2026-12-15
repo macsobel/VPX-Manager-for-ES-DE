@@ -187,3 +187,114 @@ def test_upload_helper_ignores_non_game_code(tmp_path):
         upload_router._run_spike_pipeline_if_game_code(table, [rom], [])
     )
     assert result is None
+
+
+def test_stage_upload_preserves_stern_filename_and_cleans_up(tmp_path):
+    """_stage_upload must preserve the Stern filename so inspect_spike_file
+    recognizes it as an sd_image instead of filing it into pinmame/roms."""
+    src_zip = _make_sd_image(tmp_path / SWARS_IMAGE)
+    raw_bytes = src_zip.read_bytes()
+
+    class FakeUpload:
+        filename = SWARS_IMAGE
+
+        def __init__(self, payload: bytes):
+            self._buf = payload
+            self._pos = 0
+
+        async def read(self, size: int = -1):
+            if self._pos >= len(self._buf):
+                return b""
+            if size < 0:
+                chunk = self._buf[self._pos :]
+                self._pos = len(self._buf)
+                return chunk
+            chunk = self._buf[self._pos : self._pos + size]
+            self._pos += len(chunk)
+            return chunk
+
+    staged = asyncio.run(upload_router._stage_upload(FakeUpload(raw_bytes)))
+    assert staged is not None
+    assert staged.name == SWARS_IMAGE
+    assert spike_service.inspect_spike_file(staged)["kind"] == "sd_image"
+    staged_dir = staged.parent
+    upload_router._cleanup_staged(staged)
+    assert not staged.exists()
+    assert not staged_dir.exists()
+
+
+def test_upload_file_to_table_streams_sd_image_without_retaining(
+    tmp_path, monkeypatch, fake_readiness
+):
+    """upload_file_to_table must stream ROM uploads in chunks (never read()
+    whole), recognize Stern SD images, build the set, and never save the
+    SD image into pinmame/roms."""
+    import backend.core.database as db_mod
+
+    table = _make_table(tmp_path)
+    src_zip = _make_sd_image(tmp_path / "src" / SWARS_IMAGE)
+    raw_bytes = src_zip.read_bytes()
+
+    async def fake_get_table(table_id):
+        return {
+            "id": table_id,
+            "filename": "Sidecar Table.vpx",
+            "folder_path": str(table),
+        }
+
+    upserts = []
+
+    async def fake_upsert_table(row):
+        upserts.append(row)
+
+    monkeypatch.setattr(db_mod, "get_table", fake_get_table)
+    monkeypatch.setattr(db_mod, "upsert_table", fake_upsert_table)
+
+    calls = []
+    monkeypatch.setattr(set_builder, "build_set", _successful_build(calls))
+
+    class ChunkedOnlyUpload:
+        filename = SWARS_IMAGE
+
+        def __init__(self, payload: bytes):
+            self._buf = payload
+            self._pos = 0
+
+        async def read(self, size: int = -1):
+            assert size > 0, "must stream in chunks, never read() whole file into RAM"
+            if self._pos >= len(self._buf):
+                return b""
+            chunk = self._buf[self._pos : self._pos + size]
+            self._pos += len(chunk)
+            return chunk
+
+    resp = asyncio.run(
+        upload_router.upload_file_to_table(
+            table_id=1,
+            request=None,
+            file_type="rom",
+            file=ChunkedOnlyUpload(raw_bytes),
+        )
+    )
+    assert resp["success"] is True
+    assert resp["destination"] is None
+    assert resp["spike_pipeline"]["success"] is True
+    assert len(calls) == 1
+    assert not calls[0].exists(), "staged SD image must be deleted after build"
+    assert (table / "pinmame" / "roms" / "swars_131h.zip").is_file()
+    assert not (table / "pinmame" / "roms" / SWARS_IMAGE).exists()
+
+
+def test_pipeline_reports_incompatible_staged_sd_image_on_non_spike_table(
+    tmp_path, monkeypatch, fake_readiness
+):
+    table = tmp_path / "Plain Williams (1992)"
+    table.mkdir()
+    (table / "Plain Williams.vpx").write_bytes(b"not a real vpx")
+    (table / "Plain Williams.vbs").write_text('Const cGameName = "taf_l7"\n')
+    staged = _make_sd_image(tmp_path / "staging" / SWARS_IMAGE)
+
+    result = spike_service.run_spike_pipeline(table, [str(staged)])
+    assert result["ran"] is True
+    assert result["success"] is False
+    assert result["match_state"] == "incompatible"

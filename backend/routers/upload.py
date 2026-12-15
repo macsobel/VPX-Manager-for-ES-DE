@@ -62,20 +62,35 @@ def _sanitize_folder_name(name: str) -> str:
     return "".join(c for c in name if c not in '<>:"/\\|?*')
 
 
+def _cleanup_staged(path: Path) -> None:
+    """Remove a staged upload file and its temp directory (if we created it)."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    parent = path.parent
+    if parent.name.startswith("vpx-upload-"):
+        try:
+            parent.rmdir()
+        except OSError:
+            pass
+
+
 async def _stage_upload(upload) -> Path | None:
     """Write an UploadFile to a temp staging file, in chunks.
 
-    Used for files that must be inspected (and possibly processed)
-    before — or instead of — being filed into the library. The caller
-    owns the returned file and must unlink it when done.
+    Preserves the upload's basename inside a private temp directory so
+    filename-based classifiers (such as Stern SD-image detection) see
+    the real name. The caller owns the returned file and must clean it
+    up via :func:`_cleanup_staged` when done.
     """
     import tempfile
 
-    suffix = Path(upload.filename or "").suffix
-    fd, name = tempfile.mkstemp(prefix="vpx-upload-", suffix=suffix)
-    staged = Path(name)
+    safe_name = Path(upload.filename or "upload.bin").name or "upload.bin"
+    tmp_dir = Path(tempfile.mkdtemp(prefix="vpx-upload-"))
+    staged = tmp_dir / safe_name
     try:
-        with os.fdopen(fd, "wb") as out:
+        with open(staged, "wb") as out:
             while True:
                 chunk = await upload.read(1024 * 1024)
                 if not chunk:
@@ -83,7 +98,7 @@ async def _stage_upload(upload) -> Path | None:
                 out.write(chunk)
     except Exception as e:
         logger.error(f"Failed to stage upload {upload.filename}: {e}")
-        staged.unlink(missing_ok=True)
+        _cleanup_staged(staged)
         return None
     return staged
 
@@ -92,15 +107,15 @@ def _stage_bytes(content: bytes, filename: str) -> Path | None:
     """Write already-read bytes to a temp staging file (see _stage_upload)."""
     import tempfile
 
-    suffix = Path(filename or "").suffix
-    fd, name = tempfile.mkstemp(prefix="vpx-upload-", suffix=suffix)
-    staged = Path(name)
+    safe_name = Path(filename or "upload.bin").name or "upload.bin"
+    tmp_dir = Path(tempfile.mkdtemp(prefix="vpx-upload-"))
+    staged = tmp_dir / safe_name
     try:
-        with os.fdopen(fd, "wb") as out:
+        with open(staged, "wb") as out:
             out.write(content)
     except Exception as e:
         logger.error(f"Failed to stage {filename}: {e}")
-        staged.unlink(missing_ok=True)
+        _cleanup_staged(staged)
         return None
     return staged
 
@@ -146,10 +161,7 @@ async def _run_spike_pipeline_if_game_code(
         return {"ran": True, "success": False, "error": str(e)}
     finally:
         for p in staged_paths:
-            try:
-                p.unlink(missing_ok=True)
-            except OSError:
-                pass
+            _cleanup_staged(p)
 
 
 def _ensure_table_subfolders(table_dir: Path):
@@ -388,271 +400,275 @@ async def import_table(
     # processed from staging by the Spike pipeline (step 12) and are
     # never filed into the library — only the built set is kept.
     staged_images = []
-    for rf in rom_files:
-        if rf and rf.filename:
-            staged = await _stage_upload(rf)
-            if staged is None:
-                continue
-            kind = None
-            try:
-                from backend.services import spike_service
-
-                kind = spike_service.inspect_spike_file(staged)["kind"]
-            except Exception:
+    try:
+        for rf in rom_files:
+            if rf and rf.filename:
+                staged = await _stage_upload(rf)
+                if staged is None:
+                    continue
                 kind = None
-            if kind == "sd_image":
-                staged_images.append(staged)
-                results.append(
-                    {
-                        "type": "rom",
-                        "file": rf.filename,
-                        "destination": None,
-                        "spike_staging": True,
-                    }
-                )
-            else:
-                rom_target = table_dir / "pinmame" / "roms" / rf.filename
-                rom_target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(staged, rom_target)
-                staged.unlink(missing_ok=True)
-                results.append(
-                    {"type": "rom", "file": rf.filename, "destination": str(rom_target)}
-                )
+                try:
+                    from backend.services import spike_service
 
-    # 4. PUP Pack (optional) — extract or save loose files
-    if puppack_file:
-        pup_dest = table_dir / "pupvideos"
-        result = await _process_slot_media(puppack_file, pup_dest, "PUP Pack")
-        results.append(result)
+                    kind = spike_service.inspect_spike_file(staged)["kind"]
+                except Exception:
+                    kind = None
+                if kind == "sd_image":
+                    staged_images.append(staged)
+                    results.append(
+                        {
+                            "type": "rom",
+                            "file": rf.filename,
+                            "destination": None,
+                            "spike_staging": True,
+                        }
+                    )
+                else:
+                    rom_target = table_dir / "pinmame" / "roms" / rf.filename
+                    rom_target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(staged, rom_target)
+                    _cleanup_staged(staged)
+                    results.append(
+                        {"type": "rom", "file": rf.filename, "destination": str(rom_target)}
+                    )
 
-    if flexdmd_file:
-        flexdmd_dest = table_dir
-        result = await _process_slot_media(flexdmd_file, flexdmd_dest, "FlexDMD")
-        results.append(result)
+        # 4. PUP Pack (optional) — extract or save loose files
+        if puppack_file:
+            pup_dest = table_dir / "pupvideos"
+            result = await _process_slot_media(puppack_file, pup_dest, "PUP Pack")
+            results.append(result)
 
-    # 5. Music (optional) — extract or save loose files
-    if music_file:
-        music_dest = table_dir / "music"
-        result = await _process_slot_media(music_file, music_dest, "Music")
-        results.append(result)
+        if flexdmd_file:
+            flexdmd_dest = table_dir
+            result = await _process_slot_media(flexdmd_file, flexdmd_dest, "FlexDMD")
+            results.append(result)
 
-    # 6. AltSound (optional) — extract or save loose files
-    if altsound_file:
-        altsound_dest = table_dir / "pinmame" / "altsound"
-        result = await _process_slot_media(altsound_file, altsound_dest, "AltSound")
-        results.append(result)
+        # 5. Music (optional) — extract or save loose files
+        if music_file:
+            music_dest = table_dir / "music"
+            result = await _process_slot_media(music_file, music_dest, "Music")
+            results.append(result)
 
-    # 7. AltColor (optional) — save to pinmame/altcolor/ with potential rom-specific subfolder
-    if altcolor_file:
-        # Determine if we should use a rom-specific subfolder
-        # Priority: 1. User manual upload filename base, 2. First detected ROM name
-        altcolor_base_dest = table_dir / "pinmame" / "altcolor"
+        # 6. AltSound (optional) — extract or save loose files
+        if altsound_file:
+            altsound_dest = table_dir / "pinmame" / "altsound"
+            result = await _process_slot_media(altsound_file, altsound_dest, "AltSound")
+            results.append(result)
 
-        # If we have a rom from detection or VPS, use it as a subfolder for better isolation
-        rom_subfolder = ""
-        if rom_files and rom_files[0].filename:
-            rom_subfolder = Path(rom_files[0].filename).stem
-        elif rom_files and isinstance(rom_files, list) and len(rom_files) > 0:
-            rom_subfolder = Path(rom_files[0].filename).stem
-        elif results:
-            # Try to find a rom result
-            rom_res = next((r for r in results if r["type"] == "rom"), None)
-            if rom_res:
-                rom_subfolder = Path(rom_res["file"]).stem
+        # 7. AltColor (optional) — save to pinmame/altcolor/ with potential rom-specific subfolder
+        if altcolor_file:
+            # Determine if we should use a rom-specific subfolder
+            # Priority: 1. User manual upload filename base, 2. First detected ROM name
+            altcolor_base_dest = table_dir / "pinmame" / "altcolor"
 
-        # Fallback to VPS rom version if available
-        if not rom_subfolder and rom_files:
-            # This is a bit complex, let's keep it simple for now:
-            # Use pinmame/altcolor/<filename_stem> if it's a single file,
-            # or pinmame/altcolor/ if it's a zip.
-            pass
+            # If we have a rom from detection or VPS, use it as a subfolder for better isolation
+            rom_subfolder = ""
+            if rom_files and rom_files[0].filename:
+                rom_subfolder = Path(rom_files[0].filename).stem
+            elif rom_files and isinstance(rom_files, list) and len(rom_files) > 0:
+                rom_subfolder = Path(rom_files[0].filename).stem
+            elif results:
+                # Try to find a rom result
+                rom_res = next((r for r in results if r["type"] == "rom"), None)
+                if rom_res:
+                    rom_subfolder = Path(rom_res["file"]).stem
 
-        result = await _process_slot_media(
-            altcolor_file, altcolor_base_dest, "AltColor", wrap_in_subfolder=True
-        )
-        results.append(result)
+            # Fallback to VPS rom version if available
+            if not rom_subfolder and rom_files:
+                # This is a bit complex, let's keep it simple for now:
+                # Use pinmame/altcolor/<filename_stem> if it's a single file,
+                # or pinmame/altcolor/ if it's a zip.
+                pass
 
-    # 8. Sidecar Files (optional)
-    if vbs_file and vbs_file.filename:
-        vbs_content = await vbs_file.read()
-        target = table_dir / f"{standard_name}.vbs"
-        with open(target, "wb") as f:
-            f.write(vbs_content)
-        results.append(
-            {"type": "vbs_override", "status": "saved", "destination": str(target)}
-        )
+            result = await _process_slot_media(
+                altcolor_file, altcolor_base_dest, "AltColor", wrap_in_subfolder=True
+            )
+            results.append(result)
 
-    if ini_file and ini_file.filename:
-        ini_content = await ini_file.read()
-        target = table_dir / f"{standard_name}.ini"
-        with open(target, "wb") as f:
-            f.write(ini_content)
-        results.append({"type": "ini", "status": "saved", "destination": str(target)})
-        # Extra safety: wipe out any orphaned pinmame/ini subfolder if it was created
-        old_ini_dir = table_dir / "pinmame" / "ini"
-        if old_ini_dir.exists():
-            shutil.rmtree(old_ini_dir)
-    else:
-        # Auto-generate Smart Auto-Fit INI on first upload
-        try:
-            rotation = get_effective_rotation(config.master_orientation)
-            ini_lines = [
-                "[Player]",
-                f"Rotation = {rotation}",
-                "CabinetAutofitMode = 1",
-                "CabinetAutofitPos = 0.1",
-            ]
+        # 8. Sidecar Files (optional)
+        if vbs_file and vbs_file.filename:
+            vbs_content = await vbs_file.read()
+            target = table_dir / f"{standard_name}.vbs"
+            with open(target, "wb") as f:
+                f.write(vbs_content)
+            results.append(
+                {"type": "vbs_override", "status": "saved", "destination": str(target)}
+            )
+
+        if ini_file and ini_file.filename:
+            ini_content = await ini_file.read()
             target = table_dir / f"{standard_name}.ini"
-            with open(target, "w", encoding="utf-8") as f:
-                f.write("\n".join(ini_lines) + "\n")
-            results.append({"type": "ini", "status": "auto-generated", "destination": str(target)})
-        except Exception as e:
-            logger.error(f"Failed to auto-generate INI during import: {e}")
+            with open(target, "wb") as f:
+                f.write(ini_content)
+            results.append({"type": "ini", "status": "saved", "destination": str(target)})
+            # Extra safety: wipe out any orphaned pinmame/ini subfolder if it was created
+            old_ini_dir = table_dir / "pinmame" / "ini"
+            if old_ini_dir.exists():
+                shutil.rmtree(old_ini_dir)
+        else:
+            # Auto-generate Smart Auto-Fit INI on first upload
+            try:
+                rotation = get_effective_rotation(config.master_orientation)
+                ini_lines = [
+                    "[Player]",
+                    f"Rotation = {rotation}",
+                    "CabinetAutofitMode = 1",
+                    "CabinetAutofitPos = 0.1",
+                ]
+                target = table_dir / f"{standard_name}.ini"
+                with open(target, "w", encoding="utf-8") as f:
+                    f.write("\n".join(ini_lines) + "\n")
+                results.append({"type": "ini", "status": "auto-generated", "destination": str(target)})
+            except Exception as e:
+                logger.error(f"Failed to auto-generate INI during import: {e}")
 
-    # 8. NVRAM files (optional) — copy from master repo or save uploaded files to pinmame/nvram/
+        # 8. NVRAM files (optional) — copy from master repo or save uploaded files to pinmame/nvram/
 
-    nvram_dest = table_dir / "pinmame" / "nvram"
+        nvram_dest = table_dir / "pinmame" / "nvram"
 
-    if nvram_files:
-        nv_list = [f.strip() for f in nvram_files.split(",") if f.strip()]
-        nvram_repo_dir = Path(config.support_dir) / "nvrams"
-        nvram_dest.mkdir(parents=True, exist_ok=True)
-        for nv in nv_list:
-            source = nvram_repo_dir / nv
-            if source.exists():
-                target = nvram_dest / nv
-                shutil.copy2(source, target)
-                results.append(
-                    {"type": "nvram", "file": nv, "destination": str(target)}
-                )
+        if nvram_files:
+            nv_list = [f.strip() for f in nvram_files.split(",") if f.strip()]
+            nvram_repo_dir = Path(config.support_dir) / "nvrams"
+            nvram_dest.mkdir(parents=True, exist_ok=True)
+            for nv in nv_list:
+                source = nvram_repo_dir / nv
+                if source.exists():
+                    target = nvram_dest / nv
+                    shutil.copy2(source, target)
+                    results.append(
+                        {"type": "nvram", "file": nv, "destination": str(target)}
+                    )
 
-    for file in uploaded_nvram_files:
-        if file and file.filename:
-            content = await file.read()
-            if content:
-                nvram_dest.mkdir(parents=True, exist_ok=True)
-                target = nvram_dest / file.filename
-                with open(target, "wb") as f:
-                    f.write(content)
-                results.append(
-                    {"type": "nvram", "file": file.filename, "destination": str(target)}
-                )
+        for file in uploaded_nvram_files:
+            if file and file.filename:
+                content = await file.read()
+                if content:
+                    nvram_dest.mkdir(parents=True, exist_ok=True)
+                    target = nvram_dest / file.filename
+                    with open(target, "wb") as f:
+                        f.write(content)
+                    results.append(
+                        {"type": "nvram", "file": file.filename, "destination": str(target)}
+                    )
 
-    # Extract internal metadata from the saved VPX file
-    from backend.services.vpx_parser import VPXParser
+        # Extract internal metadata from the saved VPX file
+        from backend.services.vpx_parser import VPXParser
 
-    meta = VPXParser.get_metadata(vpx_target)
-    vbs_hash = VPXParser.get_vbs_hash(vpx_target)
+        meta = VPXParser.get_metadata(vpx_target)
+        vbs_hash = VPXParser.get_vbs_hash(vpx_target)
 
-    # 9. Robustly extract VBS using VPinballX
-    from backend.services.vbs_manager import vbs_manager
+        # 9. Robustly extract VBS using VPinballX
+        from backend.services.vbs_manager import vbs_manager
 
-    # Only auto-extract if a manual VBS wasn't uploaded
-    if not vbs_file:
-        await vbs_manager.extract_vbs(vpx_target)
-    else:
-        logger.info(
-            f"Skipping VBS extraction, using uploaded override for {new_vpx_filename}"
+        # Only auto-extract if a manual VBS wasn't uploaded
+        if not vbs_file:
+            await vbs_manager.extract_vbs(vpx_target)
+        else:
+            logger.info(
+                f"Skipping VBS extraction, using uploaded override for {new_vpx_filename}"
+            )
+
+        # 10. Process VPX table for ROM detection (will read from the new .vbs file)
+        VPXParser.process_vpx_table(vpx_target, extract_sidecar=False, vps_id=vps_id)
+
+        # Persist to database
+        display_name_to_save = table_name or meta.get("display_name")
+        table_id = await db.upsert_table(
+            {
+                "display_name": display_name_to_save,
+                "filename": new_vpx_filename,
+                "manufacturer": manufacturer,
+                "year": year,
+                "vps_id": vps_id,
+                "table_type": table_type,
+                "vps_version": vps_version,
+                "vps_table_url": vps_table_url,
+                "ipdb_id": ipdb_id,
+                "version": meta["version"] or vps_version,
+                "author": meta["author"],
+                "folder_path": str(table_dir),
+                "has_b2s": 1 if directb2s_file else 0,
+                "has_rom": 1 if rom_files else 0,
+                "has_pup": 1 if puppack_file else 0,
+                "has_altcolor": 1 if altcolor_file else 0,
+                "has_altsound": 1 if altsound_file else 0,
+                "has_music": 1 if music_file else 0,
+                "vbs_hash": vbs_hash,
+            }
         )
 
-    # 10. Process VPX table for ROM detection (will read from the new .vbs file)
-    VPXParser.process_vpx_table(vpx_target, extract_sidecar=False, vps_id=vps_id)
+        # 10. If a PuP Pack was uploaded, ensure VBS and INI are configured for it
+        if puppack_file:
+            from backend.services.puppack.manager import pup_pack_manager
+            await pup_pack_manager.ensure_vbs_and_ini(table_dir, new_vpx_filename)
 
-    # Persist to database
-    display_name_to_save = table_name or meta.get("display_name")
-    table_id = await db.upsert_table(
-        {
-            "display_name": display_name_to_save,
-            "filename": new_vpx_filename,
-            "manufacturer": manufacturer,
-            "year": year,
-            "vps_id": vps_id,
-            "table_type": table_type,
-            "vps_version": vps_version,
-            "vps_table_url": vps_table_url,
-            "ipdb_id": ipdb_id,
-            "version": meta["version"] or vps_version,
-            "author": meta["author"],
-            "folder_path": str(table_dir),
-            "has_b2s": 1 if directb2s_file else 0,
-            "has_rom": 1 if rom_files else 0,
-            "has_pup": 1 if puppack_file else 0,
-            "has_altcolor": 1 if altcolor_file else 0,
-            "has_altsound": 1 if altsound_file else 0,
-            "has_music": 1 if music_file else 0,
-            "vbs_hash": vbs_hash,
-        }
-    )
+        # Ensure the physical folder and files are perfectly standardized to the chosen metadata
+        from backend.services.table_file_service import TableFileService
+        await TableFileService.standardize_names(table_id)
 
-    # 10. If a PuP Pack was uploaded, ensure VBS and INI are configured for it
-    if puppack_file:
-        from backend.services.puppack.manager import pup_pack_manager
-        await pup_pack_manager.ensure_vbs_and_ini(table_dir, new_vpx_filename)
+        # Check if a FlexDMD folder was imported, and patch the ini if so
+        if flexdmd_file:
+            from backend.routers.ini_manager import apply_flexdmd_patch
+            ini_path = (table_dir / new_vpx_filename).with_suffix(".ini")
+            if ini_path.exists():
+                apply_flexdmd_patch(ini_path, table_dir, new_vpx_filename)
 
-    # Ensure the physical folder and files are perfectly standardized to the chosen metadata
-    from backend.services.table_file_service import TableFileService
-    await TableFileService.standardize_names(table_id)
+        # 11. Optional: Auto-scrape media (blocking if requested)
+        scrape_result = None
+        if auto_scrape:
+            from backend.services.scraper_service import trigger_media_download
 
-    # Check if a FlexDMD folder was imported, and patch the ini if so
-    if flexdmd_file:
-        from backend.routers.ini_manager import apply_flexdmd_patch
-        ini_path = (table_dir / new_vpx_filename).with_suffix(".ini")
-        if ini_path.exists():
-            apply_flexdmd_patch(ini_path, table_dir, new_vpx_filename)
-
-    # 11. Optional: Auto-scrape media (blocking if requested)
-    scrape_result = None
-    if auto_scrape:
-        from backend.services.scraper_service import trigger_media_download
-
-        table_updated = await db.get_table(table_id)
-        scrape_result = await trigger_media_download(
-            table_id=table_id,
-            vps_id=vps_id,
-            table_name=table_updated["display_name"],
-            filename=table_updated["filename"],
-            missing_only=True,
-        )
+            table_updated = await db.get_table(table_id)
+            scrape_result = await trigger_media_download(
+                table_id=table_id,
+                vps_id=vps_id,
+                table_name=table_updated["display_name"],
+                filename=table_updated["filename"],
+                missing_only=True,
+            )
         
-        # Persist downloaded files into the media table
-        if scrape_result.get("success") and scrape_result.get("downloaded"):
-            for dl_item in scrape_result["downloaded"]:
-                cat = dl_item.get("type")
-                path = dl_item.get("path")
-                if cat and path:
-                    try:
-                        await db.upsert_media(table_id, cat, path)
-                    except Exception as db_err:
-                        logger.error(f"Failed to persist media [{cat}] during import: {db_err}")
+            # Persist downloaded files into the media table
+            if scrape_result.get("success") and scrape_result.get("downloaded"):
+                for dl_item in scrape_result["downloaded"]:
+                    cat = dl_item.get("type")
+                    path = dl_item.get("path")
+                    if cat and path:
+                        try:
+                            await db.upsert_media(table_id, cat, path)
+                        except Exception as db_err:
+                            logger.error(f"Failed to persist media [{cat}] during import: {db_err}")
 
-    # Spike: if Stern game code (a built set zip or an SD-card image)
-    # came in with the ROMs, run the pipeline on the finished folder.
-    rom_paths = [
-        Path(r["destination"])
-        for r in results
-        if r.get("type") == "rom" and r.get("destination")
-    ]
-    if not rom_paths:
-        for folder in (table_dir, table_dir / "pinmame" / "roms"):
-            if folder.is_dir():
-                rom_paths.extend(
-                    p
-                    for p in folder.iterdir()
-                    if p.is_file() and p.suffix.lower() in (".zip", ".raw")
-                )
-    spike_pipeline = await _run_spike_pipeline_if_game_code(
-        table_dir, rom_paths, staged_images
-    )
+        # Spike: if Stern game code (a built set zip or an SD-card image)
+        # came in with the ROMs, run the pipeline on the finished folder.
+        rom_paths = [
+            Path(r["destination"])
+            for r in results
+            if r.get("type") == "rom" and r.get("destination")
+        ]
+        if not rom_paths:
+            for folder in (table_dir, table_dir / "pinmame" / "roms"):
+                if folder.is_dir():
+                    rom_paths.extend(
+                        p
+                        for p in folder.iterdir()
+                        if p.is_file() and p.suffix.lower() in (".zip", ".raw")
+                    )
+        spike_pipeline = await _run_spike_pipeline_if_game_code(
+            table_dir, rom_paths, staged_images
+        )
 
-    return {
-        "success": True,
-        "id": table_id,
-        "folder": folder_name,
-        "path": str(table_dir),
-        "results": results,
-        "scraped": scrape_result,
-        "spike_pipeline": spike_pipeline,
-    }
+        return {
+            "success": True,
+            "id": table_id,
+            "folder": folder_name,
+            "path": str(table_dir),
+            "results": results,
+            "scraped": scrape_result,
+            "spike_pipeline": spike_pipeline,
+        }
+    finally:
+        for p in staged_images:
+            _cleanup_staged(p)
 
 
 @router.post("/file-to-table/{table_id}")
@@ -677,46 +693,69 @@ async def upload_file_to_table(
     if not table_dir.exists():
         return {"success": False, "error": f"Table folder not found: {table_dir}"}
 
-    content = await file.read()
     filename = file.filename or "unknown"
     ext = Path(filename).suffix.lower()
 
-    # Spike special case: an SD-card image dropped on the ROM slot is
-    # processed from a staging copy and never filed into the library —
-    # only the built set (and the pipeline's result record) is kept.
+    # Spike special case: stream ROM uploads directly to a staging file
+    # (never loading multi-GB Stern SD-card images into RAM). An SD
+    # image is processed from staging and never filed into the library;
+    # any other ROM zip is moved into pinmame/roms without buffering in
+    # memory.
     if file_type == "rom":
-        staged = _stage_bytes(content, filename)
-        if staged is not None:
-            try:
-                from backend.services import spike_service
+        staged = await _stage_upload(file)
+        if staged is None:
+            return {"success": False, "error": f"Failed to stage upload {filename}"}
+        is_image = False
+        try:
+            from backend.services import spike_service
 
-                is_image = (
-                    spike_service.inspect_spike_file(staged)["kind"] == "sd_image"
+            is_image = (
+                spike_service.inspect_spike_file(staged)["kind"] == "sd_image"
+            )
+        except Exception:
+            is_image = False
+        if is_image:
+            spike_pipeline = await _run_spike_pipeline_if_game_code(
+                table_dir, [], [staged]
+            )
+            roms_dir = table_dir / "pinmame" / "roms"
+            if roms_dir.is_dir() and any(roms_dir.glob("*.zip")):
+                await db.upsert_table(
+                    {"filename": table["filename"], "has_rom": 1}
                 )
-            except Exception:
-                is_image = False
-            if is_image:
-                spike_pipeline = await _run_spike_pipeline_if_game_code(
-                    table_dir, [], [staged]
-                )
-                roms_dir = table_dir / "pinmame" / "roms"
-                if roms_dir.is_dir() and any(roms_dir.glob("*.zip")):
-                    await db.upsert_table(
-                        {"filename": table["filename"], "has_rom": 1}
-                    )
-                return {
-                    "success": True,
-                    "type": file_type,
-                    "file": filename,
-                    "destination": None,
-                    "spike_pipeline": spike_pipeline,
-                    "note": (
-                        "SD-card image processed from staging; it was "
-                        "not saved to the library. Only the built set "
-                        "was kept."
-                    ),
-                }
-            staged.unlink(missing_ok=True)
+            return {
+                "success": True,
+                "type": file_type,
+                "file": filename,
+                "destination": None,
+                "spike_pipeline": spike_pipeline,
+                "note": (
+                    "SD-card image processed from staging; it was "
+                    "not saved to the library. Only the built set "
+                    "was kept."
+                ),
+            }
+        target = table_dir / "pinmame" / "roms" / Path(filename).name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if target.exists():
+                target.unlink()
+            shutil.copyfile(staged, target)
+        finally:
+            _cleanup_staged(staged)
+        await db.upsert_table({"filename": table["filename"], "has_rom": 1})
+        response = {
+            "success": True,
+            "type": file_type,
+            "file": filename,
+            "destination": str(target),
+        }
+        spike_pipeline = await _run_spike_pipeline_if_game_code(table_dir, [target])
+        if spike_pipeline is not None:
+            response["spike_pipeline"] = spike_pipeline
+        return response
+
+    content = await file.read()
 
     # Route based on file_type with replacement logic
     # Use standardized name as base if possible
@@ -739,6 +778,13 @@ async def upload_file_to_table(
         target = table_dir / f"{base_name}.vpx"
         if target.exists():
             target.unlink()
+        # Clean up any legacy (VPMU)-suffixed table copy when replacing.
+        for old_vpx in table_dir.glob("*.vpx"):
+            if "(vpmu)" in old_vpx.stem.lower():
+                try:
+                    old_vpx.unlink()
+                except Exception:
+                    pass
         # Delete any existing .vbs files to ensure clean state if replacing table
         for old_vbs in table_dir.glob("*.vbs"):
             try:

@@ -33,6 +33,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -228,12 +229,17 @@ def _map_by_title(title):
 
 
 def _matched_set_for_image(parsed):
-    """The VPMU set an SD image builds, via the map titled <game>_<edition>."""
+    """The VPMU set an SD image builds, via sets_db then the patcher maps."""
     if not parsed or not parsed.get("game"):
         return None
     title = parsed["game"]
     if parsed.get("edition"):
         title = f"{title}_{parsed['edition']}"
+    version = parsed.get("version")
+    if version:
+        exact = _set_for_folder_version(_sets_db_index(), title, version)
+        if exact is not None:
+            return exact
     m = _map_by_title(title)
     return m["set"] if m else None
 
@@ -440,32 +446,42 @@ def classify_game_code_file(path, required_set):
         contents = _set_zip_info(path)
         if contents is not None:
             folder, version_text = contents
+            parsed_version = None
+            if version_text:
+                m = re.search(r"\d+(?:\.\d+)+", version_text)
+                if m:
+                    parsed_version = m.group(0)
             if required_set:
                 expected = set_builder.expected_image(required_set)
                 if expected is not None and expected["folder"] == folder:
-                    return {
-                        "state": "match",
-                        "set": required_set,
-                        "detail": (
-                            f"{path.name} contains the {folder} game code "
-                            f"for {required_set}; only its name is wrong."
-                        ),
-                    }
+                    exp_version = expected.get("version")
+                    if (
+                        parsed_version is None
+                        or exp_version is None
+                        or parsed_version == exp_version
+                    ):
+                        return {
+                            "state": "match",
+                            "set": required_set,
+                            "detail": (
+                                f"{path.name} contains the {folder} game code "
+                                f"for {required_set}; only its name is wrong."
+                            ),
+                        }
             folder_sets = [r for r in index if r["folder"] == folder]
             if folder_sets:
-                contents_set = None
-                if version_text:
-                    m = re.search(r"\d+(?:\.\d+)+", version_text)
-                    if m:
-                        contents_set = _set_for_folder_version(
-                            index, folder, m.group(0)
-                        )
+                contents_set = (
+                    _set_for_folder_version(index, folder, parsed_version)
+                    if parsed_version
+                    else None
+                )
                 return {
                     "state": "incompatible",
                     "set": contents_set,
                     "detail": (
-                        f"{path.name} contains game code for {folder}, "
-                        "not the set this table needs."
+                        f"{path.name} contains game code for {folder}"
+                        + (f" ({parsed_version})" if parsed_version else "")
+                        + ", not the set this table needs."
                     ),
                 }
         return {
@@ -702,14 +718,34 @@ def table_spike_status(table_folder):
 # ── Placing a built set ─────────────────────────────────────────────
 
 
-def _set_name_for_zip(path: Path, game_id):
+def _set_name_for_zip(path: Path, game_id, version_text=None, expected_set=None):
     """The VPMU set name for a built set zip, or None.
 
-    The zip's ``games/<id>`` is matched against the maps (by title or by
-    set name) and used directly when it already looks like a set name;
-    the file's own stem is the fallback when it looks like a set name.
+    Matches against ``expected_set`` (when compatible), the full sets
+    database (by folder + version), the vendored maps (by title or set
+    name), a ``game_id`` that already looks like a set name, and
+    finally the file's own stem when it looks like a set name.
     """
+    parsed_version = None
+    if version_text:
+        m = re.search(r"\d+(?:\.\d+)+", version_text)
+        if m:
+            parsed_version = m.group(0)
+    if expected_set and game_id:
+        expected = set_builder.expected_image(expected_set)
+        if expected is not None and expected["folder"] == game_id:
+            exp_version = expected.get("version")
+            if (
+                parsed_version is None
+                or exp_version is None
+                or parsed_version == exp_version
+            ):
+                return expected_set
     if game_id:
+        if parsed_version:
+            exact = _set_for_folder_version(_sets_db_index(), game_id, parsed_version)
+            if exact is not None:
+                return exact
         for m in load_maps():
             if game_id == m["title"] or game_id == m["set"]:
                 return m["set"]
@@ -721,7 +757,7 @@ def _set_name_for_zip(path: Path, game_id):
     return None
 
 
-def place_set(table_folder, filename):
+def place_set(table_folder, filename, expected_set=None):
     """Move a built set zip from the table folder into pinmame/roms.
 
     Returns a result dict. An existing target is never overwritten
@@ -745,7 +781,12 @@ def place_set(table_folder, filename):
         result["error"] = "That file is not a built VPMU ROM set."
         return result
 
-    set_name = _set_name_for_zip(source, info["game_id"])
+    set_name = _set_name_for_zip(
+        source,
+        info["game_id"],
+        version_text=info.get("version_text"),
+        expected_set=expected_set,
+    )
     if not set_name:
         result["error"] = (
             "Could not tell which ROM set this is; rename it to its set "
@@ -865,6 +906,7 @@ def convert_table(table_folder):
         )
         return result
 
+    existing_vpx = {f.name for f in table_folder.glob("*.vpx") if f.is_file()}
     ok, output, error = _run_patcher(vpx_path)
     if not ok:
         result["message"] = error
@@ -875,9 +917,9 @@ def convert_table(table_folder):
     if expected.exists():
         converted_path = expected
     else:
-        # Fall back to any other .vpx the patcher left beside the source.
+        # Fall back only to a newly created .vpx the patcher wrote.
         for f in sorted(table_folder.glob("*.vpx")):
-            if f.name != vpx_path.name:
+            if f.name not in existing_vpx:
                 converted_path = f
                 break
     if converted_path is None:
@@ -902,10 +944,37 @@ def convert_table(table_folder):
     try:
         converted_path.replace(vpx_path)
     except OSError as e:
-        # Roll back: put the original back from its stored zip.
+        # Roll back: remove the unplaced converted copy and restore the
+        # original from its stored zip.
+        try:
+            converted_path.unlink()
+        except OSError:
+            pass
         _restore_original(table_folder)
         result["message"] = f"Could not install the converted table: {e}"
         return result
+
+    # Align patcher-generated sidecars with the plain table stem: move
+    # the .nix file onto the plain stem and drop duplicate (VPMU)
+    # copies of companions the plain stem already owns.
+    if converted_path.stem != vpx_path.stem:
+        patcher_nix = converted_path.with_suffix(".nix")
+        if patcher_nix.is_file():
+            try:
+                patcher_nix.replace(vpx_path.with_suffix(".nix"))
+            except OSError as e:
+                logger.warning(f"Spike: could not rename {patcher_nix.name}: {e}")
+        for ext in (".directb2s", ".ini", ".pov"):
+            dup = converted_path.with_suffix(ext)
+            if dup.is_file():
+                plain_comp = vpx_path.with_suffix(ext)
+                try:
+                    if plain_comp.exists():
+                        dup.unlink()
+                    else:
+                        dup.replace(plain_comp)
+                except OSError as e:
+                    logger.warning(f"Spike: could not clean up {dup.name}: {e}")
 
     result["success"] = True
     result["output_file"] = vpx_path.name
@@ -936,19 +1005,28 @@ def convert_table(table_folder):
 def _store_original(vpx_path: Path):
     """Zip the original table (and its .vbs sidecar) for storage.
 
-    Writes ``<stem> (Original).zip`` beside the table, verifies it,
-    then removes the loose original files. Returns the zip path, or
-    None on failure (loose files left untouched in that case).
+    Writes to a temp file beside the table, verifies it, atomically
+    renames it onto ``<stem> (Original).zip``, then removes the loose
+    original files. Returns the zip path, or None on failure (loose
+    files left untouched in that case).
     """
     stored = vpx_path.with_name(f"{vpx_path.stem}{ORIGINAL_ZIP_SUFFIX}")
     sidecar = vpx_path.with_suffix(".vbs")
     has_sidecar = sidecar.is_file()
+    tmp_zip = None
     try:
-        with zipfile.ZipFile(stored, "w", zipfile.ZIP_STORED) as zf:
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(vpx_path.parent),
+            prefix=f".{vpx_path.stem}.",
+            suffix=".orig.zip.tmp",
+        )
+        os.close(fd)
+        tmp_zip = Path(tmp_name)
+        with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_STORED) as zf:
             zf.write(vpx_path, arcname=vpx_path.name)
             if has_sidecar:
                 zf.write(sidecar, arcname=sidecar.name)
-        with zipfile.ZipFile(stored) as zf:
+        with zipfile.ZipFile(tmp_zip) as zf:
             if zf.testzip() is not None:
                 raise zipfile.BadZipFile("stored original failed CRC check")
             names = set(zf.namelist())
@@ -956,12 +1034,15 @@ def _store_original(vpx_path: Path):
             has_sidecar and sidecar.name not in names
         ):
             raise zipfile.BadZipFile("stored original is missing entries")
+        os.replace(tmp_zip, stored)
+        tmp_zip = None
     except (OSError, zipfile.BadZipFile) as e:
         logger.warning(f"Spike: could not store original {vpx_path.name}: {e}")
-        try:
-            stored.unlink()
-        except OSError:
-            pass
+        if tmp_zip is not None:
+            try:
+                tmp_zip.unlink()
+            except OSError:
+                pass
         return None
     try:
         vpx_path.unlink()
@@ -979,8 +1060,9 @@ def _restore_original(table_folder: Path):
     """Restore the stored original onto its plain name.
 
     Extracts the .vpx (and .vbs sidecar) from ``<stem> (Original).zip``
-    after verifying every entry's CRC, then removes the zip. Returns
-    True on success; on any failure the zip is left in place and False
+    after verifying every entry's CRC, via temp files + atomic replace,
+    then removes the zip. Returns True on success; on any failure the
+    zip is left in place, no partial files are left behind, and False
     is returned.
     """
     stored = _stored_original(table_folder)
@@ -988,6 +1070,7 @@ def _restore_original(table_folder: Path):
         return False
     stem = stored.name[: -len(ORIGINAL_ZIP_SUFFIX)]
     vpx_name = f"{stem}.vpx"
+    staged_files = []  # [(tmp_path, target_path)]
     try:
         with zipfile.ZipFile(stored) as zf:
             bad = zf.testzip()
@@ -1007,10 +1090,25 @@ def _restore_original(table_folder: Path):
             for entry in (vpx_name, f"{stem}.vbs"):
                 if entry in names:
                     target = table_folder / entry
-                    with zf.open(entry) as src, open(target, "wb") as dst:
+                    fd, tmp_name = tempfile.mkstemp(
+                        dir=str(table_folder),
+                        prefix=f".{entry}.",
+                        suffix=".restore.tmp",
+                    )
+                    tmp_path = Path(tmp_name)
+                    staged_files.append((tmp_path, target))
+                    with zf.open(entry) as src, os.fdopen(fd, "wb") as dst:
                         shutil.copyfileobj(src, dst)
+        for tmp_path, target in staged_files:
+            os.replace(tmp_path, target)
+        staged_files.clear()
     except (OSError, zipfile.BadZipFile) as e:
         logger.warning(f"Spike: could not restore {stored.name}: {e}")
+        for tmp_path, _target in staged_files:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
         return False
     try:
         stored.unlink()
@@ -1169,7 +1267,7 @@ def _ensure_set_placed(table_folder, status, classified):
 
     for c in matches:
         if c["kind"] == "set_zip" and c["location"] == "table":
-            placed = place_set(table_folder, c["file"])
+            placed = place_set(table_folder, c["file"], expected_set=required)
             if placed["success"] or placed.get("already_present"):
                 steps.append(f"Placed {required}.zip in pinmame/roms.")
                 return steps, None
@@ -1223,7 +1321,18 @@ def run_spike_pipeline(table_folder, extra_files=None):
     }
     status = table_spike_status(table_folder)
     result["status"] = status
-    if not status["relevant"]:
+    staged_sd_files = []
+    for extra in extra_files or []:
+        extra_path = Path(extra)
+        if not extra_path.is_file():
+            continue
+        if inspect_spike_file(extra_path)["kind"] == "sd_image":
+            staged_sd_files.append(extra_path)
+    if not status["relevant"] and not staged_sd_files:
+        if _stored_original(table_folder) is not None:
+            conv_state = sync_conversion_state(table_folder)
+            if result["status"] is not None:
+                result["status"]["conversion"] = conv_state
         return result
     result["ran"] = True
     steps = result["steps"]
@@ -1262,13 +1371,7 @@ def run_spike_pipeline(table_folder, extra_files=None):
     # Staged uploads (outside the folder) join the same classification.
     # Only SD-card images are staged this way; they are processed from
     # staging and never filed into the library.
-    for extra in extra_files or []:
-        extra = Path(extra)
-        if not extra.is_file():
-            continue
-        info = inspect_spike_file(extra)
-        if info["kind"] != "sd_image":
-            continue
+    for extra in staged_sd_files:
         entry = classify_game_code_file(extra, required)
         entry.update(
             {

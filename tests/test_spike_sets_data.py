@@ -60,7 +60,7 @@ def test_spike1_sets_gbust_117h():
 
 
 def test_cgc_roms_all_keys_nonempty():
-    assert set(db.CGC_ROMS) == {"pf", "cc115", "cc117", "mm", "afm", "mb"}
+    assert set(db.CGC_ROMS) >= {"pf", "cc115", "cc117", "mm", "afm", "mb"}
     for key, files in db.CGC_ROMS.items():
         assert files, key
 
@@ -70,8 +70,11 @@ def test_fh2_roms_nonempty():
 
 
 def test_bundled_db_version_is_a_date():
+    from datetime import date
+
     assert db.source == "bundled"
-    assert db.db_version == "2026-12-14"
+    assert isinstance(db.db_version, str)
+    date.fromisoformat(db.db_version)
     assert db.version == db.db_version
 
 

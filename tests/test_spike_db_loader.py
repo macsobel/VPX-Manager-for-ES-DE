@@ -276,3 +276,13 @@ def test_regen_same_day_change_rewrites_with_same_date(tmp_path):
     assert payload["db_version"] == "2026-12-14"  # same-day stamp kept
     on_disk = json.loads(data_path.read_text())
     assert on_disk["data"]["spike2_sets"][0]["title"] == "Demo LE 1.01.0"
+
+
+@pytest.mark.parametrize("bad_name", ["../escape", "a/b", "a\\b", "", "..", "."])
+def test_validator_rejects_unsafe_set_and_folder_names(bad_name):
+    base = json.loads(sets_db.bundled_path().read_text(encoding="utf-8"))
+    for field in ("set", "folder"):
+        mutated = copy.deepcopy(base)
+        mutated["data"]["spike2_sets"][0][field] = bad_name
+        with pytest.raises(sets_db.SetsDBError):
+            sets_db.validate_payload(mutated)

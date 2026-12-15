@@ -264,3 +264,73 @@ def test_audit_library(tmp_path):
         "star_wars_le-1_31_0.Release" in gap and "sdcard" in gap
         for gap in missing_row["gaps"]
     )
+
+
+def test_install_rejects_tar_with_symlinks_and_hardlinks(tmp_path):
+    _home, user_dir, _support, overrides = make_home(tmp_path)
+
+    for link_type in (tarfile.SYMTYPE, tarfile.LNKTYPE):
+        pkg = tmp_path / f"bad-{link_type}.tar.gz"
+        with tarfile.open(pkg, "w:gz") as tar:
+            info = tarfile.TarInfo("vpmu/plugins/vpmu/evil")
+            info.type = link_type
+            info.linkname = "/etc/passwd"
+            tar.addfile(info)
+        res = install_package(pkg, **overrides)
+        assert res["success"] is False
+        assert "link" in res["error"].lower() or "unsafe" in res["error"].lower()
+        assert not (user_dir / "plugins" / "vpmu").exists()
+
+
+def test_install_supports_plugin_subdirectories(tmp_path):
+    import io
+
+    _home, user_dir, support, overrides = make_home(tmp_path)
+    pkg = tmp_path / "vpmu-nested.tar.gz"
+    libkey = platform_libkey(os_name="Linux")
+    libname = "libvpmu.so"
+    cfg = f'[configuration]\nid = "vpmu"\nversion = "1.2.8"\n[libraries]\n{libkey} = "{libname}"\n'
+    with tarfile.open(pkg, "w:gz") as tar:
+        for rel, body in (
+            ("vpmu/plugins/vpmu/plugin.cfg", cfg.encode()),
+            (f"vpmu/plugins/vpmu/{libname}", b"bin"),
+            ("vpmu/plugins/vpmu/sub/helper.txt", b"nested"),
+            ("vpmu/scripts/spike2.vbs", b"' spike2"),
+            ("vpmu/scripts/cgc.vbs", b"' cgc"),
+        ):
+            info = tarfile.TarInfo(rel)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+
+    res = install_package(pkg, **overrides)
+    assert res["success"] is True, res["error"]
+    assert (user_dir / "plugins" / "vpmu" / "sub" / "helper.txt").read_bytes() == b"nested"
+    assert (support / "vpmu-package" / "plugins" / "vpmu" / "sub" / "helper.txt").read_bytes() == b"nested"
+
+
+def test_audit_library_restores_before_status_check(tmp_path):
+    """If a converted .vpx was removed, audit_library restores the original
+    BEFORE computing the row so the row reflects the restored table."""
+    folder = tmp_path / "Restored Star Wars"
+    folder.mkdir()
+    orig_zip = folder / "Restored Star Wars (Original).zip"
+    with zipfile.ZipFile(orig_zip, "w", zipfile.ZIP_STORED) as zf:
+        zf.writestr("Restored Star Wars.vpx", b"orig-vpx")
+        zf.writestr(
+            "Restored Star Wars.vbs",
+            'Const cGameName = "swars_131h"\nLoadVPMALT "", "spike2.vbs", 3.61\n',
+        )
+    roms = folder / "pinmame" / "roms"
+    roms.mkdir(parents=True)
+    with zipfile.ZipFile(roms / "swars_131h.zip", "w") as zf:
+        zf.writestr("games/star_wars_le/game", b"x")
+        zf.writestr("usr/local/spike/VERSION.txt", "1.31.0\n")
+
+    result = audit_library([{"id": 9, "name": "Restored Star Wars", "folder_path": str(folder)}])
+    assert (folder / "Restored Star Wars.vpx").is_file()
+    assert not orig_zip.exists()
+    assert len(result["tables"]) == 1
+    row = result["tables"][0]
+    assert row["wiring"] == "wired"
+    assert row["required_set"] == "swars_131h"
+    assert row["gaps"] == []

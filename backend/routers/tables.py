@@ -885,6 +885,16 @@ async def delete_table_file(table_id: int, path: str = Query(...)):
         else:
             target.unlink()
 
+        # If a converted .vpx was removed, restore the stored original
+        # from <Table> (Original).zip (CRC-verified).
+        if path.lower().endswith(".vpx"):
+            try:
+                from backend.services import spike_service
+
+                spike_service.sync_conversion_state(table_dir)
+            except Exception as sync_err:
+                logger.warning(f"Spike conversion sync after delete failed: {sync_err}")
+
         # Update DB flags if necessary
         if path.endswith(".directb2s") or "backglass" in path:
             # Check if any other b2s remain

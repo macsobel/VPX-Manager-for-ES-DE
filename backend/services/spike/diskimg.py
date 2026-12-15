@@ -323,9 +323,15 @@ class FatVolume:
             self.fat_offset + self.num_fats * self.fat_size * self.bytes_per_sector)
         self.root_dir_bytes = self.root_entry_count * 32
         self.data_offset = self.root_dir_offset + self.root_dir_bytes
+        root_dir_sectors = (
+            (self.root_dir_bytes + self.bytes_per_sector - 1)
+            // self.bytes_per_sector
+        )
         data_sectors = (total - (self.reserved_sectors
                                  + self.num_fats * self.fat_size)
-                        - self.root_dir_bytes // self.bytes_per_sector)
+                        - root_dir_sectors)
+        if data_sectors < 0:
+            raise DiskImageError("implausible FAT data region")
         self.cluster_count = data_sectors // self.sectors_per_cluster
         if self.cluster_count < 4085:
             self.fat_bits = 12
@@ -340,14 +346,23 @@ class FatVolume:
     def _fat_entry(self, cluster):
         if self.fat_bits == 12:
             off = self.fat_offset + cluster + cluster // 2
-            (val,) = struct.unpack("<H", self.image.read_at(off, 2))
+            raw = self.image.read_at(off, 2)
+            if len(raw) < 2:
+                return 0xFFF
+            (val,) = struct.unpack("<H", raw)
             return (val >> 4) if cluster & 1 else (val & 0x0FFF)
         if self.fat_bits == 16:
             off = self.fat_offset + cluster * 2
-            (val,) = struct.unpack("<H", self.image.read_at(off, 2))
+            raw = self.image.read_at(off, 2)
+            if len(raw) < 2:
+                return 0xFFFF
+            (val,) = struct.unpack("<H", raw)
             return val
         off = self.fat_offset + cluster * 4
-        (val,) = struct.unpack("<I", self.image.read_at(off, 4))
+        raw = self.image.read_at(off, 4)
+        if len(raw) < 4:
+            return 0x0FFFFFFF
+        (val,) = struct.unpack("<I", raw)
         return val & 0x0FFFFFFF
 
     def _eoc(self, value):
@@ -413,7 +428,9 @@ class FatVolume:
                 continue
             (cluster_hi,) = struct.unpack_from("<H", entry, 20)
             (cluster_lo,) = struct.unpack_from("<H", entry, 26)
-            first_cluster = (cluster_hi << 16) | cluster_lo
+            first_cluster = (
+                ((cluster_hi << 16) | cluster_lo) if self.is_fat32 else cluster_lo
+            )
             (size,) = struct.unpack_from("<I", entry, 28)
             display = entry[0:11].decode("ascii", "replace")
             return FoundFile(display, size,
@@ -455,6 +472,7 @@ class Inode:
     block: bytes
     links_count: int = 1
     blocks_count: int = 0  # i_blocks, in 512-byte units
+    file_acl: int = 0      # i_file_acl_lo (external xattr block)
 
     @property
     def is_reg(self):
@@ -490,9 +508,13 @@ class ExtVolume:
         if magic != 0xEF53:
             raise DiskImageError("not an ext filesystem")
         (log_block_size,) = struct.unpack_from("<I", sb, 24)
+        if log_block_size > 6:
+            raise DiskImageError(f"implausible ext log_block_size {log_block_size}")
         self.block_size = 1024 << log_block_size
         (self.blocks_per_group,) = struct.unpack_from("<I", sb, 32)
         (self.inodes_per_group,) = struct.unpack_from("<I", sb, 40)
+        if self.blocks_per_group == 0 or self.inodes_per_group == 0:
+            raise DiskImageError("implausible ext group geometry")
         (rev_level,) = struct.unpack_from("<I", sb, 76)
         self.inode_size = 128
         if rev_level >= 1:
@@ -561,13 +583,14 @@ class ExtVolume:
         (blocks_lo,) = struct.unpack_from("<I", raw, 28)
         (flags,) = struct.unpack_from("<I", raw, 32)
         block = raw[40:100]
+        (file_acl,) = struct.unpack_from("<I", raw, 104)
         size = size_lo
         if mode & _S_IFMT == _S_IFREG and self.inode_size >= 112:
             (size_hi,) = struct.unpack_from("<I", raw, 108)
             size |= size_hi << 32
         return Inode(number=number, mode=mode, size=size, flags=flags,
                      block=block, links_count=links_count,
-                     blocks_count=blocks_lo)
+                     blocks_count=blocks_lo, file_acl=file_acl)
 
     # -- block mapping ---------------------------------------------------
 
@@ -576,9 +599,13 @@ class ExtVolume:
         result = []
 
         def walk(node_bytes, depth, is_block):
+            if len(node_bytes) < 12:
+                raise DiskImageError("short extent header")
             magic, count = struct.unpack_from("<HH", node_bytes, 0)
             if magic != 0xF30A:
                 raise DiskImageError("bad extent header")
+            if 12 + count * 12 > len(node_bytes):
+                raise DiskImageError("extent count exceeds node size")
             if depth == 0:
                 for i in range(count):
                     ee_block, ee_len, ee_hi, ee_lo = struct.unpack_from(
@@ -591,7 +618,7 @@ class ExtVolume:
             else:
                 for i in range(count):
                     _ei_block, leaf_lo, leaf_hi = struct.unpack_from(
-                        "<IHH", node_bytes, 12 + i * 12)
+                        "<IIH", node_bytes, 12 + i * 12)
                     leaf = leaf_lo | (leaf_hi << 32)
                     walk(self._read_block(leaf), depth - 1, True)
 
@@ -684,8 +711,8 @@ class ExtVolume:
 
     # -- directories -----------------------------------------------------
 
-    def list_dir(self, inode_number):
-        """Directory entries of an inode, in on-disk order."""
+    def _raw_dir_entries(self, inode_number):
+        """All directory entries of an inode, including '.' and '..'."""
         inode = self.read_inode(inode_number)
         if not inode.is_dir:
             raise DiskImageError(f"inode {inode_number} is not a directory")
@@ -711,10 +738,23 @@ class ExtVolume:
                         file_type = 0
                     raw_name = block[offset + 8: offset + 8 + name_len]
                     name = raw_name.decode("utf-8", "surrogateescape")
-                    if name not in (".", ".."):
-                        entries.append(DirEntry(name, ino, file_type))
+                    entries.append(DirEntry(name, ino, file_type))
                 offset += rec_len
         return entries
+
+    def list_dir(self, inode_number):
+        """Directory entries of an inode, in on-disk order."""
+        return [
+            e for e in self._raw_dir_entries(inode_number)
+            if e.name not in (".", "..")
+        ]
+
+    def _parent_inode(self, dir_inode):
+        """Parent inode number via on-disk '..' entry, or None."""
+        for entry in self._raw_dir_entries(dir_inode):
+            if entry.name == "..":
+                return entry.inode
+        return None
 
     def list_root(self):
         return self.list_dir(2)
@@ -722,9 +762,11 @@ class ExtVolume:
     # -- symlinks / path resolution ---------------------------------------
 
     def _symlink_target(self, inode):
-        if inode.size < 60 and inode.blocks_count == 0:
+        ea_blocks = (self.block_size >> 9) if inode.file_acl else 0
+        if inode.size <= 60 and inode.blocks_count <= ea_blocks:
             # Fast symlink: the target is stored in the i_block area
-            # and the inode has no data blocks allocated.
+            # and the inode has no data blocks allocated (besides an
+            # optional external xattr block).
             return inode.block[:inode.size].decode(
                 "utf-8", "surrogateescape")
         # Slow symlink: the target is the file's data.
@@ -738,19 +780,24 @@ class ExtVolume:
         the final component when ``follow_final`` is true.
         """
         parts = [p for p in str(path).split("/") if p not in ("", ".")]
-        return self._resolve_parts(parts, hops=0, follow_final=follow_final)
+        return self._resolve_parts(parts, hops=0, follow_final=follow_final,
+                                   dir_stack=[2])
 
-    def _resolve_parts(self, parts, hops, follow_final):
+    def _resolve_parts(self, parts, hops, follow_final, dir_stack=None):
         if hops > 8:
             return None
-        current_dir = 2
+        stack = list(dir_stack) if dir_stack else [2]
         i = 0
         while i < len(parts):
             comp = parts[i]
+            current_dir = stack[-1]
             if comp == "..":
-                # Only reachable via symlink targets in this read-only
-                # walk; the synthetic trees we read have no real ".."
-                # components to climb, so stay put.
+                if len(stack) > 1:
+                    stack.pop()
+                else:
+                    parent = self._parent_inode(current_dir)
+                    if parent is not None and parent >= 1:
+                        stack[-1] = parent
                 i += 1
                 continue
             match = None
@@ -767,76 +814,23 @@ class ExtVolume:
                 if target is None:
                     return None
                 rest = parts[i + 1:]
-                if target.startswith("/"):
-                    new_parts = [p for p in target.split("/")
-                                 if p not in ("", ".")] + rest
-                    return self._resolve_parts(new_parts, hops + 1,
-                                               follow_final)
-                # Relative to the directory containing the link: resolve
-                # the target within current_dir, then continue.
                 target_parts = [p for p in target.split("/")
                                 if p not in ("", ".")]
-                resolved = self._resolve_from(current_dir, target_parts,
-                                              hops + 1)
-                if resolved is None:
-                    return None
-                if not rest:
-                    return resolved
-                if resolved.kind != "dir" or resolved.inode is None:
-                    return None
-                current_dir = resolved.inode
-                i += 1
-                continue
+                new_parts = target_parts + rest
+                new_stack = [2] if target.startswith("/") else list(stack)
+                return self._resolve_parts(new_parts, hops + 1,
+                                           follow_final,
+                                           dir_stack=new_stack)
             if is_final:
                 return self._found(comp, inode)
             if not inode.is_dir:
                 return None
-            current_dir = inode.number
+            stack.append(inode.number)
             i += 1
         # Path named a directory (or was empty): the root / current dir.
+        current_dir = stack[-1]
         inode = self.read_inode(current_dir)
         return self._found(parts[-1] if parts else "/", inode)
-
-    def _resolve_from(self, dir_inode, parts, hops):
-        """Resolve ``parts`` starting inside directory ``dir_inode``."""
-        if hops > 8:
-            return None
-        saved = parts
-        # Temporarily walk manually: reuse _resolve_parts logic by
-        # resolving step by step from dir_inode.
-        current_dir = dir_inode
-        for idx, comp in enumerate(saved):
-            if comp == "..":
-                continue
-            match = None
-            for entry in self.list_dir(current_dir):
-                if entry.name == comp:
-                    match = entry
-                    break
-            if match is None:
-                return None
-            inode = self.read_inode(match.inode)
-            is_final = idx == len(saved) - 1
-            if inode.is_symlink:
-                target = self._symlink_target(inode)
-                if target.startswith("/"):
-                    return self._resolve_parts(
-                        [p for p in target.split("/") if p not in ("", ".")]
-                        + list(saved[idx + 1:]), hops + 1, True)
-                sub = self._resolve_from(
-                    current_dir,
-                    [p for p in target.split("/") if p not in ("", ".")],
-                    hops + 1)
-                if sub is None or not is_final:
-                    return sub if is_final else None
-                return sub
-            if is_final:
-                return self._found(comp, inode)
-            if not inode.is_dir:
-                return None
-            current_dir = inode.number
-        inode = self.read_inode(current_dir)
-        return self._found(saved[-1] if saved else "/", inode)
 
     # -- recursive walking -------------------------------------------------
 
@@ -847,13 +841,18 @@ class ExtVolume:
         """
         if inode_number is None:
             inode_number = 2
-        yield from self._walk(inode_number, "")
+        yield from self._walk(inode_number, "", set())
 
-    def _walk(self, dir_inode, prefix):
+    def _walk(self, dir_inode, prefix, visited=None):
+        if visited is None:
+            visited = set()
+        if dir_inode in visited:
+            return
+        visited.add(dir_inode)
         for entry in self.list_dir(dir_inode):
             inode = self.read_inode(entry.inode)
             rel = f"{prefix}{entry.name}"
             if inode.is_dir:
-                yield from self._walk(entry.inode, rel + "/")
+                yield from self._walk(entry.inode, rel + "/", visited)
             elif inode.is_reg:
                 yield rel, self._found(entry.name, inode)

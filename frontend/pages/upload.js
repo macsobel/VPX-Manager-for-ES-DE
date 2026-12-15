@@ -1205,13 +1205,13 @@ const UploadPage = {
     _parseSternSpikeFilename(filename) {
         if (!filename) return null;
         const name = String(filename).split(/[\\/]/).pop().trim();
-        const isSdImage = /\.sdcard\.raw\.zip$/i.test(name);
-        const m = name.match(/^([a-z0-9]+(?:_[a-z0-9]+)*)-(\d+(?:_\d+)+)(?:[.\-_].*)?\.zip$/i);
+        const isSdImage = /\.sdcard(?:\.raw)?(?:\.zip)?$/i.test(name) && /\.(raw|zip)$/i.test(name);
+        const m = name.match(/^([a-z0-9]+(?:_[a-z0-9]+)*)-(\d+(?:_\d+)+)(?:[.\-_].*)?\.(?:zip|raw)$/i);
         if (!m && !isSdImage) return null;
 
-        const gamePart = m ? m[1] : name.replace(/\.sdcard\.raw\.zip$/i, '').replace(/-\d+(?:_\d+)+.*$/, '');
+        const gamePart = m ? m[1] : name.replace(/\.sdcard(?:\.raw)?(?:\.zip)?$/i, '').replace(/-\d+(?:_\d+)+.*$/, '');
         const words = gamePart.split('_').filter(Boolean);
-        const editions = { pro: 'Pro', premium: 'Premium', le: 'LE', limited: 'Limited' };
+        const editions = { pro: 'Pro', premium: 'Premium', prem: 'Premium', le: 'LE', limited: 'Limited', se: 'SE' };
         let edition = '';
         let editionWord = '';
         if (words.length > 1 && editions[words[words.length - 1].toLowerCase()]) {
@@ -1237,10 +1237,10 @@ const UploadPage = {
         const expected = this._state.spikeExpected;
         if (!expected || !expected.set || !file || !file.name) return null;
         const name = String(file.name).split(/[\\/]/).pop().trim();
-        if (!/\.zip$/i.test(name)) return null;
+        if (!/\.(zip|raw)$/i.test(name)) return null;
         const index = Array.isArray(this._state.spikeIndex) ? this._state.spikeIndex : [];
 
-        if (/\.sdcard\./i.test(name)) {
+        if (/\.sdcard\b/i.test(name)) {
             const parsed = this._parseSternSpikeFilename(name);
             if (!parsed || !parsed.folder) return 'unrecognized';
             const sameFolder = index.filter(e => e && e.folder === parsed.folder);

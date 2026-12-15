@@ -1133,7 +1133,7 @@ const TablesPage = {
         if (!status) return '';
         const setName = status.required_set || 'set';
         if (status.set_status === 'present') return `Set ${setName} in place`;
-        if (status.set_status === 'needs_build') return status.message || `Set ${setName} still needs building in VPMU.app`;
+        if (status.set_status === 'needs_build') return status.message || `Set ${setName} still needs to be built from the Stern SD-card image`;
         if (status.set_status === 'missing') return `Set ${setName} missing`;
         return status.message || status.set_status || '';
     },

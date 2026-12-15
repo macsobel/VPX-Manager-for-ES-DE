@@ -489,3 +489,75 @@ def test_expected_image_and_sets_index():
         "image_display": "test_game_le-1_00_0.Release.*G.sdcard.raw.zip",
     }
     assert expected_image("nope_000", db=db) is None
+
+
+def test_ext4_extent_index_unpacks_32bit_leaf_block():
+    """Depth>=1 extent index nodes must unpack ei_leaf_lo as 32-bit (>65535)."""
+    from backend.services.spike import diskimg
+
+    # Construct a minimal ExtVolume without reading disk, stubbing _read_block.
+    vol = object.__new__(diskimg.ExtVolume)
+    vol.block_size = 4096
+    high_leaf_block = 0x0001_0005  # > 65535 (past 256 MiB in 4 KiB blocks)
+    data_block = 0x0002_0010
+
+    # Leaf block (depth=0): header + 1 extent entry pointing to data_block
+    leaf_node = bytearray(60)
+    struct.pack_into("<HHHH", leaf_node, 0, 0xF30A, 1, 4, 0)
+    struct.pack_into("<IHHI", leaf_node, 12, 0, 1, 0, data_block)
+
+    # Root inode.block (depth=1): header + 1 index entry pointing to high_leaf_block
+    root_node = bytearray(60)
+    struct.pack_into("<HHHH", root_node, 0, 0xF30A, 1, 4, 1)
+    struct.pack_into("<IIHH", root_node, 12, 0, high_leaf_block, 0, 0)
+
+    seen_blocks = []
+
+    def fake_read_block(block_no):
+        seen_blocks.append(block_no)
+        assert block_no == high_leaf_block
+        return bytes(leaf_node)
+
+    vol._read_block = fake_read_block
+    inode = diskimg.Inode(
+        number=12, mode=0o100644, size=4096,
+        flags=diskimg._EXT4_EXTENTS_FL, block=bytes(root_node),
+    )
+    extents = vol._extent_list(inode)
+    assert seen_blocks == [high_leaf_block]
+    assert extents == [(0, data_block, 1)]
+
+
+def test_ext_resolve_relative_symlink_with_parent_traversal(tmp_path):
+    """Relative symlinks containing '..' (e.g. ../lib/libc.so.6) must climb up."""
+    from backend.services.spike import diskimg
+
+    path, _db = build_image(tmp_path)
+    with diskimg.open_image(path) as img:
+        parts = diskimg.partitions(img)
+        # Find the root ext partition (contains lib/ and usr/)
+        root_vol = None
+        for p in parts:
+            try:
+                v = diskimg.ExtVolume(img, p)
+                if {"lib", "usr"} <= {e.name for e in v.list_root()}:
+                    root_vol = v
+                    break
+            except Exception:
+                continue
+        assert root_vol is not None
+        # Direct '..' climbing from /usr/local/../.. back to /lib/libc.so.6
+        found = root_vol.resolve("/usr/local/../../lib/libc.so.6")
+        assert found is not None
+        assert found.kind == "file"
+        assert found.read_all() == ROOT_CONTENTS["root/lib/libc.so.6"]
+
+
+def test_build_set_rejects_path_traversal_set_name(tmp_path):
+    path, db = build_image(tmp_path)
+    db.SPIKE2_SETS[0]["set"] = "../escape_set"
+    out_dir = tmp_path / "out"
+    result = build_set(path, out_dir, db=db)
+    assert result["success"] is False
+    assert "unsafe set name" in (result["error"] or "")
+    assert not (tmp_path / "escape_set.zip").exists()

@@ -349,8 +349,12 @@ def _adopt(support_dir, raw):
         raise
 
 
-def _fetch_verify_adopt(support_dir, manifest, opener):
-    """Download, fully verify and atomically adopt the data file."""
+def _fetch_verify_adopt(support_dir, manifest, opener, in_use=None):
+    """Download, fully verify and atomically adopt the data file.
+
+    Returns True if adopted, or False if the downloaded payload's data
+    section is identical to ``in_use`` (so the loader would ignore it).
+    """
     raw = _fetch(DB_DATA_URL, MAX_DB_BYTES, opener=opener)
     if len(raw) != manifest["size"]:
         raise ValueError("downloaded database size does not match manifest")
@@ -359,7 +363,17 @@ def _fetch_verify_adopt(support_dir, manifest, opener):
     parsed = sets_db.parse_database_bytes(raw, "downloaded")
     if _db_version_of(parsed) != manifest["db_version"]:
         raise ValueError("downloaded database db_version does not match manifest")
+    in_use_data = _field(in_use, "data")
+    if (
+        in_use_data is not None
+        and _field(parsed, "data") == in_use_data
+    ):
+        return False
     _adopt(support_dir, raw)
+    return True
+
+
+_run_lock = threading.Lock()
 
 
 def check_for_update(support_dir=None, now=None, opener=None, force=False):
@@ -371,49 +385,58 @@ def check_for_update(support_dir=None, now=None, opener=None, force=False):
     try:
         if _updates_disabled():
             return "disabled"
-        support_dir = _resolve_support_dir(support_dir)
-        now = float(time.time() if now is None else now)
-
-        state = _read_state(support_dir)
-        if not force:
-            last_check = state.get("last_check")
-            if _is_number(last_check) and now - float(last_check) < CHECK_INTERVAL_SECONDS:
-                return "throttled"
-
-        # Record the attempt up front: a failed check throttles too.
-        state["last_check"] = now
-        _record_state(support_dir, state)
-
-        try:
-            manifest = _validate_manifest(
-                _fetch(DB_MANIFEST_URL, MAX_MANIFEST_BYTES, opener=opener)
+        with _run_lock:
+            return _check_for_update_locked(
+                support_dir=support_dir, now=now, opener=opener, force=force
             )
-            in_use = _in_use_database(support_dir)
-            in_use_version = _db_version_of(in_use)
-
-            if in_use_version is not None and manifest["db_version"] < in_use_version:
-                # Never adopt an older date: no rollback.
-                return "current"
-            if in_use_version is not None and manifest["db_version"] == in_use_version:
-                # Same date: only a republication (different bytes for
-                # the in-use file) justifies a download.
-                if _in_use_file_sha256(support_dir, in_use) == manifest["sha256"]:
-                    return "current"
-            _fetch_verify_adopt(support_dir, manifest, opener)
-        except Exception as e:
-            logger.warning(f"sets-db update check failed: {e}")
-            return "error"
-
-        state["adopted_version"] = manifest["db_version"]
-        state["last_check"] = now
-        _record_state(support_dir, state)
-        logger.info(
-            f"sets-db update: adopted database version {manifest['db_version']}"
-        )
-        return "updated"
     except Exception as e:  # last-resort guard: never raise into callers
         logger.warning(f"sets-db update check failed unexpectedly: {e}")
         return "error"
+
+
+def _check_for_update_locked(support_dir=None, now=None, opener=None, force=False):
+    support_dir = _resolve_support_dir(support_dir)
+    now = float(time.time() if now is None else now)
+
+    state = _read_state(support_dir)
+    if not force:
+        last_check = state.get("last_check")
+        if _is_number(last_check) and now - float(last_check) < CHECK_INTERVAL_SECONDS:
+            return "throttled"
+
+    # Record the attempt up front: a failed check throttles too.
+    state["last_check"] = now
+    _record_state(support_dir, state)
+
+    try:
+        manifest = _validate_manifest(
+            _fetch(DB_MANIFEST_URL, MAX_MANIFEST_BYTES, opener=opener)
+        )
+        in_use = _in_use_database(support_dir)
+        in_use_version = _db_version_of(in_use)
+
+        if in_use_version is not None and manifest["db_version"] < in_use_version:
+            # Never adopt an older date: no rollback.
+            return "current"
+        if in_use_version is not None and manifest["db_version"] == in_use_version:
+            # Same date: only a republication (different bytes for
+            # the in-use file) justifies a download.
+            if _in_use_file_sha256(support_dir, in_use) == manifest["sha256"]:
+                return "current"
+        adopted = _fetch_verify_adopt(support_dir, manifest, opener, in_use=in_use)
+        if not adopted:
+            return "current"
+    except Exception as e:
+        logger.warning(f"sets-db update check failed: {e}")
+        return "error"
+
+    state["adopted_version"] = manifest["db_version"]
+    state["last_check"] = now
+    _record_state(support_dir, state)
+    logger.info(
+        f"sets-db update: adopted database version {manifest['db_version']}"
+    )
+    return "updated"
 
 
 # ── Fire-and-forget startup wrapper ─────────────────────────────────

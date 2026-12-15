@@ -65,6 +65,7 @@ MAX_ROOT_FILES = 100_000
 _MAX_SIZE = 2**63 - 1
 _MAX_CRC = 0xFFFFFFFF
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
 class SetsDBError(Exception):
@@ -119,6 +120,14 @@ def _validate_file_list(files, where: str) -> None:
 def _validate_text_field(value, where: str) -> None:
     if not isinstance(value, str):
         _fail(f"{where}: expected a string")
+
+
+def _validate_path_segment(value, where: str) -> None:
+    if (not isinstance(value, str)
+            or not 1 <= len(value) <= 128
+            or not _SAFE_SEGMENT_RE.fullmatch(value)
+            or ".." in value):
+        _fail(f"{where}: must be a safe single path segment (got {value!r})")
 
 
 def _validate_date_string(value, where: str) -> None:
@@ -177,8 +186,9 @@ def validate_payload(obj) -> dict:
     for i, entry in enumerate(spike2_sets):
         where = f"data.spike2_sets[{i}]"
         _check_keys(entry, {"set", "folder", "title", "kernel", "own"}, where)
-        for field in ("set", "folder", "title"):
-            _validate_text_field(entry[field], f"{where}.{field}")
+        _validate_path_segment(entry["set"], f"{where}.set")
+        _validate_path_segment(entry["folder"], f"{where}.folder")
+        _validate_text_field(entry["title"], f"{where}.title")
         _validate_file_entry(entry["kernel"], f"{where}.kernel")
         _validate_file_list(entry["own"], f"{where}.own")
 
@@ -192,8 +202,9 @@ def validate_payload(obj) -> dict:
         where = f"data.spike1_sets[{i}]"
         _check_keys(entry, {"set", "folder", "title", "video_key", "files"},
                     where)
-        for field in ("set", "folder", "title"):
-            _validate_text_field(entry[field], f"{where}.{field}")
+        _validate_path_segment(entry["set"], f"{where}.set")
+        _validate_path_segment(entry["folder"], f"{where}.folder")
+        _validate_text_field(entry["title"], f"{where}.title")
         if not isinstance(entry["video_key"], bool):
             _fail(f"{where}.video_key must be a bool")
         _validate_file_list(entry["files"], f"{where}.files")

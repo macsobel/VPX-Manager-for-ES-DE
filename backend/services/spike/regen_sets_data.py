@@ -370,6 +370,19 @@ def write_database(parsed: dict, upstream_commit=None, db_version=None,
         db_version = datetime.now(timezone.utc).date().isoformat()
     payload = build_payload(parsed, db_version,
                             upstream_commit=upstream_commit)
+    # Validate the rendered payload through the runtime loader's strict
+    # schema checks before writing anything to disk.
+    try:
+        from backend.services.spike import sets_db as _sets_db
+    except ImportError:
+        import importlib.util
+
+        _spec = importlib.util.spec_from_file_location(
+            "_regen_sets_db", _HERE / "sets_db.py"
+        )
+        _sets_db = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(_sets_db)
+    _sets_db.validate_payload(payload)
     data_bytes = render_data_file(payload)
     data_path.write_bytes(data_bytes)
     manifest_path.write_bytes(render_manifest(payload, data_bytes))
@@ -401,7 +414,7 @@ def obtain_sources(source_dir: str | None) -> dict:
             text = (Path(source_dir) / name).read_text(encoding="utf-8")
         else:
             url = f"{RAW_BASE}/{name}"
-            with urllib.request.urlopen(url) as resp:  # noqa: S310 (fixed URL)
+            with urllib.request.urlopen(url, timeout=15) as resp:  # noqa: S310 (fixed URL)
                 text = resp.read().decode("utf-8")
         verify_license_header(text, name)
         texts[name] = text
@@ -420,6 +433,17 @@ def main(argv=None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     parsed = parse_sets_data(texts["sets_data.cpp"])
+    if (not parsed["spike2_sets"]
+            or not parsed["spike2_root"]
+            or not parsed["spike1_sets"]):
+        print(
+            "error: parsed sets_data.cpp is missing required sections "
+            f"(spike2_sets={len(parsed['spike2_sets'])}, "
+            f"spike2_root={len(parsed['spike2_root'])}, "
+            f"spike1_sets={len(parsed['spike1_sets'])}); refusing to write",
+            file=sys.stderr,
+        )
+        return 1
     upstream_commit = None if args.source_dir else fetch_upstream_commit()
     payload, changed, old_db_version = write_database(
         parsed, upstream_commit=upstream_commit)

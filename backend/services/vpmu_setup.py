@@ -333,7 +333,7 @@ def parse_plugin_cfg(path):
     return _read_ini_file(path)
 
 
-def is_vpmu_plugin_dir(path):
+def is_vpmu_plugin_dir(path, os_name=None):
     """True when ``path`` holds the VPMU plugin for this platform:
     plugin.cfg [configuration] id = "vpmu" and the library named for
     this platform in [libraries] exists inside it."""
@@ -346,10 +346,16 @@ def is_vpmu_plugin_dir(path):
     cfg = _read_ini_file(cfg_path)
     if (cfg.get("configuration", {}).get("id") or "").lower() != "vpmu":
         return False
-    lib = cfg.get("libraries", {}).get(platform_libkey())
+    lib = cfg.get("libraries", {}).get(platform_libkey(os_name=os_name))
     if not lib:
         return False
-    return (path / lib).is_file()
+    try:
+        lib_path = (path / lib).resolve()
+        if not lib_path.is_relative_to(path.resolve()):
+            return False
+    except OSError:
+        return False
+    return lib_path.is_file()
 
 
 def _plugin_version(path):
@@ -359,7 +365,7 @@ def _plugin_version(path):
     return cfg.get("configuration", {}).get("version") or None
 
 
-def find_plugin_target(user_dir, app):
+def find_plugin_target(user_dir, app, os_name=None):
     """Where the VPMU plugin lives / should live.
 
     An existing VPMU plugin folder in the app bundle's PlugIns or the
@@ -376,7 +382,7 @@ def find_plugin_target(user_dir, app):
         if plugins.is_dir():
             candidates.extend(sorted(p for p in plugins.iterdir() if p.is_dir()))
     for cand in candidates:
-        if is_vpmu_plugin_dir(cand):
+        if is_vpmu_plugin_dir(cand, os_name=os_name):
             return cand
     if user_dir:
         return Path(user_dir) / "plugins" / "vpmu"
@@ -565,8 +571,14 @@ def check_readiness(repair=False, **overrides):
     ini_path = _find_ini(user_dir, app) if (user_dir or app) else None
     version = vpx_version(user_dir, app) if (user_dir or app) else None
     v_ok = version_ok(version)
-    plugin_target = find_plugin_target(user_dir, app) if (user_dir or app) else None
-    plugin_present = bool(plugin_target and is_vpmu_plugin_dir(plugin_target))
+    plugin_target = (
+        find_plugin_target(user_dir, app, os_name=env["os_name"])
+        if (user_dir or app)
+        else None
+    )
+    plugin_present = bool(
+        plugin_target and is_vpmu_plugin_dir(plugin_target, os_name=env["os_name"])
+    )
     scripts = {}
     for name in SCRIPTS:
         loc = script_locations(name, user_dir, app) if (user_dir or app) else None
@@ -642,9 +654,11 @@ def _repair(overrides):
 
     # (2) Re-place missing plugin/scripts from the kept package.
     if _package_kept(support):
-        plugin_target = find_plugin_target(user_dir, app)
+        plugin_target = find_plugin_target(user_dir, app, os_name=env["os_name"])
         placed_any = False
-        if plugin_target and not is_vpmu_plugin_dir(plugin_target):
+        if plugin_target and not is_vpmu_plugin_dir(
+            plugin_target, os_name=env["os_name"]
+        ):
             try:
                 src_dir = kept / "plugins" / "vpmu"
                 for src in sorted(src_dir.rglob("*")):
@@ -735,19 +749,35 @@ def install_package(package_path, **overrides):
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="vpmu-package-"))
     try:
-        # Safe extraction: reject absolute paths and ".." members.
+        # Safe extraction: reject absolute paths, ".." members, and any
+        # non-regular / non-directory members (symlinks, hardlinks,
+        # device nodes, FIFOs).
         try:
             with tarfile.open(package_path, "r:*") as tar:
-                for member in tar.getmembers():
+                members = tar.getmembers()
+                for member in members:
                     name = member.name
                     parts = [p for p in name.replace("\\", "/").split("/") if p]
-                    if os.path.isabs(name) or ".." in parts:
+                    if (
+                        os.path.isabs(name)
+                        or name.startswith(("/", "\\"))
+                        or ".." in parts
+                    ):
                         result["error"] = (
                             "The package contains unsafe file paths, so "
                             "nothing was installed."
                         )
                         return _finish()
-                tar.extractall(tmp_dir)
+                    if not (member.isfile() or member.isdir()):
+                        result["error"] = (
+                            "The package contains unsupported link or special "
+                            "entries, so nothing was installed."
+                        )
+                        return _finish()
+                try:
+                    tar.extractall(tmp_dir, members=members, filter="data")
+                except TypeError:
+                    tar.extractall(tmp_dir, members=members)
         except (tarfile.TarError, OSError) as e:
             result["error"] = f"That file could not be read as a VPMU package: {e}"
             return _finish()
@@ -765,26 +795,36 @@ def install_package(package_path, **overrides):
         result["version"] = cfg.get("configuration", {}).get("version") or None
         libkey = platform_libkey(os_name=env["os_name"])
         lib_name = cfg.get("libraries", {}).get(libkey)
-        if not lib_name or not (plugin_src / lib_name).is_file():
+        lib_valid = False
+        if lib_name:
+            try:
+                lib_path = (plugin_src / lib_name).resolve()
+                lib_valid = (
+                    lib_path.is_relative_to(plugin_src.resolve())
+                    and lib_path.is_file()
+                )
+            except OSError:
+                lib_valid = False
+        if not lib_valid:
             result["error"] = (
                 "This package is for a different system, so nothing "
                 "was installed."
             )
             return _finish()
 
-        plugin_target = find_plugin_target(user_dir, app)
+        plugin_target = find_plugin_target(user_dir, app, os_name=env["os_name"])
         result["plugin_target"] = str(plugin_target) if plugin_target else None
 
         # Plugin files, temp-then-rename onto each destination.
         for src in sorted(plugin_src.rglob("*")):
-            if src.is_file():
+            if src.is_file() and not src.is_symlink():
                 _copy_atomic(src, plugin_target / src.relative_to(plugin_src))
 
         # System scripts where VPX finds them.
         scripts_placed = []
         for name in SCRIPTS:
             src = root / "scripts" / name
-            if src.is_file():
+            if src.is_file() and not src.is_symlink():
                 _copy_atomic(src, script_locations(name, user_dir, app))
                 scripts_placed.append(name)
         result["scripts_placed"] = scripts_placed
@@ -807,13 +847,15 @@ def install_package(package_path, **overrides):
         kept_plugin = kept / "plugins" / "vpmu"
         kept_plugin.mkdir(parents=True, exist_ok=True)
         for src in sorted(plugin_src.rglob("*")):
-            if src.is_file():
-                shutil.copy2(src, kept_plugin / src.relative_to(plugin_src))
+            if src.is_file() and not src.is_symlink():
+                dest = kept_plugin / src.relative_to(plugin_src)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
         kept_scripts = kept / "scripts"
         kept_scripts.mkdir(parents=True, exist_ok=True)
         for name in SCRIPTS:
             src = root / "scripts" / name
-            if src.is_file():
+            if src.is_file() and not src.is_symlink():
                 shutil.copy2(src, kept_scripts / name)
 
         # Ini: defer while VPX is running, otherwise edit now (with backup).
@@ -886,6 +928,14 @@ def audit_library(tables):
         if not folder:
             continue
         folder_path = Path(folder)
+        # Reconcile conversion state first (e.g. restore a stored
+        # original when the converted .vpx was removed) so the status
+        # snapshot below reflects the restored folder.
+        conv = None
+        try:
+            conv = spike_service.sync_conversion_state(folder_path)
+        except Exception:
+            conv = None
         try:
             status = spike_service.table_spike_status(folder_path)
         except Exception as e:
@@ -935,9 +985,9 @@ def audit_library(tables):
         elif set_status == "missing":
             if display:
                 gaps.append(
-                    f"The ROM set {required_set}.zip is missing — build it "
-                    f"from the Stern SD-card image {display} in VPMU.app, "
-                    "then place the set in pinmame/roms."
+                    f"The ROM set {required_set}.zip is missing — upload the "
+                    f"Stern SD-card image {display} (or place the built set "
+                    "in pinmame/roms)."
                 )
             else:
                 gaps.append(
@@ -948,13 +998,12 @@ def audit_library(tables):
             if display:
                 gaps.append(
                     f"The ROM set {required_set}.zip still needs to be "
-                    f"built from the Stern SD-card image {display} in "
-                    "VPMU.app."
+                    f"built from the Stern SD-card image {display}."
                 )
             else:
                 gaps.append(
                     f"The ROM set {required_set}.zip still needs to be "
-                    "built from the Stern SD-card image in VPMU.app."
+                    "built from the Stern SD-card image."
                 )
         if wiring == "convertible":
             gaps.append(
@@ -976,12 +1025,7 @@ def audit_library(tables):
             or (wiring == "convertible" and set_status == "present")
         )
 
-        # Reconcile the conversion state (a converted copy removed
-        # since the last audit restores the stored original) and
-        # surface the result on the row.
-        try:
-            conv = spike_service.sync_conversion_state(folder_path)
-        except Exception:
+        if conv is None:
             conv = status.get("conversion") or {
                 "converted": False,
                 "stored_original": None,
