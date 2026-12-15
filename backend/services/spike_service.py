@@ -273,6 +273,7 @@ def _match_map(script_text):
             sys.path.insert(0, str(SPIKE_DIR))
         from vpmu_patcher import convert as _convert
 
+        _convert.map_folder = lambda: str(MAPS_DIR)
         found = _convert.find_map(script_text)
         if found:
             by_file = {m["file"]: m for m in load_maps()}
@@ -886,6 +887,14 @@ def _run_patcher(vpx_path: Path) -> tuple:
     output = (proc.stdout or "").strip()
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()
+        if "No module named 'pythoncom'" in detail or "No module named 'win32com'" in detail:
+            return (
+                False,
+                output,
+                "In-place .vpx conversion via vpmu-patcher currently requires Windows "
+                "(pywin32) to rewrite compound .vpx files; pre-wired VPMU tables and "
+                "ROM set building work natively on macOS/Linux.",
+            )
         lines = [ln for ln in detail.splitlines() if ln.strip()]
         msg = lines[-1] if lines else f"Converter exited with code {proc.returncode}."
         return False, output, msg

@@ -59,9 +59,13 @@ if len(sys.argv) > 1:
         sys.argv = ["vpmu-patcher"] + sys.argv[patcher_idx + 1:]
         import backend.services.spike as _spike_pkg
 
-        sys.path.insert(0, os.path.dirname(_spike_pkg.__file__))
-        from vpmu_patcher import cli
+        _spike_dir = os.path.dirname(_spike_pkg.__file__)
+        sys.path.insert(0, _spike_dir)
+        from vpmu_patcher import cli, convert
 
+        # Vendored vpmu_patcher looks beside sys.executable when frozen
+        # (Contents/MacOS/maps); point it at our bundled maps/ folder.
+        convert.map_folder = lambda: os.path.join(_spike_dir, "maps")
         sys.exit(cli.program())
 
 import backend.core.database as db
