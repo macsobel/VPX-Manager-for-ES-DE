@@ -11,6 +11,7 @@ calls, real binaries, or real VPX installs are used.
 import hashlib
 import io
 import json
+import os
 import tarfile
 import zipfile
 from pathlib import Path
@@ -661,3 +662,32 @@ def test_rollback_without_backup(tmp_path):
     result = headtracking_update.rollback_update(**overrides)
     assert result["success"] is False
     assert "no Head Tracking backup" in result["error"]
+
+
+# ── Setup state writes are atomic ───────────────────────────────────
+
+
+def test_setup_state_write_round_trips(tmp_path):
+    support = tmp_path / "support"
+    state = {"version": NEW_VERSION, "installed_at": "2026-12-16T00:00:00Z"}
+    headtracking_setup._write_state(support, state)
+    assert headtracking_setup._read_state(support) == state
+    # The write goes through a temp file; none may be left behind.
+    assert [p.name for p in support.iterdir()] == ["headtracking-setup-state.json"]
+
+
+def test_setup_state_failed_write_keeps_previous_state(tmp_path, monkeypatch):
+    support = tmp_path / "support"
+    previous = {"version": OLD_VERSION}
+    headtracking_setup._write_state(support, previous)
+
+    def boom(*_args, **_kwargs):
+        raise OSError("simulated crash during state write")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        headtracking_setup._write_state(support, {"version": NEW_VERSION})
+    monkeypatch.undo()
+    # Previous record intact and parseable; temp file cleaned up.
+    assert headtracking_setup._read_state(support) == previous
+    assert [p.name for p in support.iterdir()] == ["headtracking-setup-state.json"]

@@ -161,9 +161,25 @@ def _read_state(support):
 
 
 def _write_state(support, state):
+    # Atomic write (temp file in the same directory + os.replace, the
+    # pattern used by headtracking_update._write_state): this record is
+    # the tool's only trusted version source, so a crash mid-write must
+    # never leave it truncated — the previous state survives intact.
     support = Path(support)
     support.mkdir(parents=True, exist_ok=True)
-    _state_path(support).write_text(json.dumps(state, indent=2), encoding="utf-8")
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(support), prefix=".headtracking_setup.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(state, indent=2))
+        os.replace(tmp_name, _state_path(support))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def _kept_dir(support):
