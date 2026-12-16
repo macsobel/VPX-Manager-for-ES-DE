@@ -649,11 +649,12 @@ async def build_spike_table(req: SpikeBuildRequest):
 
 
 # ── Spike set-database updates ──────────────────────────────────────
-# The Tools page's "Stern game database" card: which database version
-# (a YYYY-MM-DD date) is in use, whether it is the bundled copy or a
-# downloaded update, when it was last checked, and a "Check now"
-# button. Both endpoints are plain ``def`` so FastAPI runs them in a
-# threadpool — the check is synchronous with a 5s fetch timeout, and
+# The game database section of the Tools page's "Stern Spike 2" card:
+# which database version (a YYYY-MM-DD date) is in use, whether it is
+# the bundled copy or a downloaded update, when it was last checked,
+# and a "Check now" button. Both endpoints are plain ``def`` so
+# FastAPI runs them in a threadpool — the check is synchronous with
+# a 5s fetch timeout, and
 # the POST runs the very same check_for_update(force=True) the
 # automatic startup check uses (one code path, two triggers).
 
