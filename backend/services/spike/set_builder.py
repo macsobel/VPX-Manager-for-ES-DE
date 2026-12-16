@@ -380,7 +380,14 @@ def build_set(image_path, out_dir, expected_set=None, db=None,
                       for name, size, crc in matched.get("own", [])}
 
             # Plan the zip entries in order: game tree, root files,
-            # kernel.
+            # kernel. Entry names mirror VPMU's layout exactly: the
+            # game folder's files at their paths relative to the game
+            # folder ("game", "image.bin", "assets/..."), the root
+            # partition's files under "root/...", the kernel as
+            # "boot/zImage". VPMU's set reader (spike2_set.cpp) maps
+            # any other entry to /games/<folder>/<name>, so a
+            # "games/<folder>/" prefix here would put every game file
+            # where the guest never looks.
             plan = []  # (entry_name, FoundFile, expected or None, kind)
             tree_sorted = sorted(
                 scan.game_tree,
@@ -390,7 +397,7 @@ def build_set(image_path, out_dir, expected_set=None, db=None,
                 if "/" not in tree_file.relpath:
                     expected = own_db.get(tree_file.relpath)
                 plan.append((
-                    f"games/{scan.game_folder}/{tree_file.relpath}",
+                    tree_file.relpath,
                     tree_file.found, expected, "game"))
             for entry_name, found, expected in root_plan:
                 plan.append((entry_name, found, expected, "root"))

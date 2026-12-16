@@ -110,9 +110,18 @@ def parse_stern_filename(name):
 def _set_zip_info(path: Path):
     """(game_id, version_text) if ``path`` is a built VPMU set zip.
 
-    A set zip holds ``games/<game_id>/...`` and
-    ``usr/local/spike/VERSION.txt``; a leading folder prefix on the
-    entries is tolerated.
+    A real VPMU set zip holds the game folder's files at their
+    relative paths (``game``, ``image.bin``, ``assets/...``), the
+    root partition's files under ``root/...`` (including
+    ``root/usr/local/spike/VERSION.txt``) and the kernel as
+    ``boot/zImage``. The game folder's name is not recorded in the
+    entry names, so for this layout game_id comes back None and the
+    caller identifies the set by the zip's file name instead.
+
+    Sets written by this app's own earlier builder put the game
+    files under ``games/<game_id>/...``; that legacy layout is still
+    recognised (and yields its game_id) so existing files keep
+    classifying, but VPMU itself cannot use such a zip.
     """
     try:
         with zipfile.ZipFile(path) as zf:
@@ -128,8 +137,17 @@ def _set_zip_info(path: Path):
                         i + 3 < len(parts) and parts[i + 3] == "VERSION.txt"
                     ):
                         version_entry = entry
-            if game_id is None or version_entry is None:
+            if version_entry is None:
                 return None
+            if game_id is None:
+                # The real VPMU layout: game files at the top level,
+                # VERSION.txt under root/. Anything else that merely
+                # contains a VERSION.txt is not a set.
+                top_level = {n for n in names if "/" not in n}
+                if version_entry != "root/usr/local/spike/VERSION.txt":
+                    return None
+                if not {"game", "image.bin"} <= top_level:
+                    return None
             version_text = None
             try:
                 raw = zf.read(version_entry)

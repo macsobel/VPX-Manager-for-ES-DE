@@ -359,11 +359,11 @@ def build_image(tmp_path, *, kernel=True, flip_rom=False,
 
 
 EXPECTED_ZIP_NAMES = [
-    "games/test_game_le/assets/logo.raw",
-    "games/test_game_le/conagent",
-    "games/test_game_le/game",
-    "games/test_game_le/image.bin",
-    "games/test_game_le/update.hex",
+    "assets/logo.raw",
+    "conagent",
+    "game",
+    "image.bin",
+    "update.hex",
     "root/lib/libc.so.6",
     "root/usr/local/spike/VERSION.txt",
     "root/etc/spike.conf",
@@ -402,7 +402,7 @@ def test_build_set_success(tmp_path):
         assert zf.namelist() == EXPECTED_ZIP_NAMES
         assert all(i.compress_type == zipfile.ZIP_STORED
                    for i in zf.infolist())
-        assert zf.read("games/test_game_le/game") == GAME_CONTENTS["game"]
+        assert zf.read("game") == GAME_CONTENTS["game"]
         assert zf.read("root/lib/libc.so.6") == ROOT_CONTENTS[
             "root/lib/libc.so.6"]
         assert zf.read("boot/zImage") == KERNEL_BYTES
@@ -416,7 +416,9 @@ def test_built_zip_round_trips_through_spike_service(tmp_path):
     result = build_set(path, out_dir, db=db)
     assert result["success"] is True, result
     info = _set_zip_info(out_dir / f"{SET_NAME}.zip")
-    assert info == (FOLDER, VERSION_BYTES.decode().strip())
+    # The real VPMU layout does not record the game folder in the
+    # entry names, so game_id is None; the version still reads back.
+    assert info == (None, VERSION_BYTES.decode().strip())
 
 
 def test_build_set_crc_failure_leaves_nothing(tmp_path):
