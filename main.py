@@ -202,6 +202,18 @@ async def lifespan(app: FastAPI):
     sync_focus_flag()
     esde_focus_watcher.start()
 
+    # Regenerate the ES-DE integration scripts if the saved settings
+    # drifted from their baked-in contents while the app was closed
+    # (never creates them for users who never applied the integration;
+    # the refresh itself never raises, and a failure here must not
+    # break startup either)
+    try:
+        from backend.services.esde_scripts import refresh_esde_scripts_if_present
+
+        refresh_esde_scripts_if_present()
+    except Exception:
+        pass
+
     # Check for a newer Spike set database (daily, fire-and-forget;
     # the check itself never raises, and a failure here must not
     # break startup either)

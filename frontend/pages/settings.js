@@ -388,18 +388,6 @@ const SettingsPage = {
                     <div style="display: grid; gap: var(--space-md);">
                         ${this._renderDirInput('setting-vpx-app', 'VPX Standalone App Path', data.vpx_standalone_app_path, 'Path to the VPinballX executable or .app bundle', true, data.is_local)}
 
-                        <div class="input-group">
-                            <label class="input-label">VPX Flavor</label>
-                            <div style="display: flex; align-items: center; gap: 12px; margin-top: 8px;">
-                                <span id="label-flavor-bgfx" style="font-size: 0.85rem; color: ${data.vpx_use_flavor !== 'GL' ? 'var(--text-primary)' : 'var(--text-tertiary)'}; font-weight: 500;">BGFX</span>
-                                <label class="switch">
-                                    <input type="checkbox" id="setting-vpx-flavor-toggle" ${data.vpx_use_flavor === 'GL' ? 'checked' : ''} onchange="document.getElementById('label-flavor-bgfx').style.color = this.checked ? 'var(--text-tertiary)' : 'var(--text-primary)'; document.getElementById('label-flavor-gl').style.color = this.checked ? 'var(--text-primary)' : 'var(--text-tertiary)';">
-                                    <span class="slider round"></span>
-                                </label>
-                                <span id="label-flavor-gl" style="font-size: 0.85rem; color: ${data.vpx_use_flavor === 'GL' ? 'var(--text-primary)' : 'var(--text-tertiary)'}; font-weight: 500;">GL</span>
-                            </div>
-                        </div>
-
                     </div>
                 </div>
 
@@ -594,7 +582,6 @@ const SettingsPage = {
                 esde_gamelists_dir: getVal('setting-esde-gamelists-dir'),
                 vpx_standalone_app_path: getVal('setting-vpx-app'),
                 esde_app_path: getVal('setting-esde-app'),
-                vpx_use_flavor: document.getElementById('setting-vpx-flavor-toggle')?.checked ? 'GL' : 'BGFX',
                 vpx_display_mode: parseInt(getVal('setting-display-count')) === 1 ? 'Desktop' : 'Cabinet',
                 master_orientation: getVal('setting-master-orientation'),
                 display_count: parseInt(getVal('setting-display-count')) || 2,

@@ -122,22 +122,43 @@ class VBSManagerService:
                 return {"success": False, "error": str(e)}
 
     def _get_vpx_executable_path(self) -> Path:
-        vpx_app = Path(os.path.expanduser(config.vpx_standalone_app_path))
+        # The exact binary name comes from the path the user picked in
+        # Settings (the bundle's own Info.plist / Contents/MacOS), never
+        # from the flavor setting — see backend.services.vpx_binary.
+        from backend.services.vpx_binary import resolve_vpx_binary
 
-        if vpx_app.suffix == ".app":
-            vpx_binary_name = (
-                "VPinballX_GL" if config.vpx_use_flavor == "GL" else "VPinballX_BGFX"
-            )
-            path = vpx_app / "Contents" / "MacOS" / vpx_binary_name
+        return resolve_vpx_binary(config.vpx_standalone_app_path)
 
-            # Fallback to generic name if flavor-specific one is missing
-            if not path.exists():
-                fallback = vpx_app / "Contents" / "MacOS" / "VPinballX"
-                if fallback.exists():
-                    return fallback
-            return path
+    # Binary names extract_vbs will run when they arrive as a bare path.
+    _ALLOWED_BINARY_NAMES = {
+        "VPinballX_GL",
+        "VPinballX_BGFX",
+        "VPinballX",
+        "vpinballx",
+        "vpinballx-gl",
+    }
 
-        return vpx_app
+    def _executable_allowed(self, executable: Path) -> bool:
+        """Security gate for extract_vbs: is this binary ours to run?
+
+        Two ways to pass:
+          * Its name is one of the known VPX binary names (the historic
+            allowlist — still required for bare executable paths).
+          * It was resolved from inside the user's own configured .app
+            bundle (it sits in that bundle's Contents/MacOS). The user
+            picked that bundle themselves in Settings, and exact-name
+            resolution takes the name from the bundle's own Info.plist —
+            i.e. precisely the executable macOS would launch from that
+            bundle. A custom/renamed VPX build therefore passes, while
+            an unrelated binary elsewhere on disk still cannot.
+        """
+        if executable.name in self._ALLOWED_BINARY_NAMES:
+            return True
+        configured = Path(os.path.expanduser(config.vpx_standalone_app_path))
+        return (
+            configured.suffix == ".app"
+            and executable.parent == configured / "Contents" / "MacOS"
+        )
 
     async def extract_vbs(self, vpx_path: Path) -> dict:
         """Asynchronously extract VBS using the VPX executable."""
@@ -153,14 +174,7 @@ class VBSManagerService:
         logger.info(f"[v2.2.diag] Starting VBS extraction for: {vpx_path}")
         logger.info(f"[v2.2.diag] Using executable: {executable}")
 
-        allowed_binaries = {
-            "VPinballX_GL",
-            "VPinballX_BGFX",
-            "VPinballX",
-            "vpinballx",
-            "vpinballx-gl",
-        }
-        if executable.name not in allowed_binaries:
+        if not self._executable_allowed(executable):
             logger.error(
                 f"[v2.2.diag] Security violation: Executable name '{executable.name}' is not allowed."
             )

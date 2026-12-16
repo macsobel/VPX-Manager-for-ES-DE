@@ -5,6 +5,7 @@ Settings and system status API router.
 Includes macOS native folder picker via osascript.
 """
 
+import logging
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,8 @@ import backend.core.database as db
 from backend.core.config import VERSION, AppConfig, config, save_config
 
 router = APIRouter(prefix="/api", tags=["settings"])
+
+logger = logging.getLogger(__name__)
 
 
 def check_is_local(request: Request) -> bool:
@@ -118,6 +121,25 @@ async def update_settings(update: SettingsUpdate):
             vpmu_setup.sync_scoreview_ini(displays=new_config.displays)
         except Exception as e:
             logger.warning(f"ScoreView ini sync after display save failed: {e}")
+
+    # Regenerate the ES-DE integration scripts when a setting they embed
+    # changed (VPX path, tables dir, display assignments, focus toggle).
+    # No-ops unless the integration was previously applied, and rewrites
+    # only files whose generated content actually changed.
+    if update_dict.keys() & {
+        "vpx_standalone_app_path",
+        "tables_dir",
+        "displays",
+        "esde_focus_enabled",
+    }:
+        try:
+            from backend.services.esde_scripts import (
+                refresh_esde_scripts_if_present,
+            )
+
+            refresh_esde_scripts_if_present()
+        except Exception as e:
+            logger.warning(f"ES-DE script refresh after settings save failed: {e}")
 
     # Invalidate cache so ScreenScraper auth is re-checked immediately
     from backend.services.screenscraper import clear_quota_cache
