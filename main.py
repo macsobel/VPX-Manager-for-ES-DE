@@ -75,6 +75,7 @@ from backend.routers import (
     vpmu,
     pinone,
     headtracking,
+    plugins as plugins_router,
     vbs_manager,
     ini_manager,
     updates,
@@ -218,10 +219,15 @@ async def lifespan(app: FastAPI):
 
     # Check for a newer Spike set database (daily, fire-and-forget;
     # the check itself never raises, and a failure here must not
-    # break startup either)
+    # break startup either).  Skipped when the Stern Spike 2 plugin
+    # is removed — its database check is part of that plugin.
     try:
-        from backend.services.spike.db_update import maybe_check_for_update
-        maybe_check_for_update()
+        from backend.plugins import registry as _plugin_registry
+
+        if _plugin_registry.is_installed("stern-spike-2"):
+            from backend.services.spike.db_update import maybe_check_for_update
+
+            maybe_check_for_update()
     except Exception:
         pass
 
@@ -239,6 +245,14 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# ── Plugin route gating ─────────────────────────────────────────────
+# A removed plugin's API routes stop answering (404), per its
+# manifest's api_prefixes.  The decision logic lives in the registry
+# (and fails open on any doubt); this is only the wiring.
+from backend.plugins import registry as _plugin_registry
+
+app.middleware("http")(_plugin_registry.plugin_gate_middleware)
+
 # ── API Routers ─────────────────────────────────────────────────────
 app.include_router(tables.router)
 app.include_router(upload.router)
@@ -252,6 +266,7 @@ app.include_router(tools.router)
 app.include_router(vpmu.router)
 app.include_router(pinone.router)
 app.include_router(headtracking.router)
+app.include_router(plugins_router.router)
 app.include_router(vbs_manager.router)
 app.include_router(ini_manager.router)
 app.include_router(updates.router)

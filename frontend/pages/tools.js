@@ -19,9 +19,9 @@ const ToolsPage = {
                 <p class="page-subtitle">Maintenance and tools for your Visual Pinball installation</p>
             </div>
 
-            <div class="settings-grid">
+            <div class="settings-grid" id="tools-grid" style="visibility: hidden;">
                 <!-- VBS Manager Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="vbs-manager">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -50,7 +50,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- INI Manager Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="ini-manager">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -78,7 +78,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- PUP Pack Manager Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="puppack-manager">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
@@ -103,7 +103,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- NVRAM Management Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="nvram">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
@@ -128,7 +128,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- Pac2VNI Converter Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="pac2vni">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
@@ -152,7 +152,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- ES-DE Integration Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="esde-integration">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
@@ -176,7 +176,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- Backglass Companion Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="backglass-companion">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
@@ -198,7 +198,7 @@ const ToolsPage = {
                     </div>
                 </div>
                 <!-- Stern Spike 2 Card (VPMU plugin + Stern game database) -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="stern-spike-2">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
@@ -269,7 +269,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- Head Tracking Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="headtracking">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <circle cx="12" cy="12" r="3"></circle>
@@ -320,7 +320,7 @@ const ToolsPage = {
             </div>
 
             <!-- NVRAM Manager Detail Panel -->
-            <div class="detail-panel" id="nvram-manager-panel">
+            <div class="detail-panel" id="nvram-manager-panel" data-plugin-panel="nvram">
                 <div class="detail-panel-header">
                     <div style="display: flex; align-items: center; gap: 0.75rem;">
                          <div style="width: 32px; height: 32px; background: rgba(16, 185, 129, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--accent-emerald);">
@@ -349,7 +349,7 @@ const ToolsPage = {
             </div>
 
             <!-- Pac2VNI Converter Detail Panel -->
-            <div class="detail-panel" id="pac-converter-panel">
+            <div class="detail-panel" id="pac-converter-panel" data-plugin-panel="pac2vni">
                 <div class="detail-panel-header">
                     <div style="display: flex; align-items: center; gap: 0.75rem;">
                          <div style="width: 32px; height: 32px; background: rgba(249, 115, 22, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #f97316;">
@@ -367,7 +367,7 @@ const ToolsPage = {
             </div>
 
             <!-- Backglass Configuration Panel -->
-            <div class="detail-panel" id="backglass-panel">
+            <div class="detail-panel" id="backglass-panel" data-plugin-panel="backglass-companion">
                 <div class="detail-panel-header">
                     <div style="display: flex; align-items: center; gap: 0.75rem;">
                          <div style="width: 32px; height: 32px; background: rgba(251, 191, 36, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--accent-amber);">
@@ -389,18 +389,194 @@ const ToolsPage = {
                     <button class="btn btn-primary" id="btn-save-backglass">Save Changes</button>
                 </div>
             </div>
+
+            <!-- Available Plugins (populated by loadPlugins) -->
+            <div id="plugins-available-section" style="display: none; margin-top: 2.5rem;">
+                <div class="page-header">
+                    <h2 class="page-title" style="font-size: 1.4rem;">Available Plugins</h2>
+                    <p class="page-subtitle">Tools from the VPX Manager plugin list that aren't installed on this machine</p>
+                </div>
+                <div class="settings-grid" id="plugins-available-grid"></div>
+            </div>
         `;
         this.bindEvents();
-        this.loadSetsDbStatus();
-        this.loadVpmuStatus();
-        this.loadPinoneSdlStatus();
-        this.loadHeadTrackingStatus();
-        this.loadPatchStats();
+        // Every card above belongs to a plugin.  loadPlugins() fetches
+        // the effective plugin list, prunes the cards of plugins that
+        // are removed or not visible on this platform, swaps broken
+        // plugins for error cards, fills the Available Plugins
+        // section, and only then starts the per-plugin status loaders.
+        this.loadPlugins();
+    },
+
+    async loadPlugins() {
+        const grid = document.getElementById('tools-grid');
+        let data = null;
+        try {
+            const res = await fetch('/api/plugins');
+            if (res.ok) data = await res.json();
+        } catch (e) {
+            // The plugin list couldn't be loaded: fail open and show
+            // every bundled card, exactly as the page worked before
+            // plugins existed.
+            data = null;
+        }
+        const byId = {};
+        if (data && Array.isArray(data.plugins)) {
+            this._plugins = data.plugins;
+            for (const p of data.plugins) {
+                byId[p.id] = p;
+                const card = document.querySelector(`[data-plugin-card="${p.id}"]`);
+                if (p.state === 'error') {
+                    const errorCard = this._pluginErrorCard(p);
+                    if (card) card.replaceWith(errorCard);
+                    else if (grid) grid.appendChild(errorCard);
+                    continue;
+                }
+                if (!p.platform_visible || !p.installed) {
+                    if (card) card.remove();
+                    const panel = document.querySelector(`[data-plugin-panel="${p.id}"]`);
+                    if (panel) panel.remove();
+                } else if (card) {
+                    this._appendPluginRemoveButton(card, p);
+                }
+            }
+            // The PinOne card is built lazily by its status loader;
+            // if the plugin is removed (or not for this platform),
+            // make sure no built card lingers.
+            const pinone = byId['pinone-sdl'];
+            if (pinone && pinone.state !== 'error' && (!pinone.installed || !pinone.platform_visible)) {
+                const built = document.getElementById('pinone-sdl-card');
+                if (built) built.remove();
+            }
+            this._renderAvailablePlugins(data.plugins);
+        }
+        if (grid) grid.style.visibility = '';
+        // Status loaders run only for installed, visible plugins
+        // (or for all of them when the plugin list failed to load).
+        const active = (id) => !data || (!!byId[id] && byId[id].installed && byId[id].platform_visible !== false);
+        if (active('stern-spike-2')) {
+            this.loadSetsDbStatus();
+            this.loadVpmuStatus();
+        }
+        if (active('pinone-sdl')) {
+            this.loadPinoneSdlStatus();
+        }
+        if (active('headtracking')) {
+            this.loadHeadTrackingStatus();
+        }
+        // NOTE: ToolsPage.loadPatchStats was called here historically
+        // but no such method exists (the VBS page has its own); the
+        // guarded call keeps that from throwing and skipping the
+        // deep-link handling below.
+        if (this.loadPatchStats) this.loadPatchStats();
         // Arriving from a .pac upload prompt? Open the converter straight away.
-        if (sessionStorage.getItem('vpx_open_tool') === 'pac2vni') {
+        if (active('pac2vni') && sessionStorage.getItem('vpx_open_tool') === 'pac2vni') {
             sessionStorage.removeItem('vpx_open_tool');
             this.openPacConverter();
         }
+    },
+
+    _appendPluginRemoveButton(card, plugin) {
+        const body = card.querySelector('.card-body');
+        if (!body || body.querySelector('[data-remove-plugin]')) return;
+        const footer = document.createElement('div');
+        footer.style.cssText = 'margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--glass-border); display: flex; justify-content: flex-end;';
+        const btn = document.createElement('button');
+        btn.className = 'btn btn-secondary';
+        btn.style.cssText = 'font-size: 0.82rem; padding: 0.35rem 0.75rem;';
+        btn.textContent = 'Remove plugin';
+        btn.setAttribute('data-remove-plugin', plugin.id);
+        btn.onclick = () => this.removePlugin(plugin.id);
+        footer.appendChild(btn);
+        body.appendChild(footer);
+    },
+
+    _pluginErrorCard(p) {
+        const esc = (s) => this._pacEsc(s == null ? '' : String(s));
+        const wrap = document.createElement('div');
+        wrap.innerHTML = `
+                <div class="settings-section">
+                    <div class="settings-section-title">${esc(p.name || p.id)}</div>
+                    <div class="card">
+                        <div class="card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 0; line-height: 1.5; font-size: 0.9rem;">
+                                This plugin couldn't be loaded${p.error ? `: ${esc(p.error)}` : '.'} The rest of the Tools page is unaffected.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+        `;
+        return wrap.firstElementChild;
+    },
+
+    _renderAvailablePlugins(plugins) {
+        const section = document.getElementById('plugins-available-section');
+        const grid = document.getElementById('plugins-available-grid');
+        if (!section || !grid) return;
+        const esc = (s) => this._pacEsc(s == null ? '' : String(s));
+        const available = plugins.filter(p => p.state === 'available' && p.platform_visible);
+        if (!available.length) {
+            section.style.display = 'none';
+            grid.innerHTML = '';
+            return;
+        }
+        grid.innerHTML = '';
+        for (const p of available) {
+            const wrap = document.createElement('div');
+            const incompatible = p.compatible === false;
+            const notBundled = p.bundled === false;
+            wrap.innerHTML = `
+                <div class="settings-section">
+                    <div class="settings-section-title">${esc(p.name)}</div>
+                    <div class="card">
+                        <div class="card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                ${esc(p.description)}
+                            </p>
+                            <div style="color: var(--text-tertiary); font-size: 0.82rem; margin-bottom: 1rem;">
+                                Version ${esc(p.version || '—')}
+                            </div>
+                            <button class="btn btn-primary" ${incompatible || notBundled ? 'disabled' : ''}>
+                                Add
+                            </button>
+                            ${incompatible ? `<div style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.5rem;">Needs VPX Manager ${esc(p.min_manager_version)} or newer.</div>` : ''}
+                            ${notBundled ? `<div style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.5rem;">Not bundled with this version of VPX Manager yet.</div>` : ''}
+                        </div>
+                    </div>
+                </div>
+            `;
+            const card = wrap.firstElementChild;
+            const btn = card.querySelector('button');
+            if (btn && !incompatible && !notBundled) {
+                btn.onclick = () => this.addPlugin(p.id);
+            }
+            grid.appendChild(card);
+        }
+        section.style.display = '';
+    },
+
+    async addPlugin(pluginId) {
+        try {
+            const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/add`, { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.detail || 'Add failed');
+            Toast.success(`${(data.plugin && data.plugin.name) || pluginId} added`);
+        } catch (e) {
+            Toast.error('Could not add plugin: ' + e.message);
+        }
+        this.render();
+    },
+
+    async removePlugin(pluginId) {
+        try {
+            const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/remove`, { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.detail || 'Remove failed');
+            Toast.success(`${(data.plugin && data.plugin.name) || pluginId} removed — its data and backups were kept`);
+        } catch (e) {
+            Toast.error('Could not remove plugin: ' + e.message);
+        }
+        this.render();
     },
 
     bindEvents() {
@@ -745,7 +921,16 @@ const ToolsPage = {
         wrap.innerHTML = this._pinoneCardHtml();
         const card = wrap.firstElementChild;
         card.id = 'pinone-sdl-card';
+        card.setAttribute('data-plugin-card', 'pinone-sdl');
         grid.appendChild(card);
+        // The lazily built card gets the same plugin Remove footer
+        // as the static cards (loadPlugins supplies the plugin list).
+        if (Array.isArray(this._plugins)) {
+            const pinone = this._plugins.find(p => p.id === 'pinone-sdl');
+            if (pinone && pinone.installed) {
+                this._appendPluginRemoveButton(card, pinone);
+            }
+        }
         const btnPinoneApply = document.getElementById('btn-pinone-apply');
         if (btnPinoneApply) {
             btnPinoneApply.onclick = () => this.applyPinoneSdlPatch();

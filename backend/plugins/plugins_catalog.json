@@ -1,0 +1,97 @@
+{
+  "catalog_version": "2026-12-16",
+  "plugins": [
+    {
+      "id": "vbs-manager",
+      "name": "VBS Manager",
+      "description": "Extract and patch VBScript files for your tables. Includes a code editor and automatic patched file detection.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": null,
+      "order": 10
+    },
+    {
+      "id": "ini-manager",
+      "name": "INI Manager",
+      "description": "Manage and generate table-specific INI files. Includes a code editor and configuration quick-fixes.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": null,
+      "order": 20
+    },
+    {
+      "id": "puppack-manager",
+      "name": "PUP Pack Manager",
+      "description": "Configure screen layouts and options for installed PUP Packs.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": null,
+      "order": 30
+    },
+    {
+      "id": "nvram",
+      "name": "NVRAM Assistance",
+      "description": "Import and store pre-initialized NVRAM files in a master repository. This helps prevent \"Factory Settings Restored\" errors on certain tables.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": null,
+      "order": 40
+    },
+    {
+      "id": "pac2vni",
+      "name": "Pac2VNI Converter",
+      "description": "Convert Pin2DMD .pac colorizations in your table folders into the pin2dmd.pal + pin2dmd.vni pairs VPX can load.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": null,
+      "order": 50
+    },
+    {
+      "id": "esde-integration",
+      "name": "ES-DE Integration",
+      "description": "Configure ES-DE to launch VPX tables and other integrations.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": null,
+      "order": 60
+    },
+    {
+      "id": "backglass-companion",
+      "name": "ES-DE Backglass Companion (Beta)",
+      "description": "A custom SDL2 companion script to show the backglass on a secondary monitor while browsing Emulation Station.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": null,
+      "order": 70
+    },
+    {
+      "id": "stern-spike-2",
+      "name": "Stern Spike 2",
+      "description": "Everything this app needs to run Stern Spike 2 tables: the VPMU plugin, and the database of Stern game code it can recognize.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": null,
+      "order": 80
+    },
+    {
+      "id": "headtracking",
+      "name": "Head Tracking",
+      "description": "The plugin that gives Visual Pinball X a head-tracked 3D point of view from a webcam or a Kinect. VPX Manager can check for a newer release and, with your OK, download and install it from the official project, and write the VPX settings it needs.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": null,
+      "order": 90
+    },
+    {
+      "id": "pinone-sdl",
+      "name": "PinOne SDL Patch",
+      "description": "A temporary stopgap for macOS: patches the SDL library bundled with VPX so PinOne Ultra and original PinOne controllers and DragonRise USB encoders work, and can restore the stock library at any time.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": [
+        "darwin"
+      ],
+      "order": 100
+    }
+  ]
+}
