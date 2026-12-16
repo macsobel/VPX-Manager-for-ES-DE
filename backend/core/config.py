@@ -88,10 +88,11 @@ def relativize_path(p: Optional[str]) -> str:
     if not p:
         return ""
     abs_p = os.path.abspath(os.path.expanduser(p))
-    home = os.path.expanduser("~")
-    if abs_p.startswith(home):
-        # Only replace if it's at the start of a path segment
-        return abs_p.replace(home, "~", 1)
+    home = os.path.abspath(os.path.expanduser("~"))
+    if abs_p == home:
+        return "~"
+    if abs_p.startswith(home + os.sep):
+        return "~" + abs_p[len(home):]
     return abs_p
 
 
@@ -425,6 +426,8 @@ def load_config() -> AppConfig:
             for key in [
                 "screenscraper_devid",
                 "screenscraper_devpassword",
+                "screenscraper_dev_user",
+                "screenscraper_dev_pass",
                 "screenscraper_username",
                 "screenscraper_password",
             ]:
@@ -470,6 +473,8 @@ def save_config(cfg: AppConfig) -> None:
         # Security: Never save dev credentials to JSON
         data.pop("screenscraper_devid", None)
         data.pop("screenscraper_devpassword", None)
+        data.pop("screenscraper_dev_user", None)
+        data.pop("screenscraper_dev_pass", None)
 
         # Path Portability: Relativize paths to home directory
         path_keys = ["tables_dir", "esde_media_dir", "esde_gamelists_dir"]
@@ -477,8 +482,11 @@ def save_config(cfg: AppConfig) -> None:
             if data.get(pk):
                 data[pk] = relativize_path(data[pk])
 
-        with open(CONFIG_FILE, "w") as f:
+        CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = CONFIG_FILE.with_suffix(".json.tmp")
+        with open(tmp_path, "w") as f:
             json.dump(data, f, indent=4)
+        os.replace(tmp_path, CONFIG_FILE)
     except Exception as e:
         print(f"Error saving config: {e}")
 

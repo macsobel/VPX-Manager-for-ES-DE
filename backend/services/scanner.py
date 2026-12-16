@@ -121,11 +121,15 @@ async def scan_tables_directory() -> dict:
                 )
                 try:
                     # Check if we can skip parsing
-                    current_mtime = str(vpx_path.stat().st_mtime)
+                    current_mtime = int(vpx_path.stat().st_mtime)
                     existing_info = existing_meta.get(vpx_path.name.lower())
 
-                    if existing_info and existing_info[1] == current_mtime:
-                        return None
+                    if existing_info and existing_info[1] is not None:
+                        try:
+                            if int(float(existing_info[1])) == current_mtime:
+                                return None
+                        except (ValueError, TypeError):
+                            pass
 
                     # Extract metadata from VPX file
                     from backend.services.vpx_parser import VPXParser
@@ -252,9 +256,10 @@ async def scan_tables_directory() -> dict:
                     if not table_id:
                         for ef_lower, ef_info in existing_meta.items():
                             e_id, e_mtime, e_vps_id, e_folder_path, e_original_filename, e_vbs_hash = ef_info
-                            if e_folder_path == str(folder_path) and e_vbs_hash and e_vbs_hash == vbs_hash:
+                            expanded_e_folder = str(Path(e_folder_path).expanduser()) if e_folder_path else ""
+                            if expanded_e_folder == str(folder_path) and e_vbs_hash and e_vbs_hash == vbs_hash:
                                 # Ensure the old file doesn't actually exist
-                                old_file_path = Path(e_folder_path) / e_original_filename
+                                old_file_path = Path(expanded_e_folder) / e_original_filename
                                 if not old_file_path.exists():
                                     table_id = e_id
                                     vps_id = e_vps_id
@@ -317,7 +322,7 @@ async def scan_tables_directory() -> dict:
                 for row in all_rows:
                     # Only scan if it was in our upsert list
                     if row["filename"] in upserted_filenames:
-                        await _scan_medias_folder(row["id"], Path(row["folder_path"]))
+                        await _scan_medias_folder(row["id"], Path(row["folder_path"]).expanduser())
             finally:
                 await existing_db.close()
 

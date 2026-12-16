@@ -110,8 +110,8 @@ class BackglassMonitor:
         screen = str(screen_index)
 
         # Pass the user-configured media directory so the companion uses the
-        # correct path on all platforms rather than a hardcoded platform guess.
-        media_dir = str(getattr(config, "esde_media_dir", ""))
+        # correct path on all platforms (including portable mode).
+        media_dir = str(config.esde_media_base)
 
         logger.info(f"Starting Backglass Companion on screen {screen} (media_dir={media_dir})...")
         try:

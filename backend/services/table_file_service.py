@@ -47,6 +47,9 @@ class TableFileService:
         standard_base = TableFileService.get_standard_name(
             table["display_name"], table["manufacturer"], table["year"]
         )
+        if not standard_base:
+            return {"success": False, "error": "Standardized name is empty"}
+
         new_vpx_filename = f"{standard_base}.vpx"
         new_folder_name = standard_base
         new_folder_parent = old_folder_path.parent
@@ -57,6 +60,7 @@ class TableFileService:
         # 2. Rename files INSIDE the folder first
         # We find any files starting with the current filename stem
         old_stem = Path(old_vpx_filename).stem
+        actual_vpx_filename = old_vpx_filename
         for file in old_folder_path.glob("*"):
             if file.is_dir():
                 continue
@@ -77,10 +81,26 @@ class TableFileService:
                     if not skip:
                         file.rename(new_file)
                         results["renames"].append({"old": file.name, "new": new_file.name})
+                        if file.name == old_vpx_filename:
+                            actual_vpx_filename = new_file.name
+                elif file.name == old_vpx_filename:
+                    actual_vpx_filename = new_file.name
 
         # 3. Rename the FOLDER itself if necessary
-        # Special case: if we are inside the folder we are renaming, this might fail on some OS.
-        if old_folder_path.name != new_folder_name:
+        # Never rename tables_dir itself or a shared flat folder containing other .vpx files.
+        tables_root = config.expanded_tables_dir.resolve()
+        other_vpx = [
+            p
+            for p in old_folder_path.iterdir()
+            if p.is_file()
+            and p.suffix.lower() == ".vpx"
+            and p.name.lower() not in {old_vpx_filename.lower(), actual_vpx_filename.lower()}
+        ]
+        is_shared_folder = old_folder_path.resolve() == tables_root or bool(other_vpx)
+
+        if is_shared_folder:
+            new_folder_path = old_folder_path
+        elif old_folder_path.name != new_folder_name:
             skip_folder = False
             if new_folder_path.exists():
                 try:
@@ -111,7 +131,7 @@ class TableFileService:
         await db.upsert_table(
             {
                 "id": table_id,
-                "filename": new_vpx_filename,
+                "filename": actual_vpx_filename,
                 "folder_path": str(new_folder_path),
             }
         )
@@ -122,7 +142,7 @@ class TableFileService:
         try:
             gm = GamelistManager(str(config.get_gamelist_xml_path()))
             old_rel = f"./{old_folder_path.name}/{old_vpx_filename}"
-            new_rel = f"./{new_folder_path.name}/{new_vpx_filename}"
+            new_rel = f"./{new_folder_path.name}/{actual_vpx_filename}"
             if old_rel != new_rel:
                 gm.rename_game(old_rel, new_rel)
         except Exception as e:

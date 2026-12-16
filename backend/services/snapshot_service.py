@@ -18,6 +18,17 @@ class SnapshotService:
     SNAPSHOT_DIR = Path(APP_SUPPORT_DIR) / "Snapshots"
 
     @classmethod
+    def _resolve_snapshot_zip(cls, table_id: int, snapshot_id: str) -> Optional[Path]:
+        """Resolve a snapshot zip path, rejecting path traversal."""
+        if not snapshot_id or Path(snapshot_id).name != snapshot_id or "/" in snapshot_id or "\\" in snapshot_id or ".." in snapshot_id:
+            return None
+        base_dir = (cls.SNAPSHOT_DIR / str(table_id)).resolve()
+        zip_path = (base_dir / f"{snapshot_id}.zip").resolve()
+        if not zip_path.is_relative_to(base_dir):
+            return None
+        return zip_path
+
+    @classmethod
     async def create_snapshot(cls, table_id: int, label: str = None, task_id: str = "snapshot_create") -> Dict:
         """Create a snapshot of the table's core files."""
         task_registry.start_task(task_id, total=100, message="Searching for files...")
@@ -118,6 +129,11 @@ class SnapshotService:
             }
         except Exception as e:
             logger.error(f"Failed to create snapshot for table {table_id}: {e}")
+            if zip_path.exists():
+                try:
+                    zip_path.unlink()
+                except OSError:
+                    pass
             task_registry.fail_task(task_id, str(e))
             return {"success": False, "error": str(e)}
 
@@ -141,7 +157,7 @@ class SnapshotService:
                 logger.warning(f"Failed to read snapshot {f}: {e}")
         
         # Sort by timestamp descending
-        snapshots.sort(key=lambda x: x["timestamp"], reverse=True)
+        snapshots.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
         return snapshots
 
     @classmethod
@@ -154,16 +170,23 @@ class SnapshotService:
             task_registry.fail_task(task_id, "Table not found")
             return {"success": False, "error": "Table not found"}
 
-        table_dir = Path(table["folder_path"])
-        zip_path = cls.SNAPSHOT_DIR / str(table_id) / f"{snapshot_id}.zip"
+        table_dir = Path(table["folder_path"]).resolve()
+        zip_path = cls._resolve_snapshot_zip(table_id, snapshot_id)
         
-        if not zip_path.exists():
+        if not zip_path or not zip_path.exists():
             task_registry.fail_task(task_id, "Snapshot not found")
             return {"success": False, "error": "Snapshot not found"}
 
         try:
             with zipfile.ZipFile(zip_path, 'r') as zipf:
                 all_files = [n for n in zipf.namelist() if n != "metadata.json"]
+                # Validate all archive paths stay inside table_dir (prevent Zip Slip)
+                for name in all_files:
+                    norm_name = name.replace("\\", "/")
+                    target = (table_dir / norm_name).resolve()
+                    if target != table_dir and not target.is_relative_to(table_dir):
+                        raise ValueError(f"Unsafe snapshot entry path: {name}")
+
                 total_files = len(all_files)
                 
                 task_registry.update_progress(task_id, 10, f"Extracting {total_files} files...")
@@ -185,8 +208,8 @@ class SnapshotService:
     @classmethod
     async def delete_snapshot(cls, table_id: int, snapshot_id: str) -> Dict:
         """Delete a snapshot file."""
-        zip_path = cls.SNAPSHOT_DIR / str(table_id) / f"{snapshot_id}.zip"
-        if zip_path.exists():
+        zip_path = cls._resolve_snapshot_zip(table_id, snapshot_id)
+        if zip_path and zip_path.exists():
             try:
                 zip_path.unlink()
                 return {"success": True}

@@ -68,8 +68,9 @@ class PupPackManager:
     def apply_option(pup_dir: Path, bat_file_name: str) -> bool:
         """Parses a .bat file to find `copy` commands and applies them to the filesystem."""
         # bat_file_name might be a relative path (e.g. "Options/2-screen.bat")
-        bat_path = pup_dir / bat_file_name
-        if not bat_path.exists():
+        pup_root = pup_dir.resolve()
+        bat_path = (pup_dir / bat_file_name).resolve()
+        if not bat_path.is_relative_to(pup_root) or not bat_path.exists():
             logger.error(f"PUP Pack setup script not found: {bat_path}")
             return False
 
@@ -130,7 +131,11 @@ class PupPackManager:
             # Handle deletions first
             for target in deletions:
                 target_clean = target.replace('\\', '/')
-                target_path = base_dir / target_clean
+                target_path = (base_dir / target_clean).resolve()
+                if target_path == pup_root or not target_path.is_relative_to(pup_root):
+                    logger.warning(f"Skipping out-of-bounds PUP deletion: {target_clean}")
+                    success = False
+                    continue
                 if target_path.exists():
                     try:
                         if target_path.is_file():
@@ -281,75 +286,77 @@ class PupPackManager:
             return
 
         try:
+            reader = csv.reader(lines)
+            header = next(reader, None)
+            if not header:
+                if src_path.resolve() != dst_path.resolve():
+                    shutil.copy2(src_path, dst_path)
+                return
+
+            clean_header = [str(col).strip().lstrip('\ufeff') for col in header]
+
+            try:
+                screen_num_idx = clean_header.index("ScreenNum")
+                custom_pos_idx = clean_header.index("CustomPos")
+            except ValueError:
+                if src_path.resolve() != dst_path.resolve():
+                    shutil.copy2(src_path, dst_path)
+                return
+
+            output_rows = [header]
+            for row in reader:
+                if not row:
+                    continue
+
+                if len(row) <= max(screen_num_idx, custom_pos_idx):
+                    output_rows.append(row)
+                    continue
+
+                screen_num = str(row[screen_num_idx]).strip()
+
+                # Translation logic removed - keeping Screen 5 as 5 per user request.
+                target_screen_override = None
+
+                # CustomPos might spill into extra columns due to unquoted commas
+                custom_pos_parts = row[custom_pos_idx:]
+                custom_pos_str = ",".join(custom_pos_parts).strip()
+
+                if custom_pos_str:
+                    parts = [p.strip() for p in custom_pos_str.split(',')]
+                    if len(parts) >= 5:
+                        # If we have an override (like 5 -> 1), apply it to the first part of CustomPos
+                        if target_screen_override and parts[0] == screen_num:
+                            parts[0] = target_screen_override
+                        
+                        parts = parts[:5]
+
+                        scale_factor = scale_map.get(screen_num, 1.0)
+                        if scale_factor != 1.0:
+                            try:
+                                for i in range(1, 5):
+                                    if parts[i]:
+                                        val = float(parts[i])
+                                        parts[i] = str(int(round(val * scale_factor)))
+                            except ValueError:
+                                pass
+
+                        # Join the parts back into a single string so the CSV writer 
+                        # treats it as a single quoted field.
+                        row = row[:custom_pos_idx] + [",".join(parts)]
+
+                output_rows.append(row)
+
             # We want to output in UTF-8
             with open(dst_path, 'w', encoding='utf-8', newline='') as f:
-                reader = csv.reader(lines)
-                writer = csv.writer(f)
-
-                header = next(reader, None)
-                if not header:
-                    shutil.copy2(src_path, dst_path)
-                    return
-
                 if has_bom:
                     f.write('\ufeff')
-
-                writer.writerow(header)
-
-                clean_header = [str(col).strip().lstrip('\ufeff') for col in header]
-
-                try:
-                    screen_num_idx = clean_header.index("ScreenNum")
-                    custom_pos_idx = clean_header.index("CustomPos")
-                except ValueError:
-                    shutil.copy2(src_path, dst_path)
-                    return
-
-                for row in reader:
-                    if not row:
-                        continue
-
-                    if len(row) <= max(screen_num_idx, custom_pos_idx):
-                        writer.writerow(row)
-                        continue
-
-                    screen_num = str(row[screen_num_idx]).strip()
-
-                    # Translation logic removed - keeping Screen 5 as 5 per user request.
-                    target_screen_override = None
-
-                    # CustomPos might spill into extra columns due to unquoted commas
-                    custom_pos_parts = row[custom_pos_idx:]
-                    custom_pos_str = ",".join(custom_pos_parts).strip()
-
-                    if custom_pos_str:
-                        parts = [p.strip() for p in custom_pos_str.split(',')]
-                        if len(parts) >= 5:
-                            # If we have an override (like 5 -> 1), apply it to the first part of CustomPos
-                            if target_screen_override and parts[0] == screen_num:
-                                parts[0] = target_screen_override
-                            
-                            parts = parts[:5]
-
-                            scale_factor = scale_map.get(screen_num, 1.0)
-                            if scale_factor != 1.0:
-                                try:
-                                    for i in range(1, 5):
-                                        if parts[i]:
-                                            val = float(parts[i])
-                                            parts[i] = str(int(round(val * scale_factor)))
-                                except ValueError:
-                                    pass
-
-                            # Join the parts back into a single string so the CSV writer 
-                            # treats it as a single quoted field.
-                            row = row[:custom_pos_idx] + [",".join(parts)]
-
-                    writer.writerow(row)
+                writer = csv.writer(f)
+                writer.writerows(output_rows)
 
         except Exception as e:
             logger.error(f"Failed to process screens.pup, falling back to basic copy: {e}")
-            shutil.copy2(src_path, dst_path)
+            if src_path.resolve() != dst_path.resolve():
+                shutil.copy2(src_path, dst_path)
 
     @staticmethod
     def get_all_screens(pup_dir: Path) -> List[Dict]:

@@ -57,34 +57,34 @@ def get_clean_env():
         if "GI_TYPELIB_PATH_ORIG" in env:
             env["GI_TYPELIB_PATH"] = env["GI_TYPELIB_PATH_ORIG"]
 
-            # --- Restore PATH ---
-            # CRITICAL: Never leave PATH empty — always include system bin dirs
-            # so binaries like zenity are discoverable even if PATH_ORIG is empty.
-            if "PATH_ORIG" in env:
-                orig = env["PATH_ORIG"]
-                restored = orig if orig else _SYSTEM_PATH_FALLBACK
+        # --- Restore PATH ---
+        # CRITICAL: Never leave PATH empty — always include system bin dirs
+        # so binaries like zenity are discoverable even if PATH_ORIG is empty.
+        if "PATH_ORIG" in env:
+            orig = env["PATH_ORIG"]
+            restored = orig if orig else _SYSTEM_PATH_FALLBACK
+        else:
+            path = env.get("PATH", "")
+            paths = [p for p in path.split(":") if p and (not appdir or appdir not in p)]
+            restored = ":".join(paths) if paths else _SYSTEM_PATH_FALLBACK
+
+        # Merge restored PATH with system fallback to guarantee /usr/bin is present
+        merged_paths = []
+        seen = set()
+        for p in (restored + ":" + _SYSTEM_PATH_FALLBACK).split(":"):
+            if p and p not in seen:
+                merged_paths.append(p)
+                seen.add(p)
+        env["PATH"] = ":".join(merged_paths)
+
+        # --- Scrub PYTHONPATH ---
+        python_path = env.get("PYTHONPATH", "")
+        if python_path and appdir:
+            paths = [p for p in python_path.split(":") if p and appdir not in p]
+            if paths:
+                env["PYTHONPATH"] = ":".join(paths)
             else:
-                path = env.get("PATH", "")
-                paths = [p for p in path.split(":") if p and appdir not in p]
-                restored = ":".join(paths) if paths else _SYSTEM_PATH_FALLBACK
-
-            # Merge restored PATH with system fallback to guarantee /usr/bin is present
-            merged_paths = []
-            seen = set()
-            for p in (restored + ":" + _SYSTEM_PATH_FALLBACK).split(":"):
-                if p and p not in seen:
-                    merged_paths.append(p)
-                    seen.add(p)
-            env["PATH"] = ":".join(merged_paths)
-
-            # --- Scrub PYTHONPATH ---
-            python_path = env.get("PYTHONPATH", "")
-            if python_path:
-                paths = [p for p in python_path.split(":") if p and appdir not in p]
-                if paths:
-                    env["PYTHONPATH"] = ":".join(paths)
-                else:
-                    env.pop("PYTHONPATH", None)
+                env.pop("PYTHONPATH", None)
 
         # --- Ensure display variables are present for GUI subprocesses ---
         # zenity needs DISPLAY or WAYLAND_DISPLAY to render a window.

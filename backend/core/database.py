@@ -289,17 +289,31 @@ async def upsert_tables_batch(tables_data: list[dict]):
             if not filename:
                 continue
 
-            # Check existence (case-insensitive for macOS compatibility)
-            cursor = await db.execute(
-                "SELECT id FROM tables WHERE filename = ? COLLATE NOCASE", (filename,)
-            )
-            row = await cursor.fetchone()
+            row = None
+            matched_by_id = False
+            item_id = item.get("id")
+            if item_id:
+                cursor = await db.execute(
+                    "SELECT id FROM tables WHERE id = ?", (item_id,)
+                )
+                row = await cursor.fetchone()
+                if row:
+                    matched_by_id = True
+
+            # Check existence by filename (case-insensitive for macOS compatibility)
+            if not row:
+                cursor = await db.execute(
+                    "SELECT id FROM tables WHERE filename = ? COLLATE NOCASE", (filename,)
+                )
+                row = await cursor.fetchone()
 
             if row:
-                # Update
+                # Update (preserve filename update when matching by id for external renames)
                 table_id = row[0]
                 fields = {
-                    k: v for k, v in item.items() if k != "id" and k != "filename"
+                    k: v
+                    for k, v in item.items()
+                    if k != "id" and (k != "filename" or matched_by_id)
                 }
                 if fields:
                     set_clause = ", ".join(f"{k} = ?" for k in fields)
@@ -309,11 +323,12 @@ async def upsert_tables_batch(tables_data: list[dict]):
                     )
             else:
                 # Insert
-                cols = ", ".join(item.keys())
-                placeholders = ", ".join("?" for _ in item)
+                insert_item = {k: v for k, v in item.items() if k != "id"}
+                cols = ", ".join(insert_item.keys())
+                placeholders = ", ".join("?" for _ in insert_item)
                 await db.execute(
                     f"INSERT INTO tables ({cols}) VALUES ({placeholders})",
-                    tuple(item.values()),
+                    tuple(insert_item.values()),
                 )
 
         await db.commit()

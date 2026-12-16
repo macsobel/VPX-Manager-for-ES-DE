@@ -256,7 +256,7 @@ async def trigger_media_download(
         # This ensures ES-DE correctly maps the game and the GamelistManager syncs the folder entry.
         # Use filename as is if it already contains the folder (not usual for DB 'filename'),
         # but ES-DE default is stem-as-folder.
-        table_folder = game_stem
+        table_folder = folder_name or game_stem
         rom_rel_path = f"./{table_folder}/{filename}"
 
         if "name" not in xml_updates:
