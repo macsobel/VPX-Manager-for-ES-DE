@@ -203,3 +203,17 @@ the implementation is original code in this project, written from the
 installer's documented behavior. No VPMU binaries are bundled with or
 redistributed by this project — the user supplies the package from
 https://github.com/VPMUnleashed/vpmu/releases.
+
+`backend/services/vpmu_update.py` adds release updates on top of that
+installer: when the user opens the Tools page, it compares the
+installed VPMU version (the manager's install record, else the
+`version` field of the installed `plugin.cfg`) against the latest
+stable release on the official GitHub repo — on-visit only, cached
+for a few hours, silent on failure. Nothing downloads until the user
+presses "Download and install"; the manager then fetches the
+platform's package from the official release, verifies it against
+the release's published `SHA256SUMS.txt`, backs up the current
+plugin for rollback, and installs through `vpmu_setup.py`. The
+download happens on the user's behalf after their explicit press —
+still no VPMU binaries are bundled with or redistributed by this
+project.

@@ -218,6 +218,54 @@ const ToolsPage = {
                         </div>
                     </div>
                 </div>
+
+                <!-- VPMU Card -->
+                <div class="settings-section">
+                    <div class="settings-section-title">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                        </svg>
+                        VPMU — Stern Spike plugin
+                    </div>
+                    <div class="card">
+                        <div class="card-body" id="vpmu-card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                The plugin that lets Visual Pinball X run Stern Spike tables. VPX Manager can check for a newer VPMU release and, with your OK, download and install it from the official project.
+                            </p>
+                            <div id="vpmu-update-status" style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <div id="vpmu-update-progress" style="display: none; margin-bottom: 1rem;">
+                                <div style="height: 6px; background: var(--glass-border); border-radius: 3px; overflow: hidden;">
+                                    <div id="vpmu-update-progress-bar" style="height: 100%; width: 0%; background: var(--accent-blue); transition: width 0.3s;"></div>
+                                </div>
+                                <div id="vpmu-update-progress-text" style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.35rem;"></div>
+                            </div>
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                <button class="btn btn-primary" id="btn-vpmu-update" style="display: none;">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="7 10 12 15 17 10"></polyline>
+                                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                                    </svg>
+                                    <span id="btn-vpmu-update-label">Download and install</span>
+                                </button>
+                                <button class="btn btn-secondary" id="btn-vpmu-rollback" style="display: none;">
+                                    Roll back
+                                </button>
+                            </div>
+                            <div id="vpmu-update-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
+                            <div id="vpmu-drop-zone" style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5; cursor: pointer;">
+                                Offline, or want a specific version? Drop a VPMU package (.tar.gz) here to install it, or choose the file.
+                                <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">Official releases</a>
+                                <input type="file" id="vpmu-file-tools" accept=".tar.gz,.tgz" style="display: none;">
+                            </div>
+                            <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1rem; text-align: center;">
+                                Stern Spike emulation by <a href="https://github.com/VPMUnleashed/vpmu" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">VPMU © VPMUnleashed</a> (GPLv3+)
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <!-- NVRAM Manager Detail Panel -->
@@ -293,6 +341,7 @@ const ToolsPage = {
         `;
         this.bindEvents();
         this.loadSetsDbStatus();
+        this.loadVpmuStatus();
         this.loadPatchStats();
         // Arriving from a .pac upload prompt? Open the converter straight away.
         if (sessionStorage.getItem('vpx_open_tool') === 'pac2vni') {
@@ -331,6 +380,205 @@ const ToolsPage = {
         const btnCheckSetsDb = document.getElementById('btn-check-sets-db');
         if (btnCheckSetsDb) {
             btnCheckSetsDb.onclick = () => this.checkSetsDbNow();
+        }
+
+        const btnVpmuUpdate = document.getElementById('btn-vpmu-update');
+        if (btnVpmuUpdate) {
+            btnVpmuUpdate.onclick = () => this.installVpmuUpdate();
+        }
+        const btnVpmuRollback = document.getElementById('btn-vpmu-rollback');
+        if (btnVpmuRollback) {
+            btnVpmuRollback.onclick = () => this.rollbackVpmuUpdate();
+        }
+        this._bindVpmuToolsDrop();
+    },
+
+    _bindVpmuToolsDrop() {
+        const zone = document.getElementById('vpmu-drop-zone');
+        const input = document.getElementById('vpmu-file-tools');
+        if (!zone || !input) return;
+        const install = async (file) => {
+            if (!file) return;
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+                const res = await fetch('/api/tools/vpmu/install', { method: 'POST', body: formData });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Install failed');
+                Toast.success('VPMU package installed');
+                this.loadVpmuStatus();
+            } catch (e) {
+                Toast.error('VPMU install failed: ' + e.message);
+            }
+        };
+        zone.addEventListener('click', () => input.click());
+        input.addEventListener('change', async (e) => {
+            await install(e.target.files && e.target.files[0]);
+            input.value = '';
+        });
+        zone.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); });
+        zone.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            await install(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
+        });
+    },
+
+    _renderVpmuStatus(info) {
+        const el = document.getElementById('vpmu-update-status');
+        const btn = document.getElementById('btn-vpmu-update');
+        const btnLabel = document.getElementById('btn-vpmu-update-label');
+        const rollbackBtn = document.getElementById('btn-vpmu-rollback');
+        if (!el) return;
+        const esc = (s) => this._pacEsc(s == null ? '' : String(s));
+        const lastChecked = info.last_check_iso
+            ? `Last checked ${new Date(info.last_check_iso).toLocaleString()}`
+            : '';
+        let main = '';
+        let showBtn = false;
+        let label = 'Download and install';
+        if (info.state === 'update_available') {
+            main = `VPMU <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong> available — you have <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong>.`;
+            showBtn = true;
+        } else if (info.state === 'not_installed') {
+            main = info.latest_version
+                ? `VPMU is not installed. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`
+                : 'VPMU is not installed.';
+            label = `Download and install VPMU ${info.latest_version || ''}`.trim();
+            showBtn = !!info.latest_version && info.asset_supported !== false;
+        } else if (info.state === 'unknown_version') {
+            main = `VPMU is installed, but its version could not be determined. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`;
+            showBtn = true;
+        } else if (info.state === 'up_to_date') {
+            main = `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> — you're up to date.`;
+        } else if (info.state === 'disabled') {
+            main = info.installed_version
+                ? `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Update checks are turned off.`
+                : 'VPMU update checks are turned off.';
+        } else {
+            main = info.installed_version
+                ? `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. New releases couldn't be checked right now.`
+                : "VPMU releases couldn't be checked right now.";
+            showBtn = !!info.latest_version && info.state !== 'error';
+        }
+        if (showBtn && info.asset_supported === false) {
+            main += ' Automatic install is not available for this system — use the official releases link below, or drop a package file in.';
+            showBtn = false;
+        }
+        el.innerHTML = `
+            <div>${main}</div>
+            ${lastChecked ? `<div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">${lastChecked}</div>` : ''}
+        `;
+        if (btn) btn.style.display = showBtn ? '' : 'none';
+        if (btnLabel) btnLabel.textContent = label;
+        if (rollbackBtn) {
+            if (info.backup) {
+                rollbackBtn.style.display = '';
+                rollbackBtn.textContent = `Roll back to ${info.backup.version || 'previous version'}`;
+            } else {
+                rollbackBtn.style.display = 'none';
+            }
+        }
+        // An update may already be running (e.g. the page was reloaded).
+        if (info.task && info.task.status === 'running') {
+            this._pollVpmuProgress();
+        }
+    },
+
+    async loadVpmuStatus() {
+        const el = document.getElementById('vpmu-update-status');
+        try {
+            const res = await fetch('/api/tools/vpmu/update/status');
+            const data = await res.json();
+            this._renderVpmuStatus(data);
+        } catch (e) {
+            if (el) el.textContent = 'Could not load VPMU status.';
+        }
+    },
+
+    _pollVpmuProgress() {
+        if (this._vpmuPoll) return;
+        const wrap = document.getElementById('vpmu-update-progress');
+        const bar = document.getElementById('vpmu-update-progress-bar');
+        const text = document.getElementById('vpmu-update-progress-text');
+        const outcome = document.getElementById('vpmu-update-outcome');
+        const btn = document.getElementById('btn-vpmu-update');
+        if (wrap) wrap.style.display = '';
+        if (btn) btn.disabled = true;
+        const tick = async () => {
+            try {
+                const res = await fetch('/api/tools/vpmu/update/progress');
+                const data = await res.json();
+                const task = data.task || {};
+                if (bar) bar.style.width = `${task.percentage || 0}%`;
+                if (text) text.textContent = task.message || '';
+                if (task.status === 'running' || task.status === 'idle') {
+                    this._vpmuPoll = setTimeout(tick, 800);
+                    return;
+                }
+                this._vpmuPoll = null;
+                if (wrap) wrap.style.display = 'none';
+                if (btn) btn.disabled = false;
+                if (outcome) {
+                    if (task.status === 'completed') {
+                        outcome.style.color = 'var(--accent-emerald)';
+                        outcome.textContent = task.message || 'VPMU updated.';
+                        Toast.success(task.message || 'VPMU updated');
+                    } else if (task.status === 'deferred') {
+                        outcome.style.color = 'var(--text-secondary)';
+                        outcome.textContent = task.message || 'Close Visual Pinball X, then try again.';
+                    } else {
+                        outcome.style.color = '#ef4444';
+                        outcome.textContent = task.error || task.message || 'VPMU update failed.';
+                    }
+                }
+                this.loadVpmuStatus();
+            } catch (e) {
+                this._vpmuPoll = null;
+                if (wrap) wrap.style.display = 'none';
+                if (btn) btn.disabled = false;
+            }
+        };
+        tick();
+    },
+
+    async installVpmuUpdate() {
+        const outcome = document.getElementById('vpmu-update-outcome');
+        if (outcome) outcome.textContent = '';
+        try {
+            const res = await fetch('/api/tools/vpmu/update/install', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not start the update');
+            this._pollVpmuProgress();
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = 'Could not start the update: ' + e.message;
+            }
+        }
+    },
+
+    async rollbackVpmuUpdate() {
+        const outcome = document.getElementById('vpmu-update-outcome');
+        const btn = document.getElementById('btn-vpmu-rollback');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch('/api/tools/vpmu/update/rollback', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Rollback failed');
+            if (outcome) {
+                outcome.style.color = 'var(--accent-emerald)';
+                outcome.textContent = `Rolled back to VPMU ${data.version || ''}.`.trim();
+            }
+            Toast.success('VPMU rolled back');
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = e.message;
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+            this.loadVpmuStatus();
         }
     },
 

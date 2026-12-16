@@ -1,8 +1,12 @@
-"""VPMU setup endpoints: readiness, one-drop install, library audit.
+"""VPMU setup endpoints: readiness, one-drop install, library audit,
+and the release update check / one-click download-install.
 
-Thin wrappers over backend.services.vpmu_setup. The install endpoint
-accepts the official VPMU release .tar.gz supplied by the user —
-VPMU binaries are never bundled with VPX Manager.
+Thin wrappers over backend.services.vpmu_setup and
+backend.services.vpmu_update. The install endpoint accepts the
+official VPMU release .tar.gz supplied by the user; the update
+endpoints download the official release package from VPMU's GitHub
+only after the user presses the install button — VPMU binaries are
+never bundled with VPX Manager.
 """
 
 import logging
@@ -13,6 +17,8 @@ from pathlib import Path
 # pyrefly: ignore [missing-import]
 from fastapi import APIRouter, File, UploadFile
 
+from backend.services import vpmu_update
+from backend.services.task_registry import task_registry
 from backend.services.vpmu_setup import (
     audit_library,
     check_readiness,
@@ -47,6 +53,54 @@ async def install_vpmu(file: UploadFile = File(...)):
             tmp_path.unlink()
         except OSError:
             pass
+
+
+# ── Release updates ─────────────────────────────────────────────────
+# The Tools page VPMU card. GET /update/status is the on-visit check:
+# it compares the installed VPMU version against the latest stable
+# release on VPMU's GitHub (cached for a few hours, silent on error).
+# Nothing downloads until POST /update/install — the user's button
+# press — which runs the download/verify/install on a background
+# thread reporting through the task registry. Both status endpoints
+# are plain ``def`` so FastAPI runs them in a threadpool.
+
+
+def _task_payload():
+    task = task_registry.get_task(vpmu_update.TASK_ID)
+    return {
+        "status": task.status,
+        "message": task.message,
+        "current": task.current,
+        "total": task.total,
+        "percentage": task.percentage,
+        "error": task.error,
+        "result": task.extra_data.get("result"),
+    }
+
+
+@router.get("/update/status")
+def get_vpmu_update_status():
+    """VPMU update status for the Tools page (never raises)."""
+    return vpmu_update.update_status()
+
+
+@router.post("/update/install")
+def install_vpmu_update():
+    """Start the download + install of the latest VPMU release."""
+    started = vpmu_update.start_update()
+    return {"started": started, "task": _task_payload()}
+
+
+@router.get("/update/progress")
+def get_vpmu_update_progress():
+    """Progress of the background VPMU download/install."""
+    return {"task": _task_payload()}
+
+
+@router.post("/update/rollback")
+def rollback_vpmu_update():
+    """Restore the newest pre-update VPMU backup."""
+    return vpmu_update.rollback_update()
 
 
 @router.get("/audit")
