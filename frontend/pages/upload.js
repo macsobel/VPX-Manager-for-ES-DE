@@ -1571,7 +1571,12 @@ const UploadPage = {
                     .then(res => res.json())
                     .then(vps => {
                         if (vps.vpx_tables) this._updateVpxGuidance(vps.vpx_tables);
-                        if (vps.roms) this._updateRomGuidance(vps.roms);
+                        // ROM guidance deliberately NOT set from raw VPS
+                        // data here: whether this table needs a ROM is
+                        // decided by the table analysis below (which uses
+                        // the table's own script, with its VPS entry
+                        // merged in) — a VPS listing alone must not mark
+                        // the ROM slot Required for ROM-free tables.
                         if (vps.altcolors) this._updateAltcolorGuidance(vps.altcolors);
                         if (vps.b2s) this._updateB2sGuidance(vps.b2s);
                         if (vps.altsound) this._updateAltSoundGuidance(vps.altsound);

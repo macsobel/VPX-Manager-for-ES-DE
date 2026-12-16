@@ -217,3 +217,34 @@ plugin for rollback, and installs through `vpmu_setup.py`. The
 download happens on the user's behalf after their explicit press —
 still no VPMU binaries are bundled with or redistributed by this
 project.
+
+### Head Tracking readiness, install, and updates
+
+**Head Tracking** — the VPX plugin that gives Visual Pinball X a
+head-tracked 3D point of view from a webcam or a Kinect — is a
+separate project by Sylvain Gargasson (Le-Syl21), GPL-3.0:
+
+- Source: https://github.com/Le-Syl21/headtracking
+
+`backend/services/headtracking_setup.py` checks whether the user's
+VPX installation has the plugin and can install it from the official
+release package. Placement follows upstream's `docs/INSTALL.md`:
+exactly two files (`plugin.cfg` + the platform library) in the
+per-user `plugins/headtracking` folder, plus any missing
+`[Plugin.HeadTracking]` defaults in `VPinballX.ini` (existing values
+are never overwritten). The implementation is original code in this
+project. No Head Tracking binaries are bundled with or redistributed
+by this project — packages come from
+https://github.com/Le-Syl21/headtracking/releases.
+
+`backend/services/headtracking_update.py` adds release updates on
+top of that installer, mirroring the VPMU flow: on-visit only,
+cached for a few hours, silent on failure, and nothing downloads
+until the user presses "Download and install". The downloaded
+package is verified against the SHA-256 digest the GitHub API
+publishes for the release asset (upstream ships no checksum file),
+the current plugin is backed up for rollback, and the install goes
+through `headtracking_setup.py`. One upstream quirk: the `version`
+field in the shipped `plugin.cfg` is stale (it reads `0.0.40` in
+recent packages), so the installed version is taken from the
+manager's own install record, never from the cfg.
