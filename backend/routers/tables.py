@@ -1,4 +1,4 @@
-from backend.services import vps_matcher
+from backend.services.vps_matcher import vps_matcher
 import os
 import sys
 
@@ -266,21 +266,24 @@ async def get_stats():
 
     # VBS stats
     db_conn = await db.get_db()
-    cursor = await db_conn.execute("SELECT COUNT(*) FROM tables WHERE vbs_hash != ''")
-    row_extracted = await cursor.fetchone()
-    vbs_extracted = row_extracted[0] if row_extracted else 0
+    try:
+        cursor = await db_conn.execute("SELECT COUNT(*) FROM tables WHERE vbs_hash != ''")
+        row_extracted = await cursor.fetchone()
+        vbs_extracted = row_extracted[0] if row_extracted else 0
 
-    # Check for patches via the hashes.json
-    from backend.services.vbs_manager import vbs_manager
+        # Check for patches via the hashes.json
+        from backend.services.vbs_manager import vbs_manager
 
-    hashes = await vbs_manager.get_patch_hashes()
-    patch_final_hashes = {
-        item["patched"]["sha256"] for item in hashes if "patched" in item
-    }
+        hashes = await vbs_manager.get_patch_hashes()
+        patch_final_hashes = {
+            item["patched"]["sha256"] for item in hashes if "patched" in item
+        }
 
-    cursor = await db_conn.execute("SELECT vbs_hash FROM tables WHERE vbs_hash != ''")
-    vbs_rows = await cursor.fetchall()
-    vbs_patched = sum(1 for r in vbs_rows if r["vbs_hash"] in patch_final_hashes)
+        cursor = await db_conn.execute("SELECT vbs_hash FROM tables WHERE vbs_hash != ''")
+        vbs_rows = await cursor.fetchall()
+        vbs_patched = sum(1 for r in vbs_rows if r["vbs_hash"] in patch_final_hashes)
+    finally:
+        await db_conn.close()
 
     # Table updates available (VPS-matched tables with newer versions)
     updates_available = 0
@@ -450,25 +453,29 @@ async def analyze_table(table_id: int):
 
     # 3. VBS Patch check
     patch_info = None
-    # We use a temporary extraction to avoid cluttering the table folder
-    extract_result = await vbs_manager.extract_vbs(table_path)
-    if extract_result.get("success"):
-        vbs_sidecar = table_path.with_suffix(".vbs")
-        if vbs_sidecar.exists():
-            vbs_hash = vbs_manager.calculate_vbs_hash(vbs_sidecar)
-            if vbs_hash:
-                hashes = await vbs_manager.get_patch_hashes()
-                # Find original hash match
-                patch_entry = next(
-                    (item for item in hashes if item.get("sha256") == vbs_hash), None
-                )
-                if patch_entry and patch_entry.get("patched", {}).get("url"):
-                    patch_info = {
-                        "vbs_hash": vbs_hash,
-                        "patch_url": patch_entry["patched"]["url"],
-                    }
+    vbs_sidecar = table_path.with_suffix(".vbs")
+    had_existing_vbs = vbs_sidecar.exists()
+    extracted_temp = False
+    if not had_existing_vbs:
+        extract_result = await vbs_manager.extract_vbs(table_path)
+        extracted_temp = bool(extract_result.get("success"))
+
+    if vbs_sidecar.exists():
+        vbs_hash = vbs_manager.calculate_vbs_hash(vbs_sidecar)
+        if vbs_hash:
+            hashes = await vbs_manager.get_patch_hashes()
+            # Find original hash match
+            patch_entry = next(
+                (item for item in hashes if item.get("sha256") == vbs_hash), None
+            )
+            if patch_entry and patch_entry.get("patched", {}).get("url"):
+                patch_info = {
+                    "vbs_hash": vbs_hash,
+                    "patch_url": patch_entry["patched"]["url"],
+                }
+        if extracted_temp and not had_existing_vbs:
             try:
-                vbs_sidecar.unlink()  # Cleanup temporary extraction
+                vbs_sidecar.unlink()  # Cleanup temporary extraction only
             except Exception:
                 pass
 
@@ -828,21 +835,46 @@ async def delete_table(table_id: int, delete_files: bool = False):
     if delete_files:
         from pathlib import Path
 
-        # 1. Folder deletion
+        # 1. Folder deletion (NEVER rmtree tables_dir or a shared flat folder)
+        is_shared_folder = False
         if existing["folder_path"]:
-            folder = Path(existing["folder_path"])
+            folder = Path(existing["folder_path"]).expanduser()
             if folder.exists() and folder.is_dir():
-                try:
-                    shutil.rmtree(folder)
-                    logger.info(f"Deleted folder: {folder}")
-                except Exception as e:
-                    logger.error(f"Failed to delete folder {folder}: {e}")
+                tables_root = config.expanded_tables_dir.resolve()
+                folder_resolved = folder.resolve()
+                other_vpx = [
+                    p
+                    for p in folder.iterdir()
+                    if p.is_file()
+                    and p.suffix.lower() == ".vpx"
+                    and p.name.lower() != (existing.get("filename") or "").lower()
+                ]
+                if folder_resolved == tables_root or other_vpx:
+                    is_shared_folder = True
+                    stem = Path(existing["filename"]).stem if existing.get("filename") else ""
+                    if stem:
+                        for ext in [".vpx", ".directb2s", ".vbs", ".ini", ".pov", ".res"]:
+                            sidecar = folder / f"{stem}{ext}"
+                            if sidecar.exists() and sidecar.is_file():
+                                try:
+                                    sidecar.unlink()
+                                    logger.info(f"Deleted flat-layout file: {sidecar}")
+                                except Exception as e:
+                                    logger.error(f"Failed to delete {sidecar}: {e}")
+                else:
+                    try:
+                        shutil.rmtree(folder)
+                        logger.info(f"Deleted folder: {folder}")
+                    except Exception as e:
+                        logger.error(f"Failed to delete folder {folder}: {e}")
 
         # 2. Global media cleanup
         from backend.services.media_manager import delete_all_media_for_table
 
         if existing["filename"]:
-            await delete_all_media_for_table(existing["filename"], existing["folder_path"])
+            await delete_all_media_for_table(
+                existing["filename"], None if is_shared_folder else existing["folder_path"]
+            )
 
         # 3. gamelist.xml cleanup
         # Calculate relative path: ./Folder Name/GameName.vpx
@@ -869,11 +901,11 @@ async def delete_table_file(table_id: int, path: str = Query(...)):
     if not table:
         raise HTTPException(status_code=404, detail="Table not found")
 
-    table_dir = Path(table["folder_path"])
+    table_dir = Path(table["folder_path"]).expanduser().resolve()
     target = (table_dir / path).resolve()
 
-    # Security: ensure target is within table_dir
-    if not target.is_relative_to(table_dir):
+    # Security: ensure target is strictly within table_dir (never table_dir itself)
+    if target == table_dir or not target.is_relative_to(table_dir):
         raise HTTPException(status_code=403, detail="Invalid path")
 
     if not target.exists():
@@ -944,7 +976,7 @@ async def download_mobile_export(filename: str):
     file_path = (MOBILE_BUILDS_DIR / safe_filename).resolve()
 
     # Security check
-    if not file_path.is_relative_to(MOBILE_BUILDS_DIR) or not file_path.exists():
+    if not file_path.is_relative_to(MOBILE_BUILDS_DIR.resolve()) or not file_path.exists():
         raise HTTPException(status_code=404, detail="File not found")
 
     # Standard FileResponse works for Safari/Firefox and serves as the source for the Chrome Blob sidepath

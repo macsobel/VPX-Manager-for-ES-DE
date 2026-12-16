@@ -31,6 +31,7 @@ class ScreenPupConfig(BaseModel):
     playfile: str = ""
     loopit: str = ""
     priority: str = ""
+    full_row: Dict = {}
 
 class SaveScreensRequest(BaseModel):
     screens: List[ScreenPupConfig]
@@ -38,7 +39,7 @@ class SaveScreensRequest(BaseModel):
 @router.get("")
 async def list_puppack_tables():
     """Returns a list of all tables that currently have a PUP Pack installed."""
-    tables = await db.get_tables()
+    tables = await db.get_tables(limit=10000)
     tables_with_pup = []
 
     for t in tables:
@@ -84,7 +85,7 @@ def resolve_pup_root(pup_dir: Path) -> Path:
 
     # Search for screens.pup
     for f in pup_dir.glob("**/screens.pup"):
-        if "__MACOSX" in str(f).lower():
+        if "__macosx" in str(f).lower():
             continue
         depth = len(f.parts)
         if depth < min_depth:
@@ -93,7 +94,7 @@ def resolve_pup_root(pup_dir: Path) -> Path:
 
     # Search for .bat options
     for f in pup_dir.glob("**/*.bat"):
-        if "__MACOSX" in str(f).lower() or f.name.lower() in EXCLUSIONS:
+        if "__macosx" in str(f).lower() or f.name.lower() in EXCLUSIONS:
             continue
         depth = len(f.parts)
         if depth < min_depth:

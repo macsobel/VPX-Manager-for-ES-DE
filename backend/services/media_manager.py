@@ -190,6 +190,7 @@ async def delete_media_file(table_id: int, media_type: str) -> dict:
     folder_name = Path(table["folder_path"]).name if table.get("folder_path") else ""
 
     # 1. Delete from database
+    conn = None
     try:
         conn = await db.get_db()
         await conn.execute(
@@ -203,6 +204,9 @@ async def delete_media_file(table_id: int, media_type: str) -> dict:
         logging.getLogger(__name__).error(
             f"Failed to delete DB record for media: {db_err}"
         )
+    finally:
+        if conn is not None:
+            await conn.close()
 
     # 2. Delete from physical storage (All potential paths)
     esde_base = config.esde_media_base
@@ -317,17 +321,17 @@ async def delete_all_media_for_table(
         if not media_dir.exists():
             continue
 
-        # 1. Delete root files matching stem
-        for file_path in media_dir.glob(f"{table_stem}.*"):
-            try:
-                file_path.unlink()
-                logger.info(f"Deleted global media (root-stem): {file_path}")
-            except Exception as e:
-                logger.error(f"Failed to delete global media {file_path}: {e}")
-
-        # 2. Delete root files matching folder_name (ES-DE folder representation)
-        if folder_name:
-            for file_path in media_dir.glob(f"{folder_name}.*"):
+        # 1. Delete root files matching stem (avoid glob metacharacter issues with [ ] * ?)
+        for file_path in media_dir.iterdir():
+            if not file_path.is_file():
+                continue
+            if file_path.stem == table_stem:
+                try:
+                    file_path.unlink()
+                    logger.info(f"Deleted global media (root-stem): {file_path}")
+                except Exception as e:
+                    logger.error(f"Failed to delete global media {file_path}: {e}")
+            elif folder_name and file_path.stem == folder_name:
                 try:
                     file_path.unlink()
                     logger.info(f"Deleted global media (root-folder): {file_path}")
@@ -517,7 +521,7 @@ async def migrate_media_strategy(target_mode: str):
     from backend.services.task_registry import task_registry
 
     cfg = load_config()
-    tables = await db.get_tables()
+    tables = await db.get_tables(limit=10000)
     total_tables = len(tables)
 
     task_registry.start_task(
@@ -698,7 +702,9 @@ async def migrate_media_strategy(target_mode: str):
 
                 xml_updates[tag] = rel_path
 
-            gm.update_game(f"./{filename}", xml_updates)
+            folder_name = Path(t["folder_path"]).name if t.get("folder_path") else ""
+            rom_rel = f"./{folder_name}/{filename}" if folder_name else f"./{filename}"
+            gm.update_game(rom_rel, xml_updates)
 
         task_registry.complete_task(
             "media-migration", f"Completed: migrated {moved_count} files"

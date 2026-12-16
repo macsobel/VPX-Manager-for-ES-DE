@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 def check_is_local(request: Request) -> bool:
     """Check if the request originated from the same computer as the server."""
+    if not request.client:
+        return False
     client_host = request.client.host
     # Direct loopback
     if client_host in ("127.0.0.1", "::1", "localhost"):
@@ -177,8 +179,9 @@ async def pick_path(prompt: str = "Select a path", pick_files: bool = False):
     # choose folder is better for directories like 'Tables'
     cmd = "choose file" if pick_files else "choose folder"
 
+    safe_prompt = prompt.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
     script = f"""
-    set chosen to {cmd} with prompt "{prompt}"
+    set chosen to {cmd} with prompt "{safe_prompt}"
     return POSIX path of chosen
     """
     try:
@@ -214,32 +217,36 @@ async def system_status(request: Request):
 
     if tables_dir.exists():
         for f in tables_dir.rglob("*"):
-            if f.is_file():
+            try:
+                if not f.is_file():
+                    continue
                 fsize = f.stat().st_size
-                ext = f.suffix.lower()
-                parent_name = f.parent.name.lower()
-                
-                # If a .vpx file is directly in the tables_dir root, it's a flat layout file
-                if ext == ".vpx" and f.parent == tables_dir:
-                    flat_vpx_count += 1
+            except OSError:
+                continue
+            ext = f.suffix.lower()
+            parent_name = f.parent.name.lower()
+            
+            # If a .vpx file is directly in the tables_dir root, it's a flat layout file
+            if ext == ".vpx" and f.parent == tables_dir:
+                flat_vpx_count += 1
 
-                # Classify as media or table content
-                is_media = parent_name == "medias" or parent_name in (
-                    "covers", "screenshots", "titlescreens", "videos",
-                    "fanart", "marquees", "miximages", "backglasses",
-                )
-                if is_media:
-                    media_size += fsize
-                    media_count += 1
-                else:
-                    table_size += fsize
+            # Classify as media or table content
+            is_media = parent_name == "medias" or parent_name in (
+                "covers", "screenshots", "titlescreens", "videos",
+                "fanart", "marquees", "miximages", "backglasses",
+            )
+            if is_media:
+                media_size += fsize
+                media_count += 1
+            else:
+                table_size += fsize
 
-                if ext == ".vpx":
-                    vpx_count += 1
-                elif ext == ".directb2s":
-                    b2s_count += 1
-                elif ext == ".zip" and "roms" in str(f.parent).lower():
-                    rom_count += 1
+            if ext == ".vpx":
+                vpx_count += 1
+            elif ext == ".directb2s":
+                b2s_count += 1
+            elif ext == ".zip" and "roms" in str(f.parent).lower():
+                rom_count += 1
 
     # Disk usage
     disk = shutil.disk_usage(

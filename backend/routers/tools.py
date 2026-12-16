@@ -78,7 +78,10 @@ async def upload_nvram(file: UploadFile = File(...)):
 
     elif filename.lower().endswith(".nv"):
         try:
-            target_path = get_nvram_repo_dir() / filename
+            safe_name = Path(filename).name
+            if not safe_name:
+                return {"success": False, "error": "Invalid filename."}
+            target_path = get_nvram_repo_dir() / safe_name
             with open(target_path, "wb") as f:
                 f.write(content)
             return {"success": True, "added": 1}
@@ -117,10 +120,20 @@ async def list_nvrams():
 @router.delete("/nvram/{filename}")
 async def delete_nvram(filename: str):
     """Delete a file from the master repository."""
-    repo_dir = get_nvram_repo_dir()
-    # Support subdirectories if any, but usually they are flat
-    file_path = repo_dir / filename
-    if file_path.exists():
+    repo_dir = get_nvram_repo_dir().resolve()
+    safe_name = Path(filename).name
+    if not safe_name or safe_name != filename:
+        return {"success": False, "error": "Invalid filename"}
+    file_path = (repo_dir / safe_name).resolve()
+    if not file_path.is_relative_to(repo_dir):
+        return {"success": False, "error": "Invalid filename"}
+    if not file_path.exists():
+        # Match nested files listed by list_nvrams() (which uses rglob)
+        file_path = next(
+            (f for f in repo_dir.rglob("*.nv") if f.is_file() and f.name == safe_name),
+            None,
+        )
+    if file_path and file_path.exists() and file_path.resolve().is_relative_to(repo_dir):
         try:
             file_path.unlink()
             return {"success": True}
@@ -159,8 +172,8 @@ async def install_nvrams():
 
     repo_files = {
         f.name.lower(): f
-        for f in repo_dir.iterdir()
-        if f.is_file() and f.suffix.lower() == ".nv"
+        for f in repo_dir.rglob("*.nv")
+        if f.is_file()
     }
     if not repo_files:
         return {"success": False, "error": "NVRAM repository is empty."}

@@ -94,6 +94,8 @@ class VPXParser:
                     if not next_chunk:
                         return b""
                     search_data += next_chunk
+                    if idx + 8 > len(search_data):
+                        return b""
 
                 script_len = struct.unpack("<I", search_data[idx + 4 : idx + 8])[0]
 

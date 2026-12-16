@@ -176,9 +176,12 @@ class GamelistManager:
         found = False
 
         # 1. Rename <game> entries
-        game_matches = self._game_map.get(norm_old, []) + self._game_map.get(
-            norm_new, []
-        )
+        if norm_old == norm_new:
+            game_matches = list(self._game_map.get(norm_old, []))
+        else:
+            game_matches = self._game_map.get(norm_old, []) + self._game_map.get(
+                norm_new, []
+            )
 
         if game_matches:
             # Keep the first match, update it, remove any others to prevent duplicates
@@ -237,9 +240,12 @@ class GamelistManager:
             norm_old_folder = self._normalize_path(old_folder)
             norm_new_folder = self._normalize_path(new_folder)
 
-            folder_matches = self._folder_map.get(
-                norm_old_folder, []
-            ) + self._folder_map.get(norm_new_folder, [])
+            if norm_old_folder == norm_new_folder:
+                folder_matches = list(self._folder_map.get(norm_old_folder, []))
+            else:
+                folder_matches = self._folder_map.get(
+                    norm_old_folder, []
+                ) + self._folder_map.get(norm_new_folder, [])
 
             if folder_matches:
                 first_fol = folder_matches[0]

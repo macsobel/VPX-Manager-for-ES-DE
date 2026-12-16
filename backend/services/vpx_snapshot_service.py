@@ -171,6 +171,17 @@ class VpxSnapshotService:
             return {"success": False, "error": str(e)}
 
     @classmethod
+    def _resolve_snapshot_zip(cls, snapshot_id: str) -> Optional[Path]:
+        """Resolve a VPX snapshot zip path, rejecting path traversal."""
+        if not snapshot_id or Path(snapshot_id).name != snapshot_id or "/" in snapshot_id or "\\" in snapshot_id or ".." in snapshot_id:
+            return None
+        base_dir = cls.SNAPSHOT_DIR.resolve()
+        zip_path = (base_dir / f"{snapshot_id}.zip").resolve()
+        if not zip_path.is_relative_to(base_dir):
+            return None
+        return zip_path
+
+    @classmethod
     async def list_snapshots(cls) -> List[Dict]:
         """List all VPX application snapshots."""
         if not cls.SNAPSHOT_DIR.exists():
@@ -189,7 +200,7 @@ class VpxSnapshotService:
                 logger.warning(f"Failed to read VPX snapshot {f}: {e}")
 
         # Sort by timestamp descending
-        snapshots.sort(key=lambda x: x["timestamp"], reverse=True)
+        snapshots.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
         return snapshots
 
     @classmethod
@@ -197,20 +208,29 @@ class VpxSnapshotService:
         """Restore a VPX snapshot, replacing current app and settings."""
         task_registry.start_task(task_id, total=100, message="Opening archive...")
 
-        zip_path = cls.SNAPSHOT_DIR / f"{snapshot_id}.zip"
-        if not zip_path.exists():
+        zip_path = cls._resolve_snapshot_zip(snapshot_id)
+        if not zip_path or not zip_path.exists():
             task_registry.fail_task(task_id, "Snapshot not found")
             return {"success": False, "error": "Snapshot not found"}
 
         try:
             with zipfile.ZipFile(zip_path, 'r') as zipf:
+                # Validate archive integrity and paths BEFORE deleting current app/settings
+                bad_member = zipf.testzip()
+                if bad_member is not None:
+                    raise zipfile.BadZipFile(f"Corrupt archive member: {bad_member}")
+
                 # Read metadata
                 meta = json.loads(zipf.read("metadata.json").decode())
-                original_app_path = Path(meta["app_path"])
-                original_settings_path = Path(meta["settings_path"])
+                original_app_path = Path(meta["app_path"]).resolve()
+                original_settings_path = Path(meta["settings_path"]).resolve()
                 is_bundle = meta.get("app_is_bundle", False)
 
                 all_files = [n for n in zipf.namelist() if n != "metadata.json"]
+                for name in all_files:
+                    norm_name = name.replace("\\", "/")
+                    if ".." in Path(norm_name).parts or norm_name.startswith("/"):
+                        raise ValueError(f"Unsafe snapshot entry path: {name}")
                 total_files = len(all_files)
 
                 task_registry.update_progress(task_id, 10, "Removing current files...")
@@ -311,8 +331,8 @@ class VpxSnapshotService:
     @classmethod
     async def delete_snapshot(cls, snapshot_id: str) -> Dict:
         """Delete a single VPX snapshot."""
-        zip_path = cls.SNAPSHOT_DIR / f"{snapshot_id}.zip"
-        if zip_path.exists():
+        zip_path = cls._resolve_snapshot_zip(snapshot_id)
+        if zip_path and zip_path.exists():
             try:
                 zip_path.unlink()
                 return {"success": True}

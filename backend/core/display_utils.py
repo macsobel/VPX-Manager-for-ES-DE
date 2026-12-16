@@ -47,7 +47,8 @@ def get_primary_display_rotation() -> str:
                 check=True
             )
             for line in result.stdout.splitlines():
-                if " connected primary " in line or (" connected " in line and width == 0):
+                is_primary = " connected primary " in line
+                if is_primary or (" connected " in line and width == 0):
                     # e.g., "DP-1 connected primary 1920x1080+0+0 ..."
                     parts = line.split()
                     for p in parts:
@@ -57,7 +58,7 @@ def get_primary_display_rotation() -> str:
                             width = int(w_str)
                             height = int(h_str)
                             break
-                    if width != 0:
+                    if is_primary and width != 0:
                         break
         elif platform.system() == "Windows":
             import ctypes

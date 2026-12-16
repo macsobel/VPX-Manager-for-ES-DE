@@ -62,6 +62,24 @@ def _sanitize_folder_name(name: str) -> str:
     return "".join(c for c in name if c not in '<>:"/\\|?*')
 
 
+def _safe_relative_parts(rel_path: str) -> tuple[str, ...]:
+    """Strip root/drive/traversal segments from an uploaded relative path."""
+    cleaned = rel_path.replace("\\", "/")
+    parts = [p for p in Path(cleaned).parts if p not in ("", "/", "\\", ".", "..")]
+    return tuple(parts)
+
+
+def _safe_extract_zip(zf: zipfile.ZipFile, dest: Path) -> None:
+    """Validate all zip members stay within dest (prevent Zip Slip) then extract."""
+    dest_resolved = dest.resolve()
+    for member in zf.infolist():
+        norm_name = member.filename.replace("\\", "/")
+        target = (dest_resolved / norm_name).resolve()
+        if target != dest_resolved and not target.is_relative_to(dest_resolved):
+            raise ValueError(f"Unsafe zip member path: {member.filename}")
+    zf.extractall(dest)
+
+
 def _cleanup_staged(path: Path) -> None:
     """Remove a staged upload file and its temp directory (if we created it)."""
     try:
@@ -186,18 +204,25 @@ async def import_nvram(name: str):
     if not nvram_repo_dir.exists():
         raise HTTPException(status_code=404, detail="NVRAM repository not found")
 
-    # Search recursively for the filename
-    target_file = next(nvram_repo_dir.rglob(name), None)
-    if not target_file or not target_file.is_file():
+    safe_name = Path(name).name
+    if not safe_name or safe_name != name or any(c in safe_name for c in "*?["):
+        raise HTTPException(status_code=400, detail="Invalid NVRAM filename")
+
+    # Search recursively for the exact filename
+    target_file = next(
+        (f for f in nvram_repo_dir.rglob("*") if f.is_file() and f.name == safe_name),
+        None,
+    )
+    if not target_file or not target_file.resolve().is_relative_to(nvram_repo_dir.resolve()):
         raise HTTPException(
-            status_code=404, detail=f"NVRAM {name} not found in repository"
+            status_code=404, detail=f"NVRAM {safe_name} not found in repository"
         )
 
     # pyrefly: ignore [missing-import]
     from fastapi.responses import FileResponse
 
     return FileResponse(
-        target_file, media_type="application/octet-stream", filename=name
+        target_file, media_type="application/octet-stream", filename=safe_name
     )
 
 
@@ -530,13 +555,23 @@ async def import_table(
             nv_list = [f.strip() for f in nvram_files.split(",") if f.strip()]
             nvram_repo_dir = Path(config.support_dir) / "nvrams"
             nvram_dest.mkdir(parents=True, exist_ok=True)
+            repo_index = (
+                {f.name.lower(): f for f in nvram_repo_dir.rglob("*.nv") if f.is_file()}
+                if nvram_repo_dir.exists()
+                else {}
+            )
             for nv in nv_list:
-                source = nvram_repo_dir / nv
-                if source.exists():
-                    target = nvram_dest / nv
+                safe_nv = Path(nv).name
+                if not safe_nv or safe_nv != nv:
+                    continue
+                source = nvram_repo_dir / safe_nv
+                if not source.exists():
+                    source = repo_index.get(safe_nv.lower())
+                if source and source.is_file():
+                    target = nvram_dest / safe_nv
                     shutil.copy2(source, target)
                     results.append(
-                        {"type": "nvram", "file": nv, "destination": str(target)}
+                        {"type": "nvram", "file": safe_nv, "destination": str(target)}
                     )
 
         for file in uploaded_nvram_files:
@@ -820,14 +855,14 @@ async def upload_file_to_table(
             rel_path = unquote(request.headers.get("x-webkit-relative-path", "")) or file.filename
 
             # If the user dropped a folder called "pupvideos", strip it so it doesn't double-nest
-            parts = Path(rel_path).parts
+            parts = _safe_relative_parts(rel_path or filename)
             if len(parts) > 0 and parts[0].lower() == "pupvideos":
                 parts = parts[1:]
 
             if len(parts) > 0:
                 target_dest = dest / Path(*parts)
             else:
-                target_dest = dest / filename
+                target_dest = dest / Path(filename).name
 
             target_dest.parent.mkdir(parents=True, exist_ok=True)
             with open(target_dest, "wb") as f:
@@ -846,22 +881,33 @@ async def upload_file_to_table(
     elif file_type == "flexdmd":
         dest = table_dir
         if ext in [".zip", ".rar", ".7z"]:
-            return await _extract_archive_safely(content, filename, dest, "FlexDMD", wipe=True)
+            res = await _extract_archive_safely(content, filename, dest, "FlexDMD", wipe=True)
+            if res.get("success"):
+                from backend.routers.ini_manager import apply_flexdmd_patch
+                ini_path = (table_dir / table["filename"]).with_suffix(".ini")
+                if ini_path.exists():
+                    apply_flexdmd_patch(ini_path, table_dir, table["filename"])
+            return res
         else:
             from urllib.parse import unquote
             rel_path = unquote(request.headers.get("x-webkit-relative-path", "")) or file.filename
-            parts = Path(rel_path).parts
+            parts = _safe_relative_parts(rel_path or filename)
             if len(parts) > 0 and parts[0] == dest.name:
                 parts = parts[1:]
 
             if len(parts) > 0:
                 target_dest = dest / Path(*parts)
             else:
-                target_dest = dest / filename
+                target_dest = dest / Path(filename).name
 
             target_dest.parent.mkdir(parents=True, exist_ok=True)
             with open(target_dest, "wb") as f:
                 f.write(content)
+
+            from backend.routers.ini_manager import apply_flexdmd_patch
+            ini_path = (table_dir / table["filename"]).with_suffix(".ini")
+            if ini_path.exists():
+                apply_flexdmd_patch(ini_path, table_dir, table["filename"])
 
             return {
                 "success": True,
@@ -875,7 +921,7 @@ async def upload_file_to_table(
         if ext == ".zip":
             return await _extract_archive_safely(content, filename, dest, "Music", wipe=True)
         else:
-            target = dest / filename
+            target = dest / Path(filename).name
             target.parent.mkdir(parents=True, exist_ok=True)
 
     elif file_type == "altsound":
@@ -885,11 +931,11 @@ async def upload_file_to_table(
         else:
             from urllib.parse import unquote
             rel_path = unquote(request.headers.get("x-webkit-relative-path", "")) or filename
-            parts = Path(rel_path).parts
+            parts = _safe_relative_parts(rel_path or filename)
             if len(parts) > 0 and parts[0] == dest.name:
                 parts = parts[1:]
             
-            target = dest / Path(*parts) if len(parts) > 0 else dest / filename
+            target = dest / Path(*parts) if len(parts) > 0 else dest / Path(filename).name
             target.parent.mkdir(parents=True, exist_ok=True)
 
     elif file_type == "altcolor":
@@ -899,7 +945,7 @@ async def upload_file_to_table(
         else:
             from urllib.parse import unquote
             rel_path = unquote(request.headers.get("x-webkit-relative-path", "")) or filename
-            parts = Path(rel_path).parts
+            parts = _safe_relative_parts(rel_path or filename)
             
             # If the folder name was included in the path, try to handle it.
             # But for AltColor, we often WANT the folder name (the ROM name).
@@ -908,8 +954,9 @@ async def upload_file_to_table(
                 target = dest / Path(*parts)
             else:
                 # Single file upload via Choose File - wrap in stem folder for Serum compatibility
-                rom_name = Path(filename).stem
-                target = dest / rom_name / filename
+                safe_name = Path(filename).name
+                rom_name = Path(safe_name).stem
+                target = dest / rom_name / safe_name
                 
             target.parent.mkdir(parents=True, exist_ok=True)
 
@@ -942,8 +989,20 @@ async def upload_file_to_table(
         media_base = media_name_map.get(file_type, file_type.replace("media_", ""))
         target = table_dir / "medias" / f"{media_base}{ext}"
         target.parent.mkdir(parents=True, exist_ok=True)
-        # Delete existing media of same base name (any extension)
+        # Delete existing media of same base name and compatible media category
+        # (media_playfield and media_table_video share base name "table"!).
+        video_exts = {".mp4", ".webm", ".avi", ".mkv", ".mov"}
+        audio_exts = {".mp3", ".ogg", ".wav"}
         for old in target.parent.glob(f"{media_base}.*"):
+            if not old.is_file():
+                continue
+            old_ext = old.suffix.lower()
+            if file_type == "media_table_video" and old_ext not in video_exts:
+                continue
+            if file_type == "media_playfield" and old_ext in video_exts:
+                continue
+            if file_type == "media_audio" and old_ext not in audio_exts:
+                continue
             old.unlink()
     else:
         return {"success": False, "error": f"Unknown file type: {file_type}"}
@@ -1076,7 +1135,56 @@ async def _process_slot_media(
 async def _extract_archive_safely(
     content: bytes, filename: str, dest: Path, label: str, wipe: bool = False
 ) -> dict:
-    """Extract a zip, 7z, or rar file to the destination, optional wiping first."""
+    """Extract a zip, 7z, or rar file to the destination, optionally wiping first."""
+    suffix = Path(filename).suffix.lower()
+    type_key = label.lower().replace(" ", "_")
+
+    # Validate format and archive availability BEFORE any destructive wipe
+    if suffix == ".zip":
+        try:
+            with zipfile.ZipFile(io.BytesIO(content), "r") as zf:
+                dest_resolved = dest.resolve()
+                for member in zf.infolist():
+                    norm_name = member.filename.replace("\\", "/")
+                    target = (dest_resolved / norm_name).resolve()
+                    if target != dest_resolved and not target.is_relative_to(dest_resolved):
+                        return {
+                            "success": False,
+                            "type": type_key,
+                            "status": "error",
+                            "error": f"Unsafe archive entry path: {member.filename}",
+                        }
+        except zipfile.BadZipFile as e:
+            return {
+                "success": False,
+                "type": type_key,
+                "status": "error",
+                "error": f"{label} extraction failed: {e}",
+            }
+    elif suffix == ".7z":
+        if not py7zr:
+            return {
+                "success": False,
+                "type": type_key,
+                "status": "error",
+                "error": "7z support not installed (py7zr missing)",
+            }
+    elif suffix == ".rar":
+        if not patoolib:
+            return {
+                "success": False,
+                "type": type_key,
+                "status": "error",
+                "error": f"RAR support missing (patoolib or unrar binary needed for {label})",
+            }
+    else:
+        return {
+            "success": False,
+            "type": type_key,
+            "status": "error",
+            "error": f"Unsupported archive format: {suffix}",
+        }
+
     if wipe and dest.exists():
         # SAFETY: Never wipe the root table directory!
         # Only wipe if it's a recognized subfolder or if it's not the table root itself.
@@ -1090,45 +1198,23 @@ async def _extract_archive_safely(
             logger.warning(f"VPIN-MANAGER: Skipping wipe for {label} at {dest} because it appears to be a root-level directory.")
 
     dest.mkdir(parents=True, exist_ok=True)
-    suffix = Path(filename).suffix.lower()
 
     try:
         if suffix == ".zip":
             with zipfile.ZipFile(io.BytesIO(content), "r") as zf:
-                zf.extractall(dest)
+                _safe_extract_zip(zf, dest)
         elif suffix == ".7z":
-            if py7zr:
-                with py7zr.SevenZipFile(io.BytesIO(content), mode="r") as sz:
-                    sz.extractall(dest)
-            else:
-                return {
-                    "type": label.lower().replace(" ", "_"),
-                    "status": "error",
-                    "error": "7z support not installed (py7zr missing)",
-                }
+            with py7zr.SevenZipFile(io.BytesIO(content), mode="r") as sz:
+                sz.extractall(dest)
         elif suffix == ".rar":
-            # patool is the most robust way to handle RAR if binaries exist
-            if patoolib:
-                with tempfile.NamedTemporaryFile(delete=False, suffix=".rar") as tmp:
-                    tmp.write(content)
-                    tmp_path = tmp.name
-                try:
-                    patoolib.extract_archive(tmp_path, outdir=str(dest), verbosity=-1)
-                finally:
-                    if os.path.exists(tmp_path):
-                        os.unlink(tmp_path)
-            else:
-                return {
-                    "type": label.lower().replace(" ", "_"),
-                    "status": "error",
-                    "error": f"RAR support missing (patoolib or unrar binary needed for {label})",
-                }
-        else:
-            return {
-                "type": label.lower().replace(" ", "_"),
-                "status": "error",
-                "error": f"Unsupported archive format: {suffix}",
-            }
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".rar") as tmp:
+                tmp.write(content)
+                tmp_path = tmp.name
+            try:
+                patoolib.extract_archive(tmp_path, outdir=str(dest), verbosity=-1)
+            finally:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
 
         # Cleanup __MACOSX junk if it exists
         macosx_junk = dest / "__MACOSX"
@@ -1159,14 +1245,16 @@ async def _extract_archive_safely(
                 shutil.rmtree(inner_dir)
 
         return {
-            "type": label.lower().replace(" ", "_"),
+            "success": True,
+            "type": type_key,
             "status": "extracted",
             "destination": str(dest),
         }
     except Exception as e:
         logger.error(f"{label} extraction failed: {e}")
         return {
-            "type": label.lower().replace(" ", "_"),
+            "success": False,
+            "type": type_key,
             "status": "error",
             "error": f"{label} extraction failed: {str(e)}",
         }

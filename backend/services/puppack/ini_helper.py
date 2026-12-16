@@ -22,18 +22,26 @@ def update_puppack_ini_config(ini_path: Path, config_updates: dict) -> bool:
     new_lines = []
 
     # Get keys we are updating
-    keys_to_update = [k.lower() for k in config_updates.keys()]
+    keys_to_update = {k.lower() for k in config_updates.keys()}
 
-    # First pass: strip old values from ANY section
+    # First pass: strip old values ONLY inside [Plugin.PUP] so other
+    # sections (e.g. [Plugin.PinMAME] Enable = 1) are never clobbered.
+    in_plugin_pup = False
     for line in lines:
         stripped = line.strip().lower()
-        is_key = False
-        for key in keys_to_update:
-            if stripped.startswith(key + "=") or stripped.startswith(key + " ="):
-                is_key = True
-                break
-        if not is_key:
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_plugin_pup = (stripped == "[plugin.pup]")
             new_lines.append(line)
+            continue
+        if in_plugin_pup:
+            is_key = False
+            for key in keys_to_update:
+                if stripped.startswith(key + "=") or stripped.startswith(key + " ="):
+                    is_key = True
+                    break
+            if is_key:
+                continue
+        new_lines.append(line)
 
     # Find [Plugin.PUP] section
     section_idx = -1
@@ -162,11 +170,11 @@ def ensure_plugin_pup_section(ini_path: Path) -> bool:
         if section_end == -1:
             section_end = len(lines)
 
-        # Remove old Enable/PUPFolder lines within the section
+        # Remove old Enable lines within the section
         new_section_lines = []
         for i in range(section_start + 1, section_end):
             key = lines[i].strip().lower().split("=")[0].strip() if "=" in lines[i] else ""
-            if key not in ("enable"):
+            if key != "enable":
                 new_section_lines.append(lines[i])
 
         # Rebuild: everything before section, section header, new values, remaining section lines, rest of file

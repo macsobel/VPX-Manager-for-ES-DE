@@ -128,7 +128,7 @@ class ESDESyncService:
                         table = await db.get_table_by_path(path)
                         if table:
                             await db.add_table_to_collection(collection_id, table["id"])
-                            logger.info(f"Added '{table['name']}' to collection '{name}' via ES-DE sync")
+                            logger.info(f"Added '{table.get('display_name', table.get('filename'))}' to collection '{name}' via ES-DE sync")
 
                 # Remove tables NOT in CFG (True bi-directional sync)
                 # If we want VPX Manager to be the master, we might skip this.
@@ -136,7 +136,7 @@ class ESDESyncService:
                 for t in db_tables:
                     if t.get("vpx_path") not in paths_in_cfg:
                         await db.remove_table_from_collection(collection_id, t["id"])
-                        logger.info(f"Removed '{t['name']}' from collection '{name}' via ES-DE sync")
+                        logger.info(f"Removed '{t.get('display_name', t.get('filename'))}' from collection '{name}' via ES-DE sync")
 
         except Exception as e:
             logger.error(f"Failed to import collections from ES-DE: {e}")

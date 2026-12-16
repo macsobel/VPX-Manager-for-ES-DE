@@ -300,6 +300,9 @@ async def save_vbs_editor(table_id: int, req: EditorSaveRequest):
     try:
         with open(vbs_sidecar, "w", encoding="utf-8") as f:
             f.write(req.vbs_content)
+        new_hash = vbs_manager.calculate_vbs_hash(vbs_sidecar)
+        if new_hash:
+            await db.upsert_table({"id": table_id, "vbs_hash": new_hash})
         return {"success": True, "message": "VBS file saved successfully"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save VBS file: {e}")
