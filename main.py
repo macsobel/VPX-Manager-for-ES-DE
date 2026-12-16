@@ -12,7 +12,7 @@ from fastapi import FastAPI
 # pyrefly: ignore [missing-import]
 from fastapi.staticfiles import StaticFiles
 # pyrefly: ignore [missing-import]
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 import os
 import sys
 from pathlib import Path
@@ -301,9 +301,9 @@ async def serve_index():
 @app.get("/{path:path}")
 async def catch_all(path: str):
     """SPA catch-all — serve the index for any non-API route."""
-    # Don't catch API routes
+    # Don't catch API routes — unknown API paths are a real 404
     if path.startswith("api/"):
-        return {"error": "Not found"}
+        return JSONResponse(status_code=404, content={"error": "Not found"})
     # Try to serve static file first
     try:
         static_path = (FRONTEND_DIR / path).resolve()

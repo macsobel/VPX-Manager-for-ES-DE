@@ -834,13 +834,6 @@ async def upload_file_to_table(
         target = table_dir / f"{base_name}{ext}"
         await db.upsert_table({"filename": table["filename"], "has_b2s": 1})
 
-    elif file_type == "rom":
-        target = table_dir / "pinmame" / "roms" / filename
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if target.exists():
-            target.unlink()
-        await db.upsert_table({"filename": table["filename"], "has_rom": 1})
-
     elif file_type == "puppack":
         dest = table_dir / "pupvideos"
         if ext in [".zip", ".rar", ".7z"]:

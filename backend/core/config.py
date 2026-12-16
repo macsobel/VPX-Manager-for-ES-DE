@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 # pyrefly: ignore [missing-import]
-from pydantic import BaseModel, validator
+from pydantic import BaseModel, ConfigDict, field_validator
 # pyrefly: ignore [missing-import]
 from dotenv import load_dotenv
 
@@ -174,6 +174,11 @@ migrate_legacy_data()
 
 
 class AppConfig(BaseModel):
+    # validate_default preserves the Pydantic V1 `always=True` behavior of
+    # expand_paths: "~" defaults below must be expanded even when the user
+    # never sets the field.
+    model_config = ConfigDict(validate_default=True)
+
     tables_dir: str = "~/ROMs/vpinball"
     # Master Orientation Setting
     master_orientation: str = ""  # Empty for auto-detect, or "0", "90", "180", "270"
@@ -247,15 +252,15 @@ class AppConfig(BaseModel):
         ],
     }
 
-    @validator(
+    @field_validator(
         "tables_dir",
         "vpx_standalone_app_path",
         "esde_app_path",
         "esde_media_dir",
         "esde_gamelists_dir",
-        pre=True,
-        always=True,
+        mode="before",
     )
+    @classmethod
     def expand_paths(cls, v):
         if isinstance(v, str) and v.startswith("~"):
             return str(Path(v).expanduser())

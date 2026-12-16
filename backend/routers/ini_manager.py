@@ -18,6 +18,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/ini-manager", tags=["ini-manager"])
 
 
+def _default_ini_content() -> str:
+    """Content for a newly generated table INI: [Player] Smart Auto-Fit defaults."""
+    rot = get_effective_rotation(config.master_orientation)
+    return f"[Player]\nRotation = {rot}\nCabinetAutofitMode = 1\nCabinetAutofitPos = 0.1\n"
+
+
 async def _run_bulk_generate(tables: list):
     """Background task to generate missing INI files."""
     completed = 0
@@ -43,7 +49,7 @@ async def _run_bulk_generate(tables: list):
 
                 if not ini_path.exists():
                     with open(ini_path, "w", encoding="utf-8") as f:
-                        f.write("")
+                        f.write(_default_ini_content())
 
                 completed += 1
             except Exception as e:
@@ -270,7 +276,26 @@ def apply_flexdmd_patch(ini_path: Path, table_dir: Path, vpx_filename: str) -> N
         return
 
     saved_displays = getattr(config, "displays", [])
-    dmd_display = next((d for d in saved_displays if d.get("role") == "DMD"), None)
+    # Prefer an exact DMD display, falling back to combined roles that
+    # contain DMD (e.g. "DMD_FullDMD") — the same selection rule as
+    # backend.services.vpmu_setup.find_dmd_display.
+    dmd_display = next(
+        (
+            d
+            for d in saved_displays
+            if isinstance(d, dict) and (d.get("role") or "").strip().upper() == "DMD"
+        ),
+        None,
+    )
+    if dmd_display is None:
+        dmd_display = next(
+            (
+                d
+                for d in saved_displays
+                if isinstance(d, dict) and "DMD" in (d.get("role") or "").strip().upper()
+            ),
+            None,
+        )
 
     if not dmd_display:
         return
@@ -349,9 +374,8 @@ async def generate_ini(table_id: int):
         return {"success": True, "message": "INI file already exists."}
 
     try:
-        # Generate an empty INI file with just the auto-fit parameters
-        rot = get_effective_rotation(config.master_orientation)
-        content = f"[Player]\nRotation = {rot}\nCabinetAutofitMode = 1\nCabinetAutofitPos = 0.1\n"
+        # Generate an INI file with just the auto-fit parameters
+        content = _default_ini_content()
         with open(ini_path, "w", encoding="utf-8") as f:
             f.write(content)
         return {"success": True}
