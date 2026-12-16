@@ -1309,7 +1309,7 @@ const UploadPage = {
                 ${readiness && readiness.ini_pending ? `<div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.35rem;">VPMU will be switched on the next time Visual Pinball X is closed.</div>` : ''}
                 <input type="file" id="${inputId}" accept=".tar.gz,.tgz" style="display: none;">
                 <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 0.5rem; text-align: center;">
-                    Stern Spike emulation by <a href="https://github.com/VPMUnleashed/vpmu" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">VPMU © VPMUnleashed</a> (GPLv3+)
+                    Emulation by <a href="https://github.com/VPMUnleashed/vpmu" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">VPMU © VPMUnleashed</a> (GPLv3+)
                 </div>
             </div>
         `;

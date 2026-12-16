@@ -254,7 +254,7 @@ const ToolsPage = {
                                 <div id="sets-db-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
                             </div>
                             <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1rem; text-align: center;">
-                                Stern Spike emulation by <a href="https://github.com/VPMUnleashed/vpmu" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">VPMU © VPMUnleashed</a> (GPLv3+)
+                                Emulation by <a href="https://github.com/VPMUnleashed/vpmu" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">VPMU © VPMUnleashed</a> (GPLv3+)
                             </div>
                         </div>
                     </div>

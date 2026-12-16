@@ -1235,7 +1235,7 @@ const TablesPage = {
                 ${readiness && (readiness.ini_pending || readiness.scoreview_pending) ? `<div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.35rem;">VPMU and ScoreView settings will be applied the next time Visual Pinball X is closed.</div>` : ''}
                 <input type="file" id="vpmu-file-card" accept=".tar.gz,.tgz" style="display: none;">
                 <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 0.5rem; text-align: center;">
-                    Stern Spike emulation by <a href="https://github.com/VPMUnleashed/vpmu" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">VPMU © VPMUnleashed</a> (GPLv3+)
+                    Emulation by <a href="https://github.com/VPMUnleashed/vpmu" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">VPMU © VPMUnleashed</a> (GPLv3+)
                 </div>
             </div>
         `;
