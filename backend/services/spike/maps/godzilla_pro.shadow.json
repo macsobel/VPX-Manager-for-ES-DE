@@ -1,0 +1,965 @@
+{
+  "_": [
+    "godzilla_pro on 'Nightmare Before Christmas (Original 2024)' v1.02 (Oqqsan, Joe Picasso, iDigStuff,",
+    "Apophis, DarDog; VPUniverse), whose playfield is Stern's Godzilla Pro layout. Stern's Godzilla Pro",
+    "card (1.16.0) plays on the table's art and physics; its own rules, DMD and music stay out of the way.",
+    "Made by gen_godzilla_pro.py; see its header for how things were matched.",
+    "The Pro has no VUK, building lift or shield motor; the table has none either. Its 2 shield standups",
+    "are the Pro's SHIELD TARGET LEFT/RIGHT, its right spinner the Pro's RIGHT SPINNER."
+  ],
+  "title": "godzilla_pro",
+  "vpmu": {"set": "godzilla_116"},
+  "model": "Pro",
+  "preferred": true,
+  "detect": [
+    "NIGHTMARE BEFORE CHRISTMAS 2024",
+    "nightmarebc"
+  ],
+  "output": "Nightmare Before Christmas(2024) v1.02 (PAD).vpx",
+  "table": {
+    "name": "Nightmare Before Christmas (Original 2024) v1.02",
+    "by": "Oqqsan, Joe Picasso, iDigStuff, Apophis, DarDog",
+    "where": "VPUniverse",
+    "script_version": {
+      "constant": "myVersion",
+      "values": [
+        "4.00"
+      ]
+    }
+  },
+  "solenoid_max": 68,
+  "game_on": {
+    "_": "ON while the flipper coils' board rules are armed",
+    "number": 40,
+    "coils": [
+      [
+        8,
+        5
+      ],
+      [
+        8,
+        0
+      ]
+    ]
+  },
+  "cabinet": {
+    "start": 1036,
+    "launch": 1034,
+    "launch_key": "RightMagnaSave",
+    "tilt": 1038,
+    "slam": 1045,
+    "left_flipper": 1060,
+    "right_flipper": 1059,
+    "up_left_flipper": 1061,
+    "coin": 1039,
+    "coin_door_interlock": 1033
+  },
+  "keys_skip_orig": [
+    "StartGameKey",
+    "AddCreditKey",
+    "AddCreditKey2",
+    "RightMagnaSave"
+  ],
+  "flippers": {
+    "_": "the machine's flipper coils -> these subs (extra_vbs)",
+    "sLLFlipper": "PadLFlip",
+    "sLRFlipper": "PadRFlip",
+    "sULFlipper": "PadULFlip"
+  },
+  "switches": {
+    "_": "object -> Spike 2 switch id (switch_list.txt); event hit (pulse), hold (Hit/UnHit), spin, slingshot",
+    "Trigger001": {
+      "id": 55,
+      "event": "hold",
+      "name": "LEFT OUTLANE - left outlane rollover"
+    },
+    "Trigger002": {
+      "id": 56,
+      "event": "hold",
+      "name": "LEFT RETURN LANE - left inlane rollover"
+    },
+    "Trigger003": {
+      "id": 57,
+      "event": "hold",
+      "name": "RIGHT RETURN LANE - right inlane rollover"
+    },
+    "Trigger004": {
+      "id": 58,
+      "event": "hold",
+      "name": "RIGHT OUTLANE - right outlane rollover"
+    },
+    "LeftSlingShot": {
+      "id": 64,
+      "event": "slingshot",
+      "name": "LEFT SLINGSHOT - left sling"
+    },
+    "RightSlingShot": {
+      "id": 63,
+      "event": "slingshot",
+      "name": "RIGHT SLINGSHOT - right sling"
+    },
+    "Bumper1": {
+      "id": 49,
+      "event": "hit",
+      "name": "POP BUMPER - the one pop"
+    },
+    "Gate001": {
+      "id": 46,
+      "event": "hit",
+      "name": "SKILL SHOT - upper-left gate; the table's own super skill shot"
+    },
+    "Spinner003": {
+      "id": 47,
+      "event": "spin",
+      "name": "LEFT SPINNER - left spinner"
+    },
+    "Spinner002": {
+      "id": 83,
+      "event": "spin",
+      "name": "TOP SPINNER - top (centre) spinner"
+    },
+    "Spinner001": {
+      "id": 84,
+      "event": "spin",
+      "name": "RIGHT SPINNER - right spinner, in front of the shield targets"
+    },
+    "Target001": {
+      "id": 48,
+      "event": "hit",
+      "name": "MASER TARGET - left standup"
+    },
+    "Target004": {
+      "id": 78,
+      "event": "hit",
+      "name": "PWRLINE LEFT TGT - powerline left"
+    },
+    "Target005": {
+      "id": 79,
+      "event": "hit",
+      "name": "PWRLINE CENTER TGT - powerline centre"
+    },
+    "Target006": {
+      "id": 80,
+      "event": "hit",
+      "name": "PWRLINE RIGHT TGT - powerline right"
+    },
+    "Target003": {
+      "id": 85,
+      "event": "hit",
+      "name": "SHIELD TARGET LEFT - the upper of the two shield standups"
+    },
+    "Target002": {
+      "id": 86,
+      "event": "hit",
+      "name": "SHIELD TARGET RIGHT - the lower of the two shield standups"
+    },
+    "Target007": {
+      "id": 76,
+      "event": "hit",
+      "name": "GODZILLA TARGET - the captive ball's target: the table's 'captiveball' (GUESS: the Pro's Godzilla target, by use)"
+    },
+    "Trigger016": {
+      "id": 73,
+      "event": "hit",
+      "name": "L RAMP MADE OPTO - left ramp end (the table's pupevent 903)"
+    },
+    "Trigger015": {
+      "id": 81,
+      "event": "hit",
+      "name": "R RAMP MADE OPTO - right ramp end (the table's 'rightramp')"
+    },
+    "Trigger009": {
+      "id": 82,
+      "event": "hit",
+      "name": "BIG LOOP ENTER - top right orbit"
+    },
+    "Trigger008": {
+      "id": 74,
+      "event": "hit",
+      "name": "BIG LOOP EXIT - top left orbit"
+    },
+    "Trigger017": {
+      "id": 77,
+      "event": "hit",
+      "name": "BUILDING HIT OPTO - the house shot (the table's Shakehousefront; GUESS by use)"
+    },
+    "Trigger007": {
+      "id": 75,
+      "event": "hit",
+      "name": "BUILDING EXIT - the left inner loop below the house"
+    },
+    "Trigger005": {
+      "id": 50,
+      "event": "hold",
+      "name": "MECHA EXIT TOP - right lane by the scoop (GUESS by place)"
+    },
+    "Trigger006": {
+      "id": 51,
+      "event": "hold",
+      "name": "MECHA EXIT BOTTOM - right lane above the pop (GUESS by place)"
+    }
+  },
+  "plunger": {
+    "lane_trigger": "swPlungerRest",
+    "lane_switch": 62,
+    "autoplunge": "plungerIM"
+  },
+  "trough": {
+    "release": "BallRelease",
+    "drain": "Drain",
+    "switches": [
+      71,
+      70,
+      69,
+      68,
+      67,
+      66,
+      72
+    ],
+    "balls": 6,
+    "kick": [
+      90,
+      4
+    ]
+  },
+  "saucers": {
+    "_": "kicker -> the switch it holds and how the coil kicks it out (the table's own kick)",
+    "scoop": {
+      "switch": 53,
+      "dir": 235,
+      "power": 22,
+      "kickz": 1,
+      "name": "RIGHT SCOOP"
+    }
+  },
+  "solenoids": {
+    "_": "Spike 2 coil [node, index] -> the small number the table sees (core.vbs's arrays stop at 68)",
+    "1": {
+      "coil": [
+        8,
+        1
+      ],
+      "name": "TROUGH",
+      "callback": "bsTrough.SolOut"
+    },
+    "2": {
+      "coil": [
+        8,
+        4
+      ],
+      "name": "AUTO PLUNGER",
+      "callback": "PadAutoPlunge"
+    },
+    "3": {
+      "coil": [
+        8,
+        8
+      ],
+      "name": "RIGHT SCOOP",
+      "callback": "bsscoop.SolOut"
+    },
+    "4": {
+      "coil": [
+        9,
+        6
+      ],
+      "name": "GODZILLA MAGNET",
+      "callback": "PadMagnet"
+    },
+    "9": {
+      "coil": [
+        8,
+        7
+      ],
+      "name": "POP BUMPER",
+      "callback": null
+    },
+    "10": {
+      "coil": [
+        8,
+        2
+      ],
+      "name": "RIGHT SLINGSHOT",
+      "callback": null
+    },
+    "11": {
+      "coil": [
+        8,
+        3
+      ],
+      "name": "LEFT SLINGSHOT",
+      "callback": null
+    },
+    "46": {
+      "coil": [
+        8,
+        0
+      ],
+      "name": "RIGHT FLIPPER",
+      "callback": null
+    },
+    "48": {
+      "coil": [
+        8,
+        5
+      ],
+      "name": "LEFT FLIPPER",
+      "callback": null
+    },
+    "36": {
+      "coil": [
+        8,
+        6
+      ],
+      "name": "UP LEFT FLIP",
+      "callback": null
+    }
+  },
+  "neuter": [
+    "BallRelease.CreateSizedBallWithMass",
+    "BallRelease.Kick",
+    "PlungerIM.AutoFire",
+    "scoop.CreateSizedBallWithMass",
+    "scoop.kick",
+    "scoop.Destroyball"
+  ],
+  "quiet_subs": [
+    "DMD_StartSplash"
+  ],
+  "orig_hits": false,
+  "orig_keep": [
+    "LeftSlingShot",
+    "RightSlingShot",
+    "Bumper1"
+  ],
+  "lamps": {
+    "_": "table light -> Spike 2 LEDs [node, index] (an RGB insert's three, R G B); matched by place on the Pro's drawing (all within 60 units); GUESS throughout until seen in play",
+    "PoliceL22": {
+      "leds": [
+        [
+          8,
+          59
+        ]
+      ],
+      "name": "MASER FLASH"
+    },
+    "ScoopTopLight": {
+      "leds": [
+        [
+          8,
+          14
+        ]
+      ],
+      "name": "SCOOP BB-BATTLE"
+    },
+    "WizardCenterLight": {
+      "leds": [
+        [
+          9,
+          15
+        ]
+      ],
+      "name": "PARIS"
+    },
+    "li001": {
+      "leds": [
+        [
+          8,
+          7
+        ]
+      ],
+      "name": "LEFT OUTLANE"
+    },
+    "li002": {
+      "leds": [
+        [
+          8,
+          6
+        ]
+      ],
+      "name": "LEFT RETURN LANE"
+    },
+    "li003": {
+      "leds": [
+        [
+          8,
+          4
+        ]
+      ],
+      "name": "RIGHT RETURN LANE"
+    },
+    "li004": {
+      "leds": [
+        [
+          8,
+          5
+        ]
+      ],
+      "name": "RIGHT OUTLANE"
+    },
+    "li005": {
+      "leds": [
+        [
+          8,
+          54
+        ]
+      ],
+      "name": "ADV RAMPAGE"
+    },
+    "li006": {
+      "leds": [
+        [
+          8,
+          48
+        ]
+      ],
+      "name": "MASER FIRE FLASH"
+    },
+    "li010": {
+      "leds": [
+        [
+          8,
+          47
+        ]
+      ],
+      "name": "ANGUIRUS"
+    },
+    "li011": {
+      "leds": [
+        [
+          8,
+          27
+        ]
+      ],
+      "name": "MOTHRA"
+    },
+    "li012": {
+      "leds": [
+        [
+          8,
+          28
+        ],
+        [
+          8,
+          29
+        ],
+        [
+          8,
+          30
+        ]
+      ],
+      "name": "TOP SAUCER",
+      "rgb": true
+    },
+    "li013": {
+      "leds": [
+        [
+          8,
+          60
+        ]
+      ],
+      "name": "BUILDING SPOT"
+    },
+    "li014": {
+      "leds": [
+        [
+          9,
+          48
+        ],
+        [
+          9,
+          49
+        ],
+        [
+          9,
+          50
+        ]
+      ],
+      "name": "LEFT RAMP",
+      "rgb": true
+    },
+    "li015": {
+      "leds": [
+        [
+          9,
+          44
+        ]
+      ],
+      "name": "MAGNA GRAB"
+    },
+    "li016": {
+      "leds": [
+        [
+          9,
+          67
+        ],
+        [
+          9,
+          68
+        ],
+        [
+          9,
+          69
+        ]
+      ],
+      "name": "TOP SPINNER",
+      "rgb": true
+    },
+    "li017": {
+      "leds": [
+        [
+          9,
+          17
+        ],
+        [
+          9,
+          18
+        ],
+        [
+          9,
+          19
+        ]
+      ],
+      "name": "RIGHT RAMP",
+      "rgb": true
+    },
+    "li019": {
+      "leds": [
+        [
+          9,
+          84
+        ],
+        [
+          9,
+          85
+        ]
+      ],
+      "name": "BUILDING FIRE RIGHT 1",
+      "rgb": true
+    },
+    "li020": {
+      "leds": [
+        [
+          9,
+          82
+        ],
+        [
+          9,
+          83
+        ]
+      ],
+      "name": "BUILDING FIRE RIGHT 2",
+      "rgb": true
+    },
+    "li021": {
+      "leds": [
+        [
+          9,
+          80
+        ],
+        [
+          9,
+          81
+        ]
+      ],
+      "name": "BUILDING FIRE RIGHT 3",
+      "rgb": true
+    },
+    "li023": {
+      "leds": [
+        [
+          8,
+          56
+        ],
+        [
+          8,
+          57
+        ],
+        [
+          8,
+          58
+        ]
+      ],
+      "name": "LEFT SPINNER",
+      "rgb": true
+    },
+    "li026": {
+      "leds": [
+        [
+          9,
+          74
+        ],
+        [
+          9,
+          75
+        ]
+      ],
+      "name": "BUILDING FIRE LEFT 3",
+      "rgb": true
+    },
+    "li028": {
+      "leds": [
+        [
+          9,
+          22
+        ]
+      ],
+      "name": "HEAT RAY L1"
+    },
+    "li031": {
+      "leds": [
+        [
+          8,
+          34
+        ],
+        [
+          8,
+          35
+        ],
+        [
+          8,
+          36
+        ]
+      ],
+      "name": "SHIELD RIGHT",
+      "rgb": true
+    },
+    "li032": {
+      "leds": [
+        [
+          8,
+          63
+        ]
+      ],
+      "name": "MASER READY"
+    },
+    "li033": {
+      "leds": [
+        [
+          9,
+          79
+        ]
+      ],
+      "name": "POWERLINE LEFT"
+    },
+    "li034": {
+      "leds": [
+        [
+          9,
+          70
+        ]
+      ],
+      "name": "POWERLINE CENTER"
+    },
+    "li035": {
+      "leds": [
+        [
+          9,
+          21
+        ]
+      ],
+      "name": "POWERLINE RIGHT"
+    },
+    "li036": {
+      "leds": [
+        [
+          8,
+          31
+        ],
+        [
+          8,
+          32
+        ],
+        [
+          8,
+          33
+        ]
+      ],
+      "name": "SHIELD LEFT",
+      "rgb": true
+    },
+    "li037": {
+      "leds": [
+        [
+          8,
+          37
+        ],
+        [
+          8,
+          38
+        ],
+        [
+          8,
+          39
+        ]
+      ],
+      "name": "SHIELD CENTER",
+      "rgb": true
+    },
+    "li041": {
+      "leds": [
+        [
+          9,
+          76
+        ],
+        [
+          9,
+          77
+        ],
+        [
+          9,
+          78
+        ]
+      ],
+      "name": "BUILDING",
+      "rgb": true
+    },
+    "li042": {
+      "leds": [
+        [
+          9,
+          34
+        ]
+      ],
+      "name": "DESTRUCTION JACKPOT"
+    },
+    "li043": {
+      "leds": [
+        [
+          8,
+          21
+        ]
+      ],
+      "name": "SELECT CITY"
+    },
+    "li044": {
+      "leds": [
+        [
+          9,
+          31
+        ],
+        [
+          9,
+          32
+        ],
+        [
+          9,
+          33
+        ]
+      ],
+      "name": "BIG LOOP",
+      "rgb": true
+    },
+    "li046": {
+      "leds": [
+        [
+          9,
+          40
+        ]
+      ],
+      "name": "TANK 2"
+    },
+    "li047": {
+      "leds": [
+        [
+          9,
+          20
+        ]
+      ],
+      "name": "TANK 5"
+    },
+    "li048": {
+      "leds": [
+        [
+          8,
+          50
+        ]
+      ],
+      "name": "FIGHTER LEFT 2"
+    },
+    "li049": {
+      "leds": [
+        [
+          8,
+          10
+        ]
+      ],
+      "name": "FIGHTER RIGHT 2"
+    },
+    "li050": {
+      "leds": [
+        [
+          8,
+          62
+        ]
+      ],
+      "name": "MASER"
+    },
+    "li051": {
+      "leds": [
+        [
+          8,
+          22
+        ]
+      ],
+      "name": "TANK 6"
+    },
+    "li052": {
+      "leds": [
+        [
+          9,
+          42
+        ]
+      ],
+      "name": "ATTACK BRIDGE"
+    },
+    "li053": {
+      "leds": [
+        [
+          9,
+          66
+        ]
+      ],
+      "name": "TANK 4"
+    },
+    "li062": {
+      "leds": [
+        [
+          8,
+          24
+        ],
+        [
+          8,
+          25
+        ],
+        [
+          8,
+          26
+        ]
+      ],
+      "name": "MECHA LANE",
+      "rgb": true
+    },
+    "li063": {
+      "leds": [
+        [
+          9,
+          47
+        ]
+      ],
+      "name": "SKILL SHOT"
+    },
+    "libumper": {
+      "leds": [
+        [
+          8,
+          42
+        ],
+        [
+          8,
+          43
+        ],
+        [
+          8,
+          44
+        ]
+      ],
+      "name": "POP BUMPER",
+      "rgb": true
+    }
+  },
+  "dark": [
+    "LightShootAgain",
+    "RightRampLight",
+    "T001",
+    "T002",
+    "T003",
+    "T004",
+    "T005",
+    "T006",
+    "li007",
+    "li008",
+    "li009",
+    "li018",
+    "li024",
+    "li025",
+    "li027",
+    "li029",
+    "li030",
+    "li038",
+    "li045",
+    "t007",
+    "t008",
+    "t009",
+    "t010",
+    "t011",
+    "t012",
+    "t013",
+    "t014",
+    "t015",
+    "t016",
+    "t017",
+    "t018",
+    "t019",
+    "t020",
+    "t021",
+    "t022",
+    "t023",
+    "t024"
+  ],
+  "unmapped": {
+    "_": "for the next pass",
+    "inserts_without_a_table_light": [
+      "ADV FIGHTER LEFT",
+      "ADV FIGHTER RIGHT",
+      "ADV TRAIN",
+      "ATTACK MECHA",
+      "BOTTOM SAUCER",
+      "BRIDGE",
+      "BUILDING FIRE LEFT 1",
+      "BUILDING FIRE LEFT 2",
+      "FIGHTER LEFT 1",
+      "FIGHTER LEFT 3",
+      "FIGHTER RIGHT 1",
+      "FIGHTER RIGHT 3",
+      "GLOBE FLASH",
+      "HEAT RAY",
+      "HEAT RAY L2",
+      "HEAT RAY L3",
+      "KAIJU",
+      "KING OF THE MONSTERS WIZ",
+      "LITE DESTRUCTION JACKPOT",
+      "LONDON",
+      "MECHA WIZ",
+      "MONSTER ZERO WIZ",
+      "NY",
+      "PLANET X",
+      "POWER",
+      "RODAN",
+      "SAUCER",
+      "SCOOP BB-GODZILLA PWR UP",
+      "SCOOP BB-SUMMON ALLY",
+      "TAIL WHIP",
+      "TANK 1",
+      "TANK 3",
+      "TANKS",
+      "TESLA STRIKE",
+      "TOKYO",
+      "TOP SPINNER FLASH"
+    ],
+    "virtual_switches": [
+      "GODZILLA MAGNET FIRED VIRTUAL (the card's own)"
+    ]
+  },
+  "extra_vbs": "'---- PAD: Godzilla Pro on Nightmare Before Christmas\n' The flippers are the MACHINE's coils. The table's SolLFlipper/SolRFlipper/SolULFlipper flip only while\n' ITS game has bFlippersEnabled, and that game never starts, so the flag is set first. Each flipper's\n' END-OF-STROKE switch follows its coil (unmapped, the card posts 'Check Switch' alerts).\nSub PadLFlip(e) : bFlippersEnabled = True : SolLFlipper e : Controller.Switch(1054) = CBool(e) : End Sub\nSub PadRFlip(e) : bFlippersEnabled = True : SolRFlipper e : Controller.Switch(1065) = CBool(e) : End Sub\nSub PadULFlip(e) : bFlippersEnabled = True : SolULFlipper e : Controller.Switch(1052) = CBool(e) : End Sub\n' GODZILLA MAGNET: the table's magnet (mMagnet, on the Magnet trigger at the captive ball) follows the coil;\n' off, a held ball is let go the way the table's own ReleaseMagnetBalls does\nSub PadMagnet(e)\n\tIf CBool(e) Then\n\t\tmMagnet.MagnetOn = True\n\tElse\n\t\tReleaseMagnetBalls\n\tEnd If\nEnd Sub\n",
+  "retrofit_timers": {
+    "PinMAMETimer": {
+      "clone": "PulseTimer",
+      "interval_ms": 1
+    },
+    "PadTestTimer": {
+      "clone": "PulseTimer",
+      "interval_ms": 100
+    }
+  }
+}

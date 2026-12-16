@@ -1,0 +1,1 @@
+{"api_prefixes":["/api/tools/vpmu","/api/tools/sets-db","/api/tools/spike"],"bundled":true,"card":"stern-spike-2","description":"Everything this app needs to run Stern Spike 2 tables: the VPMU plugin, and the database of Stern game code it can recognize.","id":"stern-spike-2","min_manager_version":"80","name":"Stern Spike 2","order":80,"platforms":null,"version":"1.0.0"}

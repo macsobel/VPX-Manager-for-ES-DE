@@ -6,6 +6,23 @@ from pathlib import Path
 
 import olefile
 
+# A table only needs a PinMAME ROM when its script actually drives
+# PinMAME: it calls the standard loader (LoadVPM / LoadVPMALT), creates
+# or references the VPinMAME controller, or hands a game name to a
+# controller object (.GameName = ...). A bare GameName/cGameName-style
+# assignment is NOT enough — original tables (e.g. Futurama) keep such
+# variables for their own bookkeeping and run without any ROM.
+_PINMAME_USAGE_RE = re.compile(
+    r"\bLoadVPM(?:ALT)?\b|\bVPinMAME\b|\.GameName\s*=", re.IGNORECASE
+)
+
+# Assignments that name the ROM a PinMAME-driven table needs: a string
+# literal, or a variable that is itself assigned a string literal
+# elsewhere in the script.
+_ROM_ASSIGNMENT_RE = re.compile(
+    r'(?i)\b(?:cGameName|GameName|RomName|ROM)\s*=\s*(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))'
+)
+
 
 class VPXParser:
     """
@@ -185,12 +202,78 @@ class VPXParser:
             return ""
 
     @staticmethod
+    def _strip_vbs_comments(script_text: str) -> str:
+        """Strip VBScript single-quote and REM comments while keeping string literals."""
+        cleaned_lines = []
+        for line in script_text.splitlines():
+            in_str = False
+            cut = len(line)
+            i = 0
+            n = len(line)
+            while i < n:
+                ch = line[i]
+                if ch == '"':
+                    if in_str and i + 1 < n and line[i + 1] == '"':
+                        i += 2
+                        continue
+                    in_str = not in_str
+                elif not in_str and ch == "'":
+                    cut = i
+                    break
+                i += 1
+            code = line[:cut]
+            stripped = code.lstrip()
+            if stripped[:3].lower() == "rem" and (
+                len(stripped) == 3 or stripped[3].isspace()
+            ):
+                code = ""
+            cleaned_lines.append(code)
+        return "\n".join(cleaned_lines)
+
+    @staticmethod
+    def uses_pinmame(script_text: str) -> bool:
+        """True when a table script actually drives PinMAME.
+
+        This is the gate for ROM requirement: a script that never loads
+        PinMAME needs no ROM, whatever GameName-style variables it sets.
+        """
+        if not script_text:
+            return False
+        return bool(_PINMAME_USAGE_RE.search(VPXParser._strip_vbs_comments(script_text)))
+
+    @staticmethod
+    def rom_names_from_script(script_text: str) -> list[str]:
+        """ROM names a script assigns (cGameName/GameName/RomName/ROM).
+
+        Only meaningful for scripts that drive PinMAME — see
+        :meth:`uses_pinmame`. Returns names in script order, deduplicated.
+        """
+        names = []
+        for match in _ROM_ASSIGNMENT_RE.finditer(script_text or ""):
+            if match.group(1):  # Matched a string literal
+                names.append(match.group(1).strip())
+            elif match.group(2):  # Matched a variable
+                var_name = match.group(2)
+                var_pattern = rf'(?i)\b{re.escape(var_name)}\s*=\s*"([^"]+)"'
+                var_match = re.search(var_pattern, script_text)
+                if var_match:
+                    names.append(var_match.group(1).strip())
+        return list(dict.fromkeys(names))
+
+    @staticmethod
     def process_vpx_table(
         vpx_filepath: str | Path, extract_sidecar: bool = True, vps_id: str = None
     ) -> list[str]:
         """
         Extract VBScript from .vpx (OLE container) and detect ROM names.
         Iterates over all streams to find the script, as stream names can vary.
+
+        A ROM is only reported when the table's script actually drives
+        PinMAME (see :meth:`uses_pinmame`): tables that never load
+        PinMAME — originals and other ROM-free tables — report no ROMs,
+        even when a VPS entry lists some for them. When no script could
+        be read at all the table cannot be judged, so VPS-listed ROMs
+        are still reported as before.
         """
         import logging
 
@@ -201,20 +284,7 @@ class VPXParser:
             logger.warning(f"File is not a valid OLE file: {vpx_path}")
             return []
 
-        roms_found = []
-
-        # 1. Start with VPS lookup if ID provided (authoritative source)
-        if vps_id:
-            from backend.services.vps_matcher import vps_matcher
-
-            vps_roms = vps_matcher.get_roms_by_vps_id(vps_id)
-            if vps_roms:
-                logger.info(
-                    f"Using VPS-matched ROMs for table (ID: {vps_id}): {vps_roms}"
-                )
-                roms_found.extend(vps_roms)
-
-        # 2. Extract script data for ROM detection
+        # 1. Extract script data for ROM detection
         script_text = ""
         vbs_sidecar = vpx_path.with_suffix(".vbs")
 
@@ -284,23 +354,40 @@ class VPXParser:
             except Exception as e:
                 logger.error(f"Error reading OLE for ROM detection: {e}")
 
+        # 2. VPS lookup if ID provided. VPS ROMs are only meaningful
+        # for a table whose script drives PinMAME, so they are merged
+        # after the PinMAME gate below, not before it.
+        vps_roms = []
+        if vps_id:
+            from backend.services.vps_matcher import vps_matcher
+
+            vps_roms = vps_matcher.get_roms_by_vps_id(vps_id)
+            if vps_roms:
+                logger.info(
+                    f"Using VPS-matched ROMs for table (ID: {vps_id}): {vps_roms}"
+                )
+
         if not script_text:
+            # No script could be read, so the table's ROM need cannot be
+            # judged from the table itself; fall back to the VPS listing.
             logger.info(f"No usable script data found for ROM detection in {vpx_path}")
-            return list(dict.fromkeys(roms_found))
+            fallback = []
+            seen = set()
+            for r in vps_roms:
+                ver = r.get("version") if isinstance(r, dict) else r
+                if ver and ver not in seen:
+                    fallback.append(r)
+                    seen.add(ver)
+            return fallback
 
-        # Regex patterns for ROM identification
-        assignment_pattern = r'(?i)\b(?:cGameName|GameName|RomName|ROM)\s*=\s*(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))'
+        if not VPXParser.uses_pinmame(script_text):
+            logger.info(
+                f"{vpx_path.name}: script does not drive PinMAME — no ROM required"
+            )
+            return []
 
-        matches = re.finditer(assignment_pattern, script_text)
-        for match in matches:
-            if match.group(1):  # Matched a string literal
-                roms_found.append(match.group(1).strip())
-            elif match.group(2):  # Matched a variable
-                var_name = match.group(2)
-                var_pattern = rf'(?i)\b{re.escape(var_name)}\s*=\s*"([^"]+)"'
-                var_match = re.search(var_pattern, script_text)
-                if var_match:
-                    roms_found.append(var_match.group(1).strip())
+        roms_found = list(vps_roms)
+        roms_found.extend(VPXParser.rom_names_from_script(script_text))
 
         # Deduplicate and finalize
         final_roms = []

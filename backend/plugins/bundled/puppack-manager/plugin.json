@@ -1,0 +1,1 @@
+{"api_prefixes":["/api/puppacks"],"bundled":true,"card":"puppack-manager","description":"Configure screen layouts and options for installed PUP Packs.","id":"puppack-manager","min_manager_version":"80","name":"PUP Pack Manager","order":30,"platforms":null,"version":"1.0.0"}

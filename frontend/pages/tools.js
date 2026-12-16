@@ -4,6 +4,14 @@
 
 const ToolsPage = {
     render() {
+        if (this._vpmuPoll) {
+            clearTimeout(this._vpmuPoll);
+            this._vpmuPoll = null;
+        }
+        if (this._htPoll) {
+            clearTimeout(this._htPoll);
+            this._htPoll = null;
+        }
         const container = document.getElementById('page-container');
         container.innerHTML = `
             <div class="page-header">
@@ -11,9 +19,9 @@ const ToolsPage = {
                 <p class="page-subtitle">Maintenance and tools for your Visual Pinball installation</p>
             </div>
 
-            <div class="settings-grid">
+            <div class="settings-grid" id="tools-grid" style="visibility: hidden;">
                 <!-- VBS Manager Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="vbs-manager">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -42,7 +50,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- INI Manager Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="ini-manager">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -70,7 +78,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- PUP Pack Manager Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="puppack-manager">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
@@ -95,7 +103,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- NVRAM Management Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="nvram">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
@@ -120,7 +128,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- Pac2VNI Converter Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="pac2vni">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
@@ -144,7 +152,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- ES-DE Integration Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="esde-integration">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
@@ -168,7 +176,7 @@ const ToolsPage = {
                 </div>
 
                 <!-- Backglass Companion Card -->
-                <div class="settings-section">
+                <div class="settings-section" data-plugin-card="backglass-companion">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
@@ -189,10 +197,130 @@ const ToolsPage = {
                         </div>
                     </div>
                 </div>
+                <!-- Stern Spike 2 Card (VPMU plugin + Stern game database) -->
+                <div class="settings-section" data-plugin-card="stern-spike-2">
+                    <div class="settings-section-title">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                        </svg>
+                        Stern Spike 2
+                    </div>
+                    <div class="card">
+                        <div class="card-body" id="vpmu-card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                Everything this app needs to run Stern Spike 2 tables: the VPMU plugin, and the database of Stern game code it can recognize.
+                            </p>
+                            <div style="background: var(--bg-surface); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
+                                <div style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.75rem;">VPMU plugin</div>
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                The plugin that lets Visual Pinball X run Stern Spike tables. VPX Manager can check for a newer VPMU release and, with your OK, download and install it from the official project.
+                            </p>
+                            <div id="vpmu-update-status" style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <div id="vpmu-update-progress" style="display: none; margin-bottom: 1rem;">
+                                <div style="height: 6px; background: var(--glass-border); border-radius: 3px; overflow: hidden;">
+                                    <div id="vpmu-update-progress-bar" style="height: 100%; width: 0%; background: var(--accent-blue); transition: width 0.3s;"></div>
+                                </div>
+                                <div id="vpmu-update-progress-text" style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.35rem;"></div>
+                            </div>
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                <button class="btn btn-primary" id="btn-vpmu-update" style="display: none;">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="7 10 12 15 17 10"></polyline>
+                                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                                    </svg>
+                                    <span id="btn-vpmu-update-label">Download and install</span>
+                                </button>
+                                <button class="btn btn-secondary" id="btn-vpmu-rollback" style="display: none;">
+                                    Roll back
+                                </button>
+                            </div>
+                            <div id="vpmu-update-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
+                            <div id="vpmu-drop-zone" style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5; cursor: pointer;">
+                                Offline, or want a specific version? Drop a VPMU package (.tar.gz) here to install it, or choose the file.
+                                <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">Official releases</a>
+                                <input type="file" id="vpmu-file-tools" accept=".tar.gz,.tgz" style="display: none;">
+                            </div>
+                            </div>
+                            <div style="background: var(--bg-surface); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
+                                <div style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.75rem;">Game database</div>
+                                <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                    The list of Stern game code this app can recognize. It updates itself in the background; you can also check right now.
+                                </p>
+                                <div id="sets-db-status" style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin-bottom: 1rem;">
+                                    Checking…
+                                </div>
+                                <button class="btn btn-primary" id="btn-check-sets-db">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <polyline points="23 4 23 10 17 10"></polyline>
+                                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                                    </svg>
+                                    Check now
+                                </button>
+                                <div id="sets-db-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
+                            </div>
+                            <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1rem; text-align: center;">
+                                Emulation by <a href="https://github.com/VPMUnleashed/vpmu" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">VPMU © VPMUnleashed</a> (GPLv3+)
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Head Tracking Card -->
+                <div class="settings-section" data-plugin-card="headtracking">
+                    <div class="settings-section-title">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="3"></circle>
+                            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"></path>
+                        </svg>
+                        Head Tracking
+                    </div>
+                    <div class="card">
+                        <div class="card-body" id="ht-card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                The plugin that gives Visual Pinball X a head-tracked 3D point of view from a webcam or a Kinect. VPX Manager can check for a newer release and, with your OK, download and install it from the official project, and write the VPX settings it needs. Your own Head Tracking settings are never overwritten.
+                            </p>
+                            <div id="ht-update-status" style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <div id="ht-update-progress" style="display: none; margin-bottom: 1rem;">
+                                <div style="height: 6px; background: var(--glass-border); border-radius: 3px; overflow: hidden;">
+                                    <div id="ht-update-progress-bar" style="height: 100%; width: 0%; background: var(--accent-blue); transition: width 0.3s;"></div>
+                                </div>
+                                <div id="ht-update-progress-text" style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.35rem;"></div>
+                            </div>
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                <button class="btn btn-primary" id="btn-ht-update" style="display: none;">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="7 10 12 15 17 10"></polyline>
+                                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                                    </svg>
+                                    <span id="btn-ht-update-label">Download and install</span>
+                                </button>
+                                <button class="btn btn-secondary" id="btn-ht-rollback" style="display: none;">
+                                    Roll back
+                                </button>
+                            </div>
+                            <div id="ht-update-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
+                            <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5;">
+                                Prefer to install by hand? Get the official package from the
+                                <a href="https://github.com/Le-Syl21/headtracking/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">official releases</a>
+                                page.
+                            </div>
+                            <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1rem; text-align: center;">
+                                Head tracking by <a href="https://github.com/Le-Syl21/headtracking" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">headtracking © Le-Syl21</a> (GPLv3+)
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
             </div>
 
             <!-- NVRAM Manager Detail Panel -->
-            <div class="detail-panel" id="nvram-manager-panel">
+            <div class="detail-panel" id="nvram-manager-panel" data-plugin-panel="nvram">
                 <div class="detail-panel-header">
                     <div style="display: flex; align-items: center; gap: 0.75rem;">
                          <div style="width: 32px; height: 32px; background: rgba(16, 185, 129, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--accent-emerald);">
@@ -221,7 +349,7 @@ const ToolsPage = {
             </div>
 
             <!-- Pac2VNI Converter Detail Panel -->
-            <div class="detail-panel" id="pac-converter-panel">
+            <div class="detail-panel" id="pac-converter-panel" data-plugin-panel="pac2vni">
                 <div class="detail-panel-header">
                     <div style="display: flex; align-items: center; gap: 0.75rem;">
                          <div style="width: 32px; height: 32px; background: rgba(249, 115, 22, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #f97316;">
@@ -239,7 +367,7 @@ const ToolsPage = {
             </div>
 
             <!-- Backglass Configuration Panel -->
-            <div class="detail-panel" id="backglass-panel">
+            <div class="detail-panel" id="backglass-panel" data-plugin-panel="backglass-companion">
                 <div class="detail-panel-header">
                     <div style="display: flex; align-items: center; gap: 0.75rem;">
                          <div style="width: 32px; height: 32px; background: rgba(251, 191, 36, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--accent-amber);">
@@ -261,14 +389,203 @@ const ToolsPage = {
                     <button class="btn btn-primary" id="btn-save-backglass">Save Changes</button>
                 </div>
             </div>
+
+            <!-- Available Plugins (populated by loadPlugins) -->
+            <div id="plugins-available-section" style="display: none; margin-top: 2.5rem;">
+                <div class="page-header">
+                    <h2 class="page-title" style="font-size: 1.4rem;">Available Plugins</h2>
+                    <p class="page-subtitle">Tools from the VPX Manager plugin list that aren't installed on this machine</p>
+                </div>
+                <div class="settings-grid" id="plugins-available-grid"></div>
+            </div>
         `;
         this.bindEvents();
-        this.loadPatchStats();
+        // Every card above belongs to a plugin.  loadPlugins() fetches
+        // the effective plugin list, prunes the cards of plugins that
+        // are removed or not visible on this platform, swaps broken
+        // plugins for error cards, fills the Available Plugins
+        // section, and only then starts the per-plugin status loaders.
+        this.loadPlugins();
+    },
+
+    async loadPlugins() {
+        const grid = document.getElementById('tools-grid');
+        let data = null;
+        try {
+            const res = await fetch('/api/plugins');
+            if (res.ok) data = await res.json();
+        } catch (e) {
+            // The plugin list couldn't be loaded: fail open and show
+            // every bundled card, exactly as the page worked before
+            // plugins existed.
+            data = null;
+        }
+        if (grid && !grid.isConnected) return;
+        const byId = Object.create(null);
+        if (data && Array.isArray(data.plugins)) {
+            this._plugins = data.plugins;
+            const cardById = new Map();
+            const panelById = new Map();
+            document.querySelectorAll('[data-plugin-card]').forEach(el => {
+                cardById.set(el.getAttribute('data-plugin-card'), el);
+            });
+            document.querySelectorAll('[data-plugin-panel]').forEach(el => {
+                panelById.set(el.getAttribute('data-plugin-panel'), el);
+            });
+            for (const p of data.plugins) {
+                byId[p.id] = p;
+                const card = cardById.get(p.id) || null;
+                if (p.state === 'error') {
+                    const errorCard = this._pluginErrorCard(p);
+                    if (card) card.replaceWith(errorCard);
+                    else if (grid) grid.appendChild(errorCard);
+                    continue;
+                }
+                if (!p.platform_visible || !p.installed) {
+                    if (card) card.remove();
+                    const panel = panelById.get(p.id) || null;
+                    if (panel) panel.remove();
+                } else if (card) {
+                    this._appendPluginRemoveButton(card, p);
+                }
+            }
+            // The PinOne card is built lazily by its status loader;
+            // if the plugin is removed (or not for this platform),
+            // make sure no built card lingers.
+            const pinone = byId['pinone-sdl'];
+            if (pinone && pinone.state !== 'error' && (!pinone.installed || !pinone.platform_visible)) {
+                const built = document.getElementById('pinone-sdl-card');
+                if (built) built.remove();
+            }
+            this._renderAvailablePlugins(data.plugins);
+        }
+        if (grid) grid.style.visibility = '';
+        // Status loaders run only for installed, visible plugins
+        // (or for all of them when the plugin list failed to load).
+        const active = (id) => !data || (!!byId[id] && byId[id].installed && byId[id].platform_visible !== false);
+        if (active('stern-spike-2')) {
+            this.loadSetsDbStatus();
+            this.loadVpmuStatus();
+        }
+        if (active('pinone-sdl')) {
+            this.loadPinoneSdlStatus();
+        }
+        if (active('headtracking')) {
+            this.loadHeadTrackingStatus();
+        }
+        // NOTE: ToolsPage.loadPatchStats was called here historically
+        // but no such method exists (the VBS page has its own); the
+        // guarded call keeps that from throwing and skipping the
+        // deep-link handling below.
+        if (this.loadPatchStats) this.loadPatchStats();
         // Arriving from a .pac upload prompt? Open the converter straight away.
-        if (sessionStorage.getItem('vpx_open_tool') === 'pac2vni') {
+        if (active('pac2vni') && sessionStorage.getItem('vpx_open_tool') === 'pac2vni') {
             sessionStorage.removeItem('vpx_open_tool');
             this.openPacConverter();
         }
+    },
+
+    _appendPluginRemoveButton(card, plugin) {
+        const body = card.querySelector('.card-body');
+        if (!body || body.querySelector('[data-remove-plugin]')) return;
+        const footer = document.createElement('div');
+        footer.style.cssText = 'margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--glass-border); display: flex; justify-content: flex-end;';
+        const btn = document.createElement('button');
+        btn.className = 'btn btn-secondary';
+        btn.style.cssText = 'font-size: 0.82rem; padding: 0.35rem 0.75rem;';
+        btn.textContent = 'Remove plugin';
+        btn.setAttribute('data-remove-plugin', plugin.id);
+        btn.onclick = () => this.removePlugin(plugin.id);
+        footer.appendChild(btn);
+        body.appendChild(footer);
+    },
+
+    _pluginErrorCard(p) {
+        const esc = (s) => this._pacEsc(s == null ? '' : String(s));
+        const wrap = document.createElement('div');
+        wrap.innerHTML = `
+                <div class="settings-section">
+                    <div class="settings-section-title">${esc(p.name || p.id)}</div>
+                    <div class="card">
+                        <div class="card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 0; line-height: 1.5; font-size: 0.9rem;">
+                                This plugin couldn't be loaded${p.error ? `: ${esc(p.error)}` : '.'} The rest of the Tools page is unaffected.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+        `;
+        return wrap.firstElementChild;
+    },
+
+    _renderAvailablePlugins(plugins) {
+        const section = document.getElementById('plugins-available-section');
+        const grid = document.getElementById('plugins-available-grid');
+        if (!section || !grid) return;
+        const esc = (s) => this._pacEsc(s == null ? '' : String(s));
+        const available = plugins.filter(p => p.state === 'available' && p.platform_visible);
+        if (!available.length) {
+            section.style.display = 'none';
+            grid.innerHTML = '';
+            return;
+        }
+        grid.innerHTML = '';
+        for (const p of available) {
+            const wrap = document.createElement('div');
+            const incompatible = p.compatible === false;
+            const notBundled = p.bundled === false;
+            wrap.innerHTML = `
+                <div class="settings-section">
+                    <div class="settings-section-title">${esc(p.name)}</div>
+                    <div class="card">
+                        <div class="card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                ${esc(p.description)}
+                            </p>
+                            <div style="color: var(--text-tertiary); font-size: 0.82rem; margin-bottom: 1rem;">
+                                Version ${esc(p.version || '—')}
+                            </div>
+                            <button class="btn btn-primary" ${incompatible || notBundled ? 'disabled' : ''}>
+                                Add
+                            </button>
+                            ${incompatible ? `<div style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.5rem;">Needs VPX Manager ${esc(p.min_manager_version)} or newer.</div>` : ''}
+                            ${notBundled ? `<div style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.5rem;">Not bundled with this version of VPX Manager yet.</div>` : ''}
+                        </div>
+                    </div>
+                </div>
+            `;
+            const card = wrap.firstElementChild;
+            const btn = card.querySelector('button');
+            if (btn && !incompatible && !notBundled) {
+                btn.onclick = () => this.addPlugin(p.id);
+            }
+            grid.appendChild(card);
+        }
+        section.style.display = '';
+    },
+
+    async addPlugin(pluginId) {
+        try {
+            const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/add`, { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.detail || 'Add failed');
+            Toast.success(`${(data.plugin && data.plugin.name) || pluginId} added`);
+        } catch (e) {
+            Toast.error('Could not add plugin: ' + e.message);
+        }
+        this.render();
+    },
+
+    async removePlugin(pluginId) {
+        try {
+            const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/remove`, { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.detail || 'Remove failed');
+            Toast.success(`${(data.plugin && data.plugin.name) || pluginId} removed — its data and backups were kept`);
+        } catch (e) {
+            Toast.error('Could not remove plugin: ' + e.message);
+        }
+        this.render();
     },
 
     bindEvents() {
@@ -296,6 +613,659 @@ const ToolsPage = {
         const btnSaveBackglass = document.getElementById('btn-save-backglass');
         if (btnSaveBackglass) {
             btnSaveBackglass.onclick = () => this.saveBackglassSettings();
+        }
+
+        const btnCheckSetsDb = document.getElementById('btn-check-sets-db');
+        if (btnCheckSetsDb) {
+            btnCheckSetsDb.onclick = () => this.checkSetsDbNow();
+        }
+
+        const btnVpmuUpdate = document.getElementById('btn-vpmu-update');
+        if (btnVpmuUpdate) {
+            btnVpmuUpdate.onclick = () => this.installVpmuUpdate();
+        }
+        const btnVpmuRollback = document.getElementById('btn-vpmu-rollback');
+        if (btnVpmuRollback) {
+            btnVpmuRollback.onclick = () => this.rollbackVpmuUpdate();
+        }
+        this._bindVpmuToolsDrop();
+        const btnHtUpdate = document.getElementById('btn-ht-update');
+        if (btnHtUpdate) {
+            btnHtUpdate.onclick = () => this.installHeadTrackingUpdate();
+        }
+        const btnHtRollback = document.getElementById('btn-ht-rollback');
+        if (btnHtRollback) {
+            btnHtRollback.onclick = () => this.rollbackHeadTrackingUpdate();
+        }
+    },
+
+    _bindVpmuToolsDrop() {
+        const zone = document.getElementById('vpmu-drop-zone');
+        const input = document.getElementById('vpmu-file-tools');
+        if (!zone || !input) return;
+        const install = async (file) => {
+            if (!file) return;
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+                const res = await fetch('/api/tools/vpmu/install', { method: 'POST', body: formData });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Install failed');
+                Toast.success('VPMU package installed');
+                this.loadVpmuStatus();
+            } catch (e) {
+                Toast.error('VPMU install failed: ' + e.message);
+            }
+        };
+        zone.addEventListener('click', () => input.click());
+        input.addEventListener('change', async (e) => {
+            await install(e.target.files && e.target.files[0]);
+            input.value = '';
+        });
+        zone.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); });
+        zone.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            await install(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
+        });
+    },
+
+    _renderVpmuStatus(info) {
+        const el = document.getElementById('vpmu-update-status');
+        const btn = document.getElementById('btn-vpmu-update');
+        const btnLabel = document.getElementById('btn-vpmu-update-label');
+        const rollbackBtn = document.getElementById('btn-vpmu-rollback');
+        if (!el) return;
+        const esc = (s) => this._pacEsc(s == null ? '' : String(s));
+        const lastChecked = info.last_check_iso
+            ? `Last checked ${new Date(info.last_check_iso).toLocaleString()}`
+            : '';
+        let main = '';
+        let showBtn = false;
+        let label = 'Download and install';
+        if (info.state === 'update_available') {
+            main = `VPMU <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong> available — you have <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong>.`;
+            showBtn = true;
+        } else if (info.state === 'not_installed') {
+            main = info.latest_version
+                ? `VPMU is not installed. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`
+                : 'VPMU is not installed.';
+            label = `Download and install VPMU ${info.latest_version || ''}`.trim();
+            showBtn = !!info.latest_version;
+        } else if (info.state === 'unknown_version') {
+            main = `VPMU is installed, but its version could not be determined. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`;
+            showBtn = true;
+        } else if (info.state === 'up_to_date') {
+            main = `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> — you're up to date.`;
+        } else if (info.state === 'disabled') {
+            main = info.installed_version
+                ? `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Update checks are turned off.`
+                : 'VPMU update checks are turned off.';
+        } else {
+            main = info.installed_version
+                ? `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. New releases couldn't be checked right now.`
+                : "VPMU releases couldn't be checked right now.";
+            showBtn = !!info.latest_version && info.state !== 'error';
+        }
+        if (showBtn && info.asset_supported === false) {
+            main += ' Automatic install is not available for this system — use the official releases link below, or drop a package file in.';
+            showBtn = false;
+        }
+        el.innerHTML = `
+            <div>${main}</div>
+            ${lastChecked ? `<div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">${lastChecked}</div>` : ''}
+        `;
+        if (btn) btn.style.display = showBtn ? '' : 'none';
+        if (btnLabel) btnLabel.textContent = label;
+        if (rollbackBtn) {
+            if (info.backup) {
+                rollbackBtn.style.display = '';
+                rollbackBtn.textContent = `Roll back to ${info.backup.version || 'previous version'}`;
+            } else {
+                rollbackBtn.style.display = 'none';
+            }
+        }
+        // An update may already be running (e.g. the page was reloaded).
+        if (info.task && info.task.status === 'running') {
+            this._pollVpmuProgress();
+        }
+    },
+
+    async loadVpmuStatus() {
+        const el = document.getElementById('vpmu-update-status');
+        try {
+            const res = await fetch('/api/tools/vpmu/update/status');
+            const data = await res.json();
+            this._renderVpmuStatus(data);
+        } catch (e) {
+            if (el) el.textContent = 'Could not load VPMU status.';
+        }
+    },
+
+    _pollVpmuProgress() {
+        if (this._vpmuPoll) return;
+        const wrap = document.getElementById('vpmu-update-progress');
+        const bar = document.getElementById('vpmu-update-progress-bar');
+        const text = document.getElementById('vpmu-update-progress-text');
+        const outcome = document.getElementById('vpmu-update-outcome');
+        const btn = document.getElementById('btn-vpmu-update');
+        if (wrap) wrap.style.display = '';
+        if (btn) btn.disabled = true;
+        let timerId = null;
+        const clearIfCurrent = () => {
+            if (this._vpmuPoll === timerId) this._vpmuPoll = null;
+        };
+        const tick = async () => {
+            if (wrap && !wrap.isConnected) {
+                clearIfCurrent();
+                return;
+            }
+            try {
+                const res = await fetch('/api/tools/vpmu/update/progress');
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
+                if (!res.ok) {
+                    clearIfCurrent();
+                    if (wrap) wrap.style.display = 'none';
+                    if (btn) btn.disabled = false;
+                    return;
+                }
+                const data = await res.json();
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
+                const task = data.task || {};
+                if (bar) bar.style.width = `${task.percentage || 0}%`;
+                if (text) text.textContent = task.message || '';
+                if (task.status === 'running' || task.status === 'idle') {
+                    timerId = setTimeout(tick, 800);
+                    this._vpmuPoll = timerId;
+                    return;
+                }
+                clearIfCurrent();
+                if (wrap) wrap.style.display = 'none';
+                if (btn) btn.disabled = false;
+                if (outcome) {
+                    if (task.status === 'completed') {
+                        outcome.style.color = 'var(--accent-emerald)';
+                        outcome.textContent = task.message || 'VPMU updated.';
+                        Toast.success(task.message || 'VPMU updated');
+                    } else if (task.status === 'deferred') {
+                        outcome.style.color = 'var(--text-secondary)';
+                        outcome.textContent = task.message || 'Close Visual Pinball X, then try again.';
+                    } else {
+                        outcome.style.color = '#ef4444';
+                        outcome.textContent = task.error || task.message || 'VPMU update failed.';
+                    }
+                }
+                this.loadVpmuStatus();
+            } catch (e) {
+                clearIfCurrent();
+                if (wrap) wrap.style.display = 'none';
+                if (btn) btn.disabled = false;
+            }
+        };
+        tick();
+    },
+
+    async installVpmuUpdate() {
+        const outcome = document.getElementById('vpmu-update-outcome');
+        if (outcome) outcome.textContent = '';
+        try {
+            const res = await fetch('/api/tools/vpmu/update/install', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not start the update');
+            this._pollVpmuProgress();
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = 'Could not start the update: ' + e.message;
+            }
+        }
+    },
+
+    async rollbackVpmuUpdate() {
+        const outcome = document.getElementById('vpmu-update-outcome');
+        const btn = document.getElementById('btn-vpmu-rollback');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch('/api/tools/vpmu/update/rollback', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Rollback failed');
+            if (outcome) {
+                outcome.style.color = 'var(--accent-emerald)';
+                outcome.textContent = `Rolled back to VPMU ${data.version || ''}.`.trim();
+            }
+            Toast.success('VPMU rolled back');
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = e.message;
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+            this.loadVpmuStatus();
+        }
+    },
+
+    _renderPinoneSdlStatus(info) {
+        const el = document.getElementById('pinone-sdl-status');
+        const applyBtn = document.getElementById('btn-pinone-apply');
+        const restoreBtn = document.getElementById('btn-pinone-restore');
+        if (!el) return;
+        const esc = (s) => this._pacEsc(s == null ? '' : String(s));
+        const found = (info.devices && info.devices.found) || [];
+        let main = esc(info.message || '');
+        if (found.length) {
+            main += ` Detected: <strong style="color: var(--text-primary);">${found.map(esc).join(', ')}</strong>.`;
+        }
+        el.innerHTML = `<div>${main}</div>`;
+        // The Apply button only ever appears when every gate passes
+        // (supported stock library, supported controller connected,
+        // VPX closed) — the backend re-checks all of them on POST.
+        if (applyBtn) applyBtn.style.display = info.can_apply ? '' : 'none';
+        if (restoreBtn) {
+            const showRestore = info.backup_available && info.library_state !== 'stock_supported' && !info.vpx_running;
+            restoreBtn.style.display = showRestore ? '' : 'none';
+        }
+    },
+
+    async loadPinoneSdlStatus() {
+        try {
+            const res = await fetch('/api/tools/pinone-sdl/status');
+            if (!res.ok) return;
+            const data = await res.json();
+            // macOS only: on any other platform the card is never built.
+            if (data.state === 'not_applicable' || data.platform_supported === false) {
+                const card = document.getElementById('pinone-sdl-card');
+                if (card) card.remove();
+                return;
+            }
+            this._ensurePinoneCard();
+            this._renderPinoneSdlStatus(data);
+        } catch (e) {
+            const el = document.getElementById('pinone-sdl-status');
+            if (el) el.textContent = 'Could not load the SDL patch status.';
+        }
+    },
+
+    _pinoneCardHtml() {
+        return `
+                <!-- PinOne SDL Patch Card -->
+                <div class="settings-section">
+                    <div class="settings-section-title">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                            <rect x="9" y="9" width="6" height="6"></rect>
+                            <line x1="9" y1="1" x2="9" y2="4"></line>
+                            <line x1="15" y1="1" x2="15" y2="4"></line>
+                            <line x1="9" y1="20" x2="9" y2="23"></line>
+                            <line x1="15" y1="20" x2="15" y2="23"></line>
+                            <line x1="20" y1="9" x2="23" y2="9"></line>
+                            <line x1="20" y1="14" x2="23" y2="14"></line>
+                            <line x1="1" y1="9" x2="4" y2="9"></line>
+                            <line x1="1" y1="14" x2="4" y2="14"></line>
+                        </svg>
+                        PinOne SDL Patch
+                    </div>
+                    <div class="card">
+                        <div class="card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                A temporary stopgap for macOS: the SDL library bundled with VPX rejects the PinOne Ultra and original PinOne pinball controllers and DragonRise USB encoders, so their buttons, plunger and nudge never reach VPX. This tool applies six small patches to that library so the controllers work, and can restore the stock library at any time. It is only offered when one of those controllers is plugged in, and it goes away once VPX accepts them upstream.
+                            </p>
+                            <div id="pinone-sdl-status" style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                <button class="btn btn-primary" id="btn-pinone-apply" style="display: none;">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M12 20h9"></path>
+                                        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                    </svg>
+                                    Apply patch
+                                </button>
+                                <button class="btn btn-secondary" id="btn-pinone-restore" style="display: none;">
+                                    Restore stock library
+                                </button>
+                            </div>
+                            <div id="pinone-sdl-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
+                            <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1rem; text-align: center;">
+                                PinOne Ultra and PinOne by <a href="https://www.clevelandsoftwaredesign.com/pinball-parts/p/pinone-ultra" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">Cleveland Software Design</a> · Stopgap for <a href="https://github.com/vpinball/vpinball/issues/4658" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">VPX issue #4658</a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+        `;
+    },
+
+    _ensurePinoneCard() {
+        if (document.getElementById('pinone-sdl-card')) return;
+        const grid = document.getElementById('tools-grid');
+        if (!grid) return;
+        const wrap = document.createElement('div');
+        wrap.innerHTML = this._pinoneCardHtml();
+        const card = wrap.firstElementChild;
+        card.id = 'pinone-sdl-card';
+        card.setAttribute('data-plugin-card', 'pinone-sdl');
+        grid.appendChild(card);
+        // The lazily built card gets the same plugin Remove footer
+        // as the static cards (loadPlugins supplies the plugin list).
+        if (Array.isArray(this._plugins)) {
+            const pinone = this._plugins.find(p => p.id === 'pinone-sdl');
+            if (pinone && pinone.installed) {
+                this._appendPluginRemoveButton(card, pinone);
+            }
+        }
+        const btnPinoneApply = document.getElementById('btn-pinone-apply');
+        if (btnPinoneApply) {
+            btnPinoneApply.onclick = () => this.applyPinoneSdlPatch();
+        }
+        const btnPinoneRestore = document.getElementById('btn-pinone-restore');
+        if (btnPinoneRestore) {
+            btnPinoneRestore.onclick = () => this.restorePinoneSdlBackup();
+        }
+    },
+
+    async applyPinoneSdlPatch() {
+        const outcome = document.getElementById('pinone-sdl-outcome');
+        const btn = document.getElementById('btn-pinone-apply');
+        if (btn) btn.disabled = true;
+        if (outcome) outcome.textContent = '';
+        try {
+            const res = await fetch('/api/tools/pinone-sdl/apply', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Patch failed');
+            if (outcome) {
+                outcome.style.color = 'var(--accent-emerald)';
+                outcome.textContent = data.message || 'SDL library patched.';
+            }
+            Toast.success('SDL patch applied');
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = e.message;
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+            this.loadPinoneSdlStatus();
+        }
+    },
+
+    async restorePinoneSdlBackup() {
+        const outcome = document.getElementById('pinone-sdl-outcome');
+        const btn = document.getElementById('btn-pinone-restore');
+        if (btn) btn.disabled = true;
+        if (outcome) outcome.textContent = '';
+        try {
+            const res = await fetch('/api/tools/pinone-sdl/restore', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Restore failed');
+            if (outcome) {
+                outcome.style.color = 'var(--accent-emerald)';
+                outcome.textContent = data.message || 'Stock SDL library restored.';
+            }
+            Toast.success('Stock SDL library restored');
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = e.message;
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+            this.loadPinoneSdlStatus();
+        }
+    },
+
+    _renderHeadTrackingStatus(info) {
+        const el = document.getElementById('ht-update-status');
+        const btn = document.getElementById('btn-ht-update');
+        const btnLabel = document.getElementById('btn-ht-update-label');
+        const rollbackBtn = document.getElementById('btn-ht-rollback');
+        if (!el) return;
+        const esc = (s) => this._pacEsc(s == null ? '' : String(s));
+        const lastChecked = info.last_check_iso
+            ? `Last checked ${new Date(info.last_check_iso).toLocaleString()}`
+            : '';
+        let main = '';
+        let showBtn = false;
+        let label = 'Download and install';
+        if (info.state === 'update_available') {
+            main = `Head Tracking <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong> available — you have <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong>.`;
+            showBtn = true;
+        } else if (info.state === 'not_installed') {
+            main = info.latest_version
+                ? `Head Tracking is not installed. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`
+                : 'Head Tracking is not installed.';
+            label = `Download and install Head Tracking ${info.latest_version || ''}`.trim();
+            showBtn = !!info.latest_version && info.asset_supported !== false;
+        } else if (info.state === 'unknown_version') {
+            main = `Head Tracking is installed, but VPX Manager didn't install it, so its version isn't known. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`;
+            showBtn = true;
+        } else if (info.state === 'up_to_date') {
+            main = `Head Tracking <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> — you're up to date.`;
+        } else if (info.state === 'disabled') {
+            main = info.installed_version
+                ? `Head Tracking <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Update checks are turned off.`
+                : 'Head Tracking update checks are turned off.';
+        } else {
+            main = info.installed_version
+                ? `Head Tracking <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. New releases couldn't be checked right now.`
+                : "Head Tracking releases couldn't be checked right now.";
+            showBtn = !!info.latest_version && info.state !== 'error';
+        }
+        if (showBtn && info.asset_supported === false) {
+            showBtn = false;
+        }
+        if (info.asset_supported === false && info.unsupported_reason) {
+            main += ` ${esc(info.unsupported_reason)}`;
+        }
+        const shadowNote = info.app_copy_present
+            ? `<div style="color: var(--text-secondary); margin-top: 0.35rem;">Another copy of the plugin sits in VPX's own plugins folder, which VPX loads first — remove that copy, or it will shadow the one managed here.</div>`
+            : '';
+        el.innerHTML = `
+            <div>${main}</div>
+            ${shadowNote}
+            ${lastChecked ? `<div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">${lastChecked}</div>` : ''}
+        `;
+        if (btn) btn.style.display = showBtn ? '' : 'none';
+        if (btnLabel) btnLabel.textContent = label;
+        if (rollbackBtn) {
+            if (info.backup) {
+                rollbackBtn.style.display = '';
+                rollbackBtn.textContent = `Roll back to ${info.backup.version || 'previous version'}`;
+            } else {
+                rollbackBtn.style.display = 'none';
+            }
+        }
+        // An update may already be running (e.g. the page was reloaded).
+        if (info.task && info.task.status === 'running') {
+            this._pollHeadTrackingProgress();
+        }
+    },
+
+    async loadHeadTrackingStatus() {
+        const el = document.getElementById('ht-update-status');
+        try {
+            const res = await fetch('/api/tools/headtracking/update/status');
+            const data = await res.json();
+            this._renderHeadTrackingStatus(data);
+        } catch (e) {
+            if (el) el.textContent = 'Could not load Head Tracking status.';
+        }
+    },
+
+    _pollHeadTrackingProgress() {
+        if (this._htPoll) return;
+        const wrap = document.getElementById('ht-update-progress');
+        const bar = document.getElementById('ht-update-progress-bar');
+        const text = document.getElementById('ht-update-progress-text');
+        const outcome = document.getElementById('ht-update-outcome');
+        const btn = document.getElementById('btn-ht-update');
+        if (wrap) wrap.style.display = '';
+        if (btn) btn.disabled = true;
+        let timerId = null;
+        const clearIfCurrent = () => {
+            if (this._htPoll === timerId) this._htPoll = null;
+        };
+        const tick = async () => {
+            if (wrap && !wrap.isConnected) {
+                clearIfCurrent();
+                return;
+            }
+            try {
+                const res = await fetch('/api/tools/headtracking/update/progress');
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
+                if (!res.ok) {
+                    clearIfCurrent();
+                    if (wrap) wrap.style.display = 'none';
+                    if (btn) btn.disabled = false;
+                    return;
+                }
+                const data = await res.json();
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
+                const task = data.task || {};
+                if (bar) bar.style.width = `${task.percentage || 0}%`;
+                if (text) text.textContent = task.message || '';
+                if (task.status === 'running' || task.status === 'idle') {
+                    timerId = setTimeout(tick, 800);
+                    this._htPoll = timerId;
+                    return;
+                }
+                clearIfCurrent();
+                if (wrap) wrap.style.display = 'none';
+                if (btn) btn.disabled = false;
+                if (outcome) {
+                    if (task.status === 'completed') {
+                        outcome.style.color = 'var(--accent-emerald)';
+                        outcome.textContent = task.message || 'Head Tracking updated.';
+                        Toast.success(task.message || 'Head Tracking updated');
+                    } else if (task.status === 'deferred') {
+                        outcome.style.color = 'var(--text-secondary)';
+                        outcome.textContent = task.message || 'Close Visual Pinball X, then try again.';
+                    } else {
+                        outcome.style.color = '#ef4444';
+                        outcome.textContent = task.error || task.message || 'Head Tracking update failed.';
+                    }
+                }
+                this.loadHeadTrackingStatus();
+            } catch (e) {
+                clearIfCurrent();
+                if (wrap) wrap.style.display = 'none';
+                if (btn) btn.disabled = false;
+            }
+        };
+        tick();
+    },
+
+    async installHeadTrackingUpdate() {
+        const outcome = document.getElementById('ht-update-outcome');
+        if (outcome) outcome.textContent = '';
+        try {
+            const res = await fetch('/api/tools/headtracking/update/install', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not start the update');
+            this._pollHeadTrackingProgress();
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = 'Could not start the update: ' + e.message;
+            }
+        }
+    },
+
+    async rollbackHeadTrackingUpdate() {
+        const outcome = document.getElementById('ht-update-outcome');
+        const btn = document.getElementById('btn-ht-rollback');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch('/api/tools/headtracking/update/rollback', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Rollback failed');
+            if (outcome) {
+                outcome.style.color = 'var(--accent-emerald)';
+                outcome.textContent = `Rolled back to Head Tracking ${data.version || ''}.`.trim();
+            }
+            Toast.success('Head Tracking rolled back');
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = e.message;
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+            this.loadHeadTrackingStatus();
+        }
+    },
+
+    _renderSetsDbStatus(info) {
+        const el = document.getElementById('sets-db-status');
+        if (!el) return;
+        const version = info.db_version || 'unknown';
+        const source = info.source === 'downloaded' ? 'Downloaded update' : 'Bundled copy';
+        const upstream = info.upstream_repo ? ` · ${this._pacEsc(info.upstream_repo)}` : '';
+        const lastChecked = info.last_check_iso
+            ? `Last checked ${new Date(info.last_check_iso).toLocaleString()}`
+            : 'Not checked yet';
+        el.innerHTML = `
+            <div>Game database: <strong style="color: var(--text-primary);">${this._pacEsc(version)}</strong> (${source}${upstream})</div>
+            <div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">${lastChecked}</div>
+        `;
+    },
+
+    async loadSetsDbStatus() {
+        const el = document.getElementById('sets-db-status');
+        try {
+            const res = await fetch('/api/tools/sets-db/status');
+            const data = await res.json();
+            this._renderSetsDbStatus(data);
+        } catch (e) {
+            if (el) el.textContent = 'Could not load database status.';
+        }
+    },
+
+    async checkSetsDbNow() {
+        const btn = document.getElementById('btn-check-sets-db');
+        const outcome = document.getElementById('sets-db-outcome');
+        const originalContent = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<div class="spinner" style="width: 14px; height: 14px;"></div> Checking...';
+        if (outcome) outcome.textContent = '';
+        try {
+            const res = await fetch('/api/tools/sets-db/check', { method: 'POST' });
+            const data = await res.json();
+            this._renderSetsDbStatus(data);
+            if (outcome) {
+                if (data.outcome === 'updated') {
+                    outcome.style.color = 'var(--accent-emerald)';
+                    outcome.textContent = `Updated to version ${data.db_version || ''}`.trim();
+                } else if (data.outcome === 'current' || data.outcome === 'throttled') {
+                    outcome.style.color = 'var(--text-secondary)';
+                    outcome.textContent = "You're up to date";
+                } else if (data.outcome === 'disabled') {
+                    outcome.style.color = 'var(--text-secondary)';
+                    outcome.textContent = 'Database updates are turned off.';
+                } else {
+                    outcome.style.color = '#ef4444';
+                    outcome.textContent = "Couldn't check for an update. Please try again later.";
+                }
+            }
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = "Couldn't check for an update. Please try again later.";
+            }
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = originalContent;
         }
     },
 

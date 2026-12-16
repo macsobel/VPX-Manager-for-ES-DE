@@ -119,15 +119,13 @@ class SetupWizard {
         switch (step) {
             case 2: { // VPX Path
                 const vpx = document.getElementById('wiz-vpx-path')?.value;
-                const flavor = document.getElementById('wiz-vpx-flavor')?.checked ? 'GL' : 'BGFX';
                 if (vpx) {
                     await apiFetch('/api/settings', {
                         method: 'PUT',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ vpx_standalone_app_path: vpx, vpx_use_flavor: flavor })
+                        body: JSON.stringify({ vpx_standalone_app_path: vpx })
                     });
                     this.state.config.vpx_standalone_app_path = vpx;
-                    this.state.config.vpx_use_flavor = flavor;
                 }
                 break;
             }
@@ -475,18 +473,6 @@ class SetupWizard {
                                 </button>
                             </div>
                             <p style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 6px;">Select the VPinballX executable${isLinux ? '' : ' or the installed .app bundle'}</p>
-                        </div>
-
-                        <div class="input-group" style="margin-bottom: 1.5rem;">
-                            <label class="input-label">VPX Rendering Flavor</label>
-                            <div style="display: flex; align-items: center; gap: 12px; margin-top: 8px; background: rgba(255,255,255,0.02); padding: 12px; border-radius: 8px; border: 1px solid var(--glass-border);">
-                                <span id="label-wiz-flavor-bgfx" style="font-size: 0.85rem; color: ${this.state.config.vpx_use_flavor !== 'GL' ? 'var(--text-primary)' : 'var(--text-tertiary)'}; font-weight: 600;">BGFX</span>
-                                <label class="switch">
-                                    <input type="checkbox" id="wiz-vpx-flavor" ${this.state.config.vpx_use_flavor === 'GL' ? 'checked' : ''} onchange="document.getElementById('label-wiz-flavor-bgfx').style.color = this.checked ? 'var(--text-tertiary)' : 'var(--text-primary)'; document.getElementById('label-wiz-flavor-gl').style.color = this.checked ? 'var(--text-primary)' : 'var(--text-tertiary)';">
-                                    <span class="slider round"></span>
-                                </label>
-                                <span id="label-wiz-flavor-gl" style="font-size: 0.85rem; color: ${this.state.config.vpx_use_flavor === 'GL' ? 'var(--text-primary)' : 'var(--text-tertiary)'}; font-weight: 600;">GL (Legacy)</span>
-                            </div>
                         </div>
 
                     </div>

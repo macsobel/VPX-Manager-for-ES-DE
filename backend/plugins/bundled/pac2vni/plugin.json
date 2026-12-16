@@ -1,0 +1,1 @@
+{"api_prefixes":["/api/tools/pac"],"bundled":true,"card":"pac2vni","description":"Convert Pin2DMD .pac colorizations in your table folders into the pin2dmd.pal + pin2dmd.vni pairs VPX can load.","id":"pac2vni","min_manager_version":"80","name":"Pac2VNI Converter","order":50,"panel":"pac","platforms":null,"version":"1.0.0"}

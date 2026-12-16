@@ -853,6 +853,8 @@ const TablesPage = {
                     </div>
                 </div>
 
+                <div id="detail-spike-slot"></div>
+
                 <div style="margin-top: var(--space-md); margin-bottom: var(--space-sm);">
                     <button class="btn btn-success" id="btn-detail-play" style="width: 100%; height: 44px; font-size: 1rem; background: linear-gradient(135deg, var(--accent-emerald), #059669); border: none; box-shadow: 0 4px 12px var(--accent-emerald-glow);">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
@@ -1092,8 +1094,306 @@ const TablesPage = {
                     panel.classList.remove('open');
                     window.location.hash = `#ini-manager/${tableId}`;
                 };
+
+                // Stern Spike / VPMU card (renders only when the table is Spike-relevant)
+                this._loadSpikeCard(tableId);
         } catch (e) {
             body.innerHTML = `<span style="color: var(--accent-red);">Failed to load: ${e.message}</span>`;
+        }
+    },
+
+    /* ── Stern Spike / VPMU ─────────────────────────── */
+
+    _spikeVersionLabel(file) {
+        if (!file || !file.version) return '';
+        const v = String(file.version);
+        return /^\d+(_\d+)+$/.test(v) ? v.replace(/_/g, '.') : v;
+    },
+
+    _spikeGameFile(status) {
+        const files = (status && status.spike_files) || [];
+        return files.find(f => f && f.game) || null;
+    },
+
+    _spikeGameLabel(status) {
+        const f = this._spikeGameFile(status);
+        if (!f) return '';
+        return [f.game, f.edition].filter(Boolean).join(' ');
+    },
+
+    _spikeWiringText(status) {
+        const script = (status && status.script) || {};
+        if (script.wiring === 'wired') return 'Already wired for VPMU';
+        if (script.wiring === 'convertible') return `Conversion available${script.map_title ? ` (${script.map_title})` : ''}`;
+        if (script.wiring === 'unsupported') return 'Not supported for VPMU conversion';
+        return script.wiring || 'Unknown';
+    },
+
+    _spikeSetText(status) {
+        if (!status) return '';
+        const setName = status.required_set || 'set';
+        if (status.set_status === 'present') return `Set ${setName} in place`;
+        if (status.set_status === 'needs_build') return status.message || `Set ${setName} still needs to be built from the Stern SD-card image`;
+        if (status.set_status === 'missing') return `Set ${setName} missing`;
+        return status.message || status.set_status || '';
+    },
+
+    // The one primary action for a status, if any: place an unplaced set
+    // first, otherwise offer conversion when the set is in place.
+    _spikeActionFor(status) {
+        if (!status || !status.relevant) return null;
+        const files = status.spike_files || [];
+        // A set zip that is not in pinmame/roms yet (the backend reports a
+        // `location` per file; contract-only responses have no location and
+        // every set zip counts). Prefer the one matching the required set.
+        const setZips = files.filter(f => f && f.kind === 'set_zip' && (!f.location || f.location !== 'pinmame/roms'));
+        const setFile = setZips.find(f => status.required_set && f.matched_set === status.required_set)
+            || setZips.find(f => f.matched_set)
+            || (setZips.length && setZips.every(f => !('matched_set' in f)) ? setZips[0] : null);
+        const alreadyPlaced = status.set_status === 'present' && setFile && setFile.matched_set === status.required_set;
+        if (setFile && !alreadyPlaced) {
+            return { type: 'place-set', filename: setFile.filename, label: 'Place set in pinmame/roms' };
+        }
+        const wiring = status.script && status.script.wiring;
+        if (wiring === 'convertible' && status.set_status === 'present') {
+            return { type: 'convert', label: 'Convert table for VPMU' };
+        }
+        return null;
+    },
+
+    _spikeStatusHtml(status) {
+        const gameLabel = this._spikeGameLabel(status);
+        const gameFile = this._spikeGameFile(status);
+        const version = gameFile ? this._spikeVersionLabel(gameFile) : '';
+        const script = status.script || {};
+        const action = this._spikeActionFor(status);
+        const files = status.spike_files || [];
+        const row = (label, value) => `
+            <div style="display: flex; gap: var(--space-md); font-size: 0.88rem; line-height: 1.5;">
+                <span style="color: var(--text-muted); min-width: 92px; flex-shrink: 0;">${label}</span>
+                <span style="color: var(--text-primary);">${value}</span>
+            </div>`;
+        return `
+            <div style="display: grid; gap: var(--space-xs); margin-bottom: var(--space-md);">
+                ${gameLabel ? row('Game', `<strong>${this.escHtml(gameLabel)}</strong>${version ? ` <span style="color: var(--text-muted);">· game code ${this.escHtml(version)}</span>` : ''}`) : ''}
+                ${script.c_game_name ? row('Script', `<code>${this.escHtml(script.c_game_name)}</code>`) : ''}
+                ${status.required_set ? row('Required set', `<code>${this.escHtml(status.required_set)}</code>`) : ''}
+                ${status.set_status ? row('Set status', this.escHtml(this._spikeSetText(status))) : ''}
+                ${status.expected && (status.set_status === 'missing' || status.set_status === 'needs_build') ? row('Expected', `<strong>${this.escHtml(status.expected.image_display || '')}</strong> (or the built set ${this.escHtml(status.expected.set || '')}.zip)`) : ''}
+                ${row('Wiring', this.escHtml(this._spikeWiringText(status)))}
+                ${status.conversion && status.conversion.stored_original ? row('Stored original', this.escHtml(status.conversion.stored_original)) : ''}
+            </div>
+            ${files.length ? `<div style="font-size: 0.78rem; color: var(--text-muted); line-height: 1.5; margin-bottom: var(--space-md);">${files.map(f => `<div>${this.escHtml(f.filename || '')}${f.kind ? ` <span style="color: var(--text-tertiary);">(${this.escHtml(f.kind)})</span>` : ''}</div>`).join('')}</div>` : ''}
+            ${(status.game_code || []).filter(g => g && (g.state === 'incompatible' || g.state === 'unrecognized')).map(g => `
+                <div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: ${g.state === 'incompatible' ? '#f87171' : 'var(--text-muted)'};">${this.escHtml(g.detail || (g.state === 'incompatible' ? 'This file is Stern game code for a different game or version than this table needs.' : 'This file could not be recognized as the game code this table needs.'))}</div>
+            `).join('')}
+            ${status.is_spike2 && status.nix && !status.nix.valid ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b;">ScoreView layout (.nix) for the Stern LCD is missing or incomplete — click Fix automatically to set it up for your DMD screen.</div>` : ''}
+            ${status.is_spike2 && status.scoreview_priority && !status.scoreview_priority.ok && status.scoreview_priority.message ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171;">${this.escHtml(status.scoreview_priority.message)}</div>` : ''}
+            ${action && action.type === 'convert' ? `<p style="margin-bottom: var(--space-md); color: var(--text-secondary); line-height: 1.5; font-size: 0.88rem;">Conversion replaces this file with a VPMU-wired copy under the same name. Your original is kept in this folder as a stored <strong>(Original).zip</strong> and comes back automatically if the converted file is removed.</p>` : ''}
+        `;
+    },
+
+    // A gap the automatic pipeline can address: a set that needs
+    // building/placing while a game-code file is present, or wiring that
+    // can be converted once the set is in place.
+    _spikeAutoFixFor(status) {
+        if (!status || !status.relevant) return false;
+        const wiring = status.script && status.script.wiring;
+        if (wiring === 'convertible' && status.set_status === 'present') return true;
+        if (status.is_spike2 && status.nix && !status.nix.valid) return true;
+        if (status.set_status === 'needs_build' || status.set_status === 'missing') {
+            const fromGameCode = Array.isArray(status.game_code) && status.game_code.length > 0;
+            const fromFiles = (status.spike_files || []).some(f => f && (f.kind === 'sd_image' || f.kind === 'set_zip'));
+            return fromGameCode || fromFiles;
+        }
+        return false;
+    },
+
+    async _fetchVpmuReadiness() {
+        try {
+            const res = await fetch('/api/tools/vpmu/readiness');
+            if (!res.ok) return null;
+            const data = await res.json();
+            return data && data.success === false ? null : data;
+        } catch (e) {
+            return null;
+        }
+    },
+
+    // Compact readiness drop area (same idiom as upload.js): plain text,
+    // a small plain link to the official VPMU releases, and the area
+    // itself is the .tar.gz drop target.
+    _vpmuReadinessHtml(readiness) {
+        const message = (readiness && readiness.message) || 'Visual Pinball X needs the VPMU plugin to run this table.';
+        return `
+            <div id="vpmu-drop-card" style="border: 1px dashed var(--glass-border); border-radius: var(--radius-md); padding: var(--space-md); margin-top: var(--space-md); font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5; cursor: pointer;">
+                <div>${this.escHtml(message)}</div>
+                <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 0.35rem;">
+                    Drop the VPMU package (.tar.gz) here to install it, or choose the file.
+                    <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">Download the VPMU package (.tar.gz for your system) from the official releases</a>
+                </div>
+                ${readiness && (readiness.ini_pending || readiness.scoreview_pending) ? `<div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.35rem;">VPMU and ScoreView settings will be applied the next time Visual Pinball X is closed.</div>` : ''}
+                <input type="file" id="vpmu-file-card" accept=".tar.gz,.tgz" style="display: none;">
+                <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 0.5rem; text-align: center;">
+                    Emulation by <a href="https://github.com/VPMUnleashed/vpmu" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">VPMU © VPMUnleashed</a> (GPLv3+)
+                </div>
+            </div>
+        `;
+    },
+
+    _bindVpmuDrop(tableId) {
+        const zone = document.getElementById('vpmu-drop-card');
+        const input = document.getElementById('vpmu-file-card');
+        if (!zone || !input) return;
+        const install = async (file) => {
+            if (!file) return;
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+                const res = await fetch('/api/tools/vpmu/install', { method: 'POST', body: formData });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Install failed');
+                Toast.success('VPMU package installed');
+                await this._loadSpikeCard(tableId);
+            } catch (e) {
+                Toast.error('VPMU install failed: ' + e.message);
+            }
+        };
+        zone.addEventListener('click', () => input.click());
+        input.addEventListener('change', async (e) => {
+            await install(e.target.files && e.target.files[0]);
+            input.value = '';
+        });
+        zone.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); zone.style.borderColor = 'var(--accent-blue)'; });
+        zone.addEventListener('dragleave', (e) => { e.preventDefault(); e.stopPropagation(); zone.style.borderColor = 'var(--glass-border)'; });
+        zone.addEventListener('drop', async (e) => {
+            e.preventDefault(); e.stopPropagation();
+            zone.style.borderColor = 'var(--glass-border)';
+            await install(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
+        });
+    },
+
+    _spikeStagesHtml(stages) {
+        if (!Array.isArray(stages) || !stages.length) return '';
+        const items = stages.map(s => {
+            const icon = s.status === 'ok' ? '✓' : (s.status === 'error' ? '✕' : '–');
+            const color = s.status === 'ok' ? 'var(--accent-emerald)' : (s.status === 'error' ? '#f87171' : 'var(--text-muted)');
+            return `<div style="display: flex; gap: 0.45rem; font-size: 0.8rem; line-height: 1.45;">
+                <span style="color: ${color}; font-weight: 700; flex-shrink: 0;">${icon}</span>
+                <span><strong style="color: var(--text-primary);">${this.escHtml(s.name || '')}:</strong> <span style="color: ${s.status === 'error' ? '#f87171' : 'var(--text-secondary)'};">${this.escHtml(s.detail || '')}</span></span>
+            </div>`;
+        }).join('');
+        return `<div style="border-top: 1px solid var(--glass-border); margin-top: var(--space-sm); padding-top: var(--space-sm); display: grid; gap: 0.25rem;">${items}</div>`;
+    },
+
+    async _loadSpikeCard(tableId, statusOverride = null, readinessOverride = undefined, stagesOverride = null) {
+        const slot = document.getElementById('detail-spike-slot');
+        if (!slot) return;
+        let status = statusOverride;
+        if (!status) {
+            try {
+                const res = await fetch(`/api/tools/spike/status/${tableId}`);
+                if (res.ok) status = await res.json();
+                // Backend reports lookup failures as {success: false, error} with a 200
+                if (status && status.success === false) status = null;
+            } catch (e) { /* Spike card is optional — stay quiet for non-Spike tables */ }
+        }
+        if (!status || !status.relevant) {
+            slot.innerHTML = '';
+            return;
+        }
+        const readiness = readinessOverride !== undefined ? readinessOverride : await this._fetchVpmuReadiness();
+        const showReadiness = readiness && !readiness.ready;
+        const action = this._spikeActionFor(status);
+        const autoFix = this._spikeAutoFixFor(status);
+        slot.innerHTML = `
+            <div style="margin-top: var(--space-md); padding-top: var(--space-md); border-top: 1px solid var(--glass-border);">
+                <div class="input-label" style="margin-bottom: var(--space-sm);">Stern Spike / VPMU</div>
+                <div class="card" style="padding: var(--space-md);">
+                    ${this._spikeStatusHtml(status)}
+                    ${autoFix ? `<button class="btn btn-primary" id="btn-spike-autofix" style="width: 100%; margin-bottom: ${action ? 'var(--space-sm)' : '0'};">Fix automatically</button>` : ''}
+                    ${action ? `<button class="btn ${autoFix ? 'btn-secondary' : 'btn-primary'}" id="btn-spike-action" style="width: 100%;">${action.label}</button>` : ''}
+                    ${this._spikeStagesHtml(stagesOverride)}
+                    ${showReadiness ? this._vpmuReadinessHtml(readiness) : ''}
+                </div>
+            </div>
+        `;
+        const btn = document.getElementById('btn-spike-action');
+        if (btn && action) {
+            btn.onclick = () => this._runSpikeAction(tableId, action);
+        }
+        const fixBtn = document.getElementById('btn-spike-autofix');
+        if (fixBtn) {
+            fixBtn.onclick = () => this._runSpikeBuild(tableId);
+        }
+        if (showReadiness) this._bindVpmuDrop(tableId);
+    },
+
+    async _runSpikeBuild(tableId) {
+        const btn = document.getElementById('btn-spike-autofix');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<div class="spinner" style="width: 14px; height: 14px; display: inline-block;"></div> Working...';
+        }
+        try {
+            const res = await fetch('/api/tools/spike/build', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ table_id: tableId }),
+            });
+            const data = await res.json().catch(() => ({}));
+            const stages = Array.isArray(data.stages) ? data.stages : null;
+            if (!res.ok || data.success === false) {
+                Toast.error('Automatic setup failed: ' + (data.error || data.message || data.detail || 'Automatic setup failed'));
+                await this._loadSpikeCard(tableId, data.status || null, undefined, stages);
+                return;
+            }
+            Toast.success(data.message || 'Set up complete');
+            // Re-render from the returned status when the pipeline sends
+            // one; otherwise refetch. Readiness is refetched either way.
+            await this._loadSpikeCard(tableId, data.status || null, undefined, stages);
+        } catch (e) {
+            Toast.error('Automatic setup failed: ' + e.message);
+            await this._loadSpikeCard(tableId);
+        }
+    },
+
+    async _runSpikeAction(tableId, action) {
+        const btn = document.getElementById('btn-spike-action');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<div class="spinner" style="width: 14px; height: 14px; display: inline-block;"></div> Working...';
+        }
+        try {
+            const url = action.type === 'place-set' ? '/api/tools/spike/place-set' : '/api/tools/spike/convert';
+            const payload = action.type === 'place-set'
+                ? { table_id: tableId, filename: action.filename }
+                : { table_id: tableId };
+            const res = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (data.already_present) {
+                Toast.info(`${data.filename || action.filename || 'Set'} is already in pinmame/roms — already in place`);
+                await this._loadSpikeCard(tableId);
+                return;
+            }
+            if (!res.ok || data.success === false) {
+                throw new Error(data.error || data.message || data.detail || 'Action failed');
+            }
+            Toast.success(data.message || (action.type === 'convert'
+                ? `Converted table for VPMU${data.output_file ? `: ${data.output_file}` : ''}`
+                : `Set placed in pinmame/roms${data.filename ? `: ${data.filename}` : ''}`));
+            if (action.type === 'convert') this.loadTables();
+            await this._loadSpikeCard(tableId);
+        } catch (e) {
+            Toast.error('Spike action failed: ' + e.message);
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = action.label;
+            }
         }
     },
 

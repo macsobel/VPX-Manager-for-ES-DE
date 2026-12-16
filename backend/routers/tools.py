@@ -17,12 +17,19 @@ from pydantic import BaseModel
 
 from backend.core.config import config
 from backend.core.utils import get_clean_env
+from backend.services.esde_scripts import get_esde_dir, write_esde_scripts
 from backend.services.pac_service import (
     KEY_HELP_URL,
     convert_rows,
     is_valid_key,
     mask_key,
     scan_tables,
+)
+from backend.services.spike_service import (
+    convert_table,
+    place_set,
+    run_spike_pipeline,
+    table_spike_status,
 )
 
 logger = logging.getLogger(__name__)
@@ -203,30 +210,6 @@ class ESDEIntegrationResponse(BaseModel):
     message: str
 
 
-def get_esde_dir() -> Path:
-    """Detects the active ES-DE data directory on Linux and macOS."""
-    if sys.platform == "darwin":
-        return Path.home() / ".emulationstation"
-    
-    # On Linux, check common locations in order of preference
-    # 1. ~/ES-DE (Portable/Modern style)
-    # 2. ~/.emulationstation (Legacy style)
-    portable_dir = Path.home() / "ES-DE"
-    legacy_dir = Path.home() / ".emulationstation"
-    
-    # If settings file exists in ES-DE, it's definitely the one
-    if (portable_dir / "settings" / "es_settings.xml").exists():
-        return portable_dir
-    if legacy_dir.exists():
-        return legacy_dir
-    
-    # Fallback to portable if it exists at all
-    if portable_dir.exists():
-        return portable_dir
-        
-    return legacy_dir
-
-
 @router.post("/esde-integration")
 async def apply_esde_integration():
     """Configures ES-DE to work with VPX-Manager for both launch and backglass support."""
@@ -235,282 +218,12 @@ async def apply_esde_integration():
         esde_dir = get_esde_dir()
         
         logger.info(f"Applying ES-DE integration in: {esde_dir}")
-        
-        # Ensure directories exist
-        esde_scripts_dir = esde_dir / "scripts"
-        esde_scripts_dir.mkdir(parents=True, exist_ok=True)
-        (esde_dir / "custom_systems").mkdir(parents=True, exist_ok=True)
-        
-        # New event script directories
-        start_script_dir = esde_scripts_dir / "emulationstation-start"
-        exit_script_dir = esde_scripts_dir / "emulationstation-exit"
-        game_select_dir = esde_scripts_dir / "game-select"
-        
-        for d in [start_script_dir, exit_script_dir, game_select_dir]:
-            d.mkdir(parents=True, exist_ok=True)
 
-        script_path = esde_scripts_dir / "launch_vpinball.sh"
-        
-        # Path to this executable
-        this_exe = sys.executable
-        if getattr(sys, 'frozen', False):
-            # If running as AppImage/bundled, use the actual executable
-            manager_cmd = f'"{this_exe}"'
-        else:
-            # If running in dev mode
-            manager_cmd = f'python3 "{Path(__file__).parents[2] / "main.py"}"'
-
-        # Resolve backglass screen index from user's display config
-        bg_screen_index = 1  # Fallback
-        saved_displays = getattr(config, "displays", [])
-        bg_display = next((d for d in saved_displays if d.get("role") == "Backglass"), None)
-        if bg_display and "index" in bg_display:
-            bg_screen_index = bg_display["index"]
-
-        # 1. emulationstation-start script (Launch Backglass)
-        start_script_path = start_script_dir / "vpx_backglass_start.sh"
-        start_script_content = f"""#!/bin/bash
-# Launch VPX Backglass Companion when ES-DE starts
-if [ "$(uname)" = "Linux" ]; then
-    env -u LD_LIBRARY_PATH -u APPDIR {manager_cmd} --backglass {bg_screen_index} &
-else
-    {manager_cmd} --backglass {bg_screen_index} &
-fi
-"""
-        with open(start_script_path, "w") as f:
-            f.write(start_script_content)
-        os.chmod(start_script_path, os.stat(start_script_path).st_mode | stat.S_IEXEC)
-
-        # 2. emulationstation-exit script (Kill Backglass)
-        exit_script_path = exit_script_dir / "vpx_backglass_stop.sh"
-        exit_script_content = """#!/bin/bash
-# Kill VPX Backglass Companion when ES-DE exits
-pkill -f "--backglass"
-"""
-        with open(exit_script_path, "w") as f:
-            f.write(exit_script_content)
-        os.chmod(exit_script_path, os.stat(exit_script_path).st_mode | stat.S_IEXEC)
-
-        # 3. game-select script (existing logic)
-        bg_script_path = game_select_dir / "vpx_backglass.sh"
-
-        bg_script_content = """#!/bin/bash
-# VPX Backglass Companion - Event Trigger
-# This script is called by ES-DE when a user selects a game.
-# Parameters: $1=ROM path, $2=game name, $3=system name, $4=system full name
-
-if [ "$3" = "vpinball" ]; then
-    rom_filename=$(basename "$1")
-    echo "${rom_filename%.*}" > /tmp/vpx_backglass_current_game.txt
-else
-    rm -f /tmp/vpx_backglass_current_game.txt
-fi
-"""
-        with open(bg_script_path, "w") as f:
-            f.write(bg_script_content)
-
-        st = os.stat(bg_script_path)
-        os.chmod(bg_script_path, st.st_mode | stat.S_IEXEC)
-
-        # "Focus ES-DE" setting bridge: the generated launch script is bash
-        # and cannot read the JSON config, so it checks for a flag file whose
-        # presence mirrors the saved setting. Reconcile it here as well as on
-        # toggle/startup so the two can never drift apart.
-        from backend.services.esde_focus_service import sync_focus_flag
-
-        focus_flag_path = sync_focus_flag()
-
-        vpx_path = config.vpx_standalone_app_path
-
-        # We need the binary path to call it directly so bash waits for it to exit
-        if vpx_path.endswith(".app"):
-            # If they provided an .app path, try to guess the binary inside
-            vpx_bin = vpx_path + "/Contents/MacOS/VPinballX_BGFX"
-        else:
-            vpx_bin = vpx_path
-
-        _linux_focus_body = """
-# Bring ES-DE back to the front on Linux after VPX exits.
-# Strategy 1 (preferred): PID-based focus — immune to window title changes.
-# Strategy 2 (fallback): WM_CLASS and title name matching.
-sleep 1
-_esde_focused=0
-
-# Find ES-DE's PID using the stable binary name. The binary is always "es-de"
-# regardless of version, even if the window title changes (e.g. "ES-DE 3.x.x").
-_esde_pid=$(pgrep -x "es-de" 2>/dev/null | head -1)
-[ -z "$_esde_pid" ] && _esde_pid=$(pgrep -x "emulationstation" 2>/dev/null | head -1)
-
-for _attempt in 1 2 3; do
-    # ── PID-based focus (most reliable) ──────────────────────────────────
-    if [ -n "$_esde_pid" ]; then
-        if command -v wmctrl >/dev/null 2>&1; then
-            # Map PID to window ID, then activate by ID (not by name)
-            _wid=$(wmctrl -l -p 2>/dev/null | awk -v pid="$_esde_pid" '$3==pid {print $1; exit}')
-            if [ -n "$_wid" ]; then
-                wmctrl -i -a "$_wid" 2>/dev/null && _esde_focused=1 && break
-            fi
-        fi
-        if command -v xdotool >/dev/null 2>&1; then
-            _wid=$(xdotool search --onlyvisible --pid "$_esde_pid" 2>/dev/null | head -1)
-            if [ -n "$_wid" ]; then
-                xdotool windowactivate --sync "$_wid" 2>/dev/null
-                xdotool windowfocus --sync "$_wid" 2>/dev/null
-                _esde_focused=1
-                break
-            fi
-        fi
-    fi
-
-    # ── Name/class-based fallback ─────────────────────────────────────────
-    if command -v wmctrl >/dev/null 2>&1; then
-        # wmctrl -a does substring title match; -x does WM_CLASS match.
-        # WM_CLASS "es-de" is stable even when the title includes a version string.
-        wmctrl -x -a "es-de" 2>/dev/null && _esde_focused=1 && break
-        wmctrl -a "ES-DE" 2>/dev/null && _esde_focused=1 && break
-        wmctrl -a "EmulationStation" 2>/dev/null && _esde_focused=1 && break
-    fi
-    if command -v xdotool >/dev/null 2>&1; then
-        _wid=$(xdotool search --onlyvisible --classname "es-de" 2>/dev/null | head -1)
-        [ -z "$_wid" ] && _wid=$(xdotool search --onlyvisible --name "ES-DE" 2>/dev/null | head -1)
-        [ -z "$_wid" ] && _wid=$(xdotool search --onlyvisible --name "EmulationStation" 2>/dev/null | head -1)
-        if [ -n "$_wid" ]; then
-            xdotool windowactivate --sync "$_wid" 2>/dev/null
-            xdotool windowfocus --sync "$_wid" 2>/dev/null
-            _esde_focused=1
-            break
-        fi
-    fi
-    sleep 1
-done
-if [ "$_esde_focused" -eq 1 ]; then
-    echo "Restored ES-DE focus."
-else
-    echo "WARNING: Could not restore ES-DE focus. Install wmctrl or xdotool for automatic focus management."
-fi
-"""
-
-        # Only restore focus when the manager's "Focus ES-DE" option is
-        # enabled. The script cannot read the JSON config, so it checks for
-        # the flag file the manager maintains in its support directory.
-        linux_focus_logic = (
-            f"""
-# Restore ES-DE focus after VPX exits — only when "Focus ES-DE" is enabled
-# in VPX Manager (flag file: {focus_flag_path}).
-if [ -f "{focus_flag_path}" ]; then"""
-            + _linux_focus_body
-            + """fi
-"""
-        ) if is_linux else ""
-
-        # Focus logic for macOS using osascript
-        macos_focus_logic = f"""
-# Bring ES-DE back to the front only on macOS, and only when "Focus ES-DE"
-# is enabled in VPX Manager (flag file: {focus_flag_path}).
-if [ "$(uname)" = "Darwin" ] && [ -f "{focus_flag_path}" ]; then
-osascript <<'EOF'
-tell application "System Events"
-    try
-        set frontmost of process "ES-DE" to true
-    on error
-        try
-            set frontmost of process "EmulationStation Desktop Edition" to true
-        on error
-            try
-                tell application "ES-DE" to activate
-            end try
-        end try
-    end try
-end tell
-EOF
-fi
-""" if not is_linux else ""
-
-        script_content = f"""#!/bin/bash
-# Visual Pinball Launch Script for ES-DE
-# Usage: launch_vpinball.sh "/path/to/table.vpx"
-
-# Handle both calling conventions:
-# ES-DE may pass: script.sh -play /path/to/table.vpx
-# or simply:      script.sh /path/to/table.vpx
-if [ "$1" = "-play" ]; then
-    TABLE_PATH="$2"
-else
-    TABLE_PATH="$1"
-fi
-
-VP_BIN="{vpx_bin}"
-
-# Linux-specific binary search fallback
-if [ "$(uname)" != "Darwin" ]; then
-    if ! command -v "$VP_BIN" >/dev/null 2>&1 && [ ! -f "$VP_BIN" ]; then
-        echo "Searching for Visual Pinball binary..."
-        # Try some common locations/names
-        for fallback in "vpinballx" "VPinballX_Standalone" "$HOME/VPinballX_Standalone" "$HOME/vpinballx"; do
-            if command -v "$fallback" >/dev/null 2>&1 || [ -f "$fallback" ]; then
-                VP_BIN="$fallback"
-                break
-            fi
-        done
-    fi
-fi
-
-VP_DIR="$(dirname "$VP_BIN")"
-TABLES_DIR="{config.expanded_tables_dir}"
-
-# Ensure flatten.txt exists so ES-DE doesn't show subfolders
-if [ ! -f "$TABLES_DIR/flatten.txt" ]; then
-    touch "$TABLES_DIR/flatten.txt"
-fi
-
-# Check if the table file exists
-if [ -z "$TABLE_PATH" ] || [ ! -f "$TABLE_PATH" ]; then
-    echo "Error: Table file not found or empty: $TABLE_PATH"
-    exit 1
-fi
-
-echo "Launching Visual Pinball with table: $(basename "$TABLE_PATH")"
-
-# cd into the binary directory so it can find its relative dependencies
-# Only if it's a path, otherwise stay here
-if [ -d "$VP_DIR" ]; then
-    cd "$VP_DIR" || exit 1
-fi
-
-# Focus logic for Linux to bring VPX to front when it starts
-if [ "$(uname)" != "Darwin" ]; then
-    (
-        sleep 2
-        if command -v wmctrl >/dev/null 2>&1; then
-            wmctrl -a "Visual Pinball" || wmctrl -a "VPinballX"
-        elif command -v xdotool >/dev/null 2>&1; then
-            xdotool search --name "Visual Pinball" windowactivate || xdotool search --class "VPinballX" windowactivate
-        fi
-    ) &
-fi
-
-# Call binary directly — bash waits for it to exit before continuing
-"$VP_BIN" -play "$TABLE_PATH"
-
-echo "Visual Pinball has exited."
-{linux_focus_logic}{macos_focus_logic}
-echo "Script completed successfully."
-"""
-        with open(script_path, "w") as f:
-            f.write(script_content)
-
-        # Make script executable
-        st = os.stat(script_path)
-        os.chmod(script_path, st.st_mode | stat.S_IEXEC)
-
-        # Remove quarantine flag (macOS only)
-        if not is_linux:
-            subprocess.run(
-                ["xattr", "-d", "com.apple.quarantine", str(script_path)],
-                stderr=subprocess.DEVNULL,
-                check=False,
-                env=get_clean_env()
-            )
+        # Write the four ES-DE scripts (launch, backglass start/stop,
+        # game-select) from the current settings. Generation lives in
+        # backend.services.esde_scripts so saved-settings changes can
+        # regenerate the same scripts later.
+        script_path = write_esde_scripts(esde_dir)
 
         # 2. Ensure tables directory exists
         tables_dir = Path(config.expanded_tables_dir)
@@ -864,3 +577,100 @@ async def convert_pac_files(req: PacConvertRequest):
     results = convert_rows(config.expanded_tables_dir, config.pac_key, req.ids or [])
     converted = sum(1 for r in results if r.get("success"))
     return {"success": True, "results": results, "converted": converted}
+
+
+# ── Spike / VPMU Logic ──────────────────────────────────────────────
+# Recognizes Stern Spike 2 ROM sets and SD-card images in a table's
+# folders, reports whether the table is wired for the VPMU plugin (or
+# convertible with a vendored vpmu-patcher map), places built sets into
+# pinmame/roms, and runs conversions. POST /spike/build runs the full
+# pipeline (VPMU readiness check/repair, set build from an SD image via
+# the in-repo set builder, placement, and conversion) — see
+# spike_service.run_spike_pipeline.
+
+
+class SpikePlaceSetRequest(BaseModel):
+    table_id: int
+    filename: str
+
+
+class SpikeConvertRequest(BaseModel):
+    table_id: int
+
+
+class SpikeBuildRequest(BaseModel):
+    table_id: int
+
+
+async def _spike_table_folder(table_id: int):
+    """Resolve a table_id to its folder, the tables.py way."""
+    import backend.core.database as db
+
+    table = await db.get_table(table_id)
+    if not table or not table.get("folder_path"):
+        return None
+    return Path(table["folder_path"])
+
+
+@router.get("/spike/status/{table_id}")
+async def get_spike_status(table_id: int):
+    """Spike/VPMU status for one table (wiring, required set, files)."""
+    folder = await _spike_table_folder(table_id)
+    if folder is None:
+        return {"success": False, "error": "Table not found"}
+    return {"success": True, **table_spike_status(folder)}
+
+
+@router.post("/spike/place-set")
+async def place_spike_set(req: SpikePlaceSetRequest):
+    """Move a built set zip from the table folder into pinmame/roms."""
+    folder = await _spike_table_folder(req.table_id)
+    if folder is None:
+        return {"success": False, "error": "Table not found"}
+    return place_set(folder, req.filename)
+
+
+@router.post("/spike/convert")
+async def convert_spike_table(req: SpikeConvertRequest):
+    """Convert the table with the vendored vpmu-patcher (writes a copy)."""
+    folder = await _spike_table_folder(req.table_id)
+    if folder is None:
+        return {"success": False, "error": "Table not found"}
+    return convert_table(folder)
+
+
+@router.post("/spike/build")
+async def build_spike_table(req: SpikeBuildRequest):
+    """Run the Spike pipeline: readiness, set build/place, conversion."""
+    folder = await _spike_table_folder(req.table_id)
+    if folder is None:
+        return {"success": False, "error": "Table not found"}
+    return run_spike_pipeline(folder)
+
+
+# ── Spike set-database updates ──────────────────────────────────────
+# The game database section of the Tools page's "Stern Spike 2" card:
+# which database version (a YYYY-MM-DD date) is in use, whether it is
+# the bundled copy or a downloaded update, when it was last checked,
+# and a "Check now" button. Both endpoints are plain ``def`` so
+# FastAPI runs them in a threadpool — the check is synchronous with
+# a 5s fetch timeout, and
+# the POST runs the very same check_for_update(force=True) the
+# automatic startup check uses (one code path, two triggers).
+
+
+@router.get("/sets-db/status")
+def get_sets_db_status():
+    """Set-database status for the Tools page (never raises)."""
+    from backend.services.spike import db_update
+
+    return db_update.current_db_info()
+
+
+@router.post("/sets-db/check")
+def check_sets_db_now():
+    """Run the set-database update check now, ignoring the throttle."""
+    from backend.services.spike import db_update
+
+    outcome = db_update.check_for_update(force=True)
+    return {"outcome": outcome, **db_update.current_db_info()}

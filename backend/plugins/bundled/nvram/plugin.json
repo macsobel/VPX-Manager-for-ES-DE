@@ -1,0 +1,1 @@
+{"api_prefixes":["/api/tools/nvram"],"bundled":true,"card":"nvram","description":"Import and store pre-initialized NVRAM files in a master repository. This helps prevent \"Factory Settings Restored\" errors on certain tables.","id":"nvram","min_manager_version":"80","name":"NVRAM Assistance","order":40,"panel":"nvram","platforms":null,"version":"1.0.0"}
