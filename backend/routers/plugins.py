@@ -45,20 +45,20 @@ def _list_payload():
 
 
 @router.get("")
-async def list_plugins():
+def list_plugins():
     """The effective plugin list; also runs the throttled catalog check."""
     plugin_catalog.check_for_update()
     return _list_payload()
 
 
 @router.get("/catalog")
-async def get_catalog():
+def get_catalog():
     """Catalog status only (version, source, last check)."""
     return plugin_catalog.catalog_info()
 
 
 @router.post("/catalog/check")
-async def check_catalog_now():
+def check_catalog_now():
     """Force a catalog check, then return the refreshed list."""
     result = plugin_catalog.check_for_update(force=True)
     payload = _list_payload()
@@ -114,10 +114,10 @@ def _set_installed(plugin_id, installed):
 
 
 @router.post("/{plugin_id}/add")
-async def add_plugin(plugin_id: str):
+def add_plugin(plugin_id: str):
     return _set_installed(plugin_id, True)
 
 
 @router.post("/{plugin_id}/remove")
-async def remove_plugin(plugin_id: str):
+def remove_plugin(plugin_id: str):
     return _set_installed(plugin_id, False)

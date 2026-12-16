@@ -37,6 +37,7 @@ database check (:mod:`backend.services.spike.db_update`):
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -44,6 +45,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from datetime import date
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -115,7 +117,13 @@ def validate_url(url):
 
 
 def _valid_date_string(value):
-    return isinstance(value, str) and bool(_DATE_RE.match(value))
+    if not isinstance(value, str) or not _DATE_RE.match(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 # ── Check state file ────────────────────────────────────────────────
@@ -264,20 +272,24 @@ def _load_catalog_file(path):
 
 
 def current_catalog(support_dir=None):
-    """The catalog in use: the downloaded copy when valid, else bundled.
+    """The catalog in use: the downloaded copy when valid and not older
+    than the bundled copy, else bundled.
 
     Returns ``{"catalog": <dict or None>, "source": "downloaded" |
     "bundled", "catalog_version": <date str or None>}``.  Never raises.
     """
     support_dir = _resolve_support_dir(support_dir)
     downloaded = _load_catalog_file(_downloaded_path(support_dir))
-    if downloaded is not None:
+    bundled = _load_catalog_file(BUNDLED_CATALOG_PATH)
+    if downloaded is not None and (
+        bundled is None
+        or downloaded["catalog_version"] >= bundled["catalog_version"]
+    ):
         return {
             "catalog": downloaded,
             "source": "downloaded",
             "catalog_version": downloaded["catalog_version"],
         }
-    bundled = _load_catalog_file(BUNDLED_CATALOG_PATH)
     if bundled is not None:
         return {
             "catalog": bundled,
@@ -293,7 +305,13 @@ def catalog_info(support_dir=None):
     info = current_catalog(support_dir)
     state = _read_state(support_dir)
     last = state.get("last_check")
-    info["last_check"] = last if isinstance(last, (int, float)) else None
+    info["last_check"] = (
+        last
+        if isinstance(last, (int, float))
+        and not isinstance(last, bool)
+        and math.isfinite(last)
+        else None
+    )
     info["last_result"] = state.get("last_result")
     info["disabled"] = _updates_disabled()
     return info
@@ -352,7 +370,9 @@ def _check_for_update_locked(support_dir=None, now=None, opener=None,
     if (
         not force
         and isinstance(last_check, (int, float))
-        and now - float(last_check) < CHECK_INTERVAL_SECONDS
+        and not isinstance(last_check, bool)
+        and math.isfinite(last_check)
+        and 0 <= now - float(last_check) < CHECK_INTERVAL_SECONDS
     ):
         return "throttled"
 

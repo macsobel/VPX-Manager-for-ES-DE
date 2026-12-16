@@ -420,12 +420,21 @@ const ToolsPage = {
             // plugins existed.
             data = null;
         }
-        const byId = {};
+        if (grid && !grid.isConnected) return;
+        const byId = Object.create(null);
         if (data && Array.isArray(data.plugins)) {
             this._plugins = data.plugins;
+            const cardById = new Map();
+            const panelById = new Map();
+            document.querySelectorAll('[data-plugin-card]').forEach(el => {
+                cardById.set(el.getAttribute('data-plugin-card'), el);
+            });
+            document.querySelectorAll('[data-plugin-panel]').forEach(el => {
+                panelById.set(el.getAttribute('data-plugin-panel'), el);
+            });
             for (const p of data.plugins) {
                 byId[p.id] = p;
-                const card = document.querySelector(`[data-plugin-card="${p.id}"]`);
+                const card = cardById.get(p.id) || null;
                 if (p.state === 'error') {
                     const errorCard = this._pluginErrorCard(p);
                     if (card) card.replaceWith(errorCard);
@@ -434,7 +443,7 @@ const ToolsPage = {
                 }
                 if (!p.platform_visible || !p.installed) {
                     if (card) card.remove();
-                    const panel = document.querySelector(`[data-plugin-panel="${p.id}"]`);
+                    const panel = panelById.get(p.id) || null;
                     if (panel) panel.remove();
                 } else if (card) {
                     this._appendPluginRemoveButton(card, p);
@@ -742,23 +751,41 @@ const ToolsPage = {
         const btn = document.getElementById('btn-vpmu-update');
         if (wrap) wrap.style.display = '';
         if (btn) btn.disabled = true;
+        let timerId = null;
+        const clearIfCurrent = () => {
+            if (this._vpmuPoll === timerId) this._vpmuPoll = null;
+        };
         const tick = async () => {
             if (wrap && !wrap.isConnected) {
-                this._vpmuPoll = null;
+                clearIfCurrent();
                 return;
             }
             try {
                 const res = await fetch('/api/tools/vpmu/update/progress');
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
+                if (!res.ok) {
+                    clearIfCurrent();
+                    if (wrap) wrap.style.display = 'none';
+                    if (btn) btn.disabled = false;
+                    return;
+                }
                 const data = await res.json();
-                if (wrap && !wrap.isConnected) return;
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
                 const task = data.task || {};
                 if (bar) bar.style.width = `${task.percentage || 0}%`;
                 if (text) text.textContent = task.message || '';
                 if (task.status === 'running' || task.status === 'idle') {
-                    this._vpmuPoll = setTimeout(tick, 800);
+                    timerId = setTimeout(tick, 800);
+                    this._vpmuPoll = timerId;
                     return;
                 }
-                this._vpmuPoll = null;
+                clearIfCurrent();
                 if (wrap) wrap.style.display = 'none';
                 if (btn) btn.disabled = false;
                 if (outcome) {
@@ -776,7 +803,7 @@ const ToolsPage = {
                 }
                 this.loadVpmuStatus();
             } catch (e) {
-                this._vpmuPoll = null;
+                clearIfCurrent();
                 if (wrap) wrap.style.display = 'none';
                 if (btn) btn.disabled = false;
             }
@@ -849,6 +876,7 @@ const ToolsPage = {
     async loadPinoneSdlStatus() {
         try {
             const res = await fetch('/api/tools/pinone-sdl/status');
+            if (!res.ok) return;
             const data = await res.json();
             // macOS only: on any other platform the card is never built.
             if (data.state === 'not_applicable' || data.platform_supported === false) {
@@ -915,7 +943,7 @@ const ToolsPage = {
 
     _ensurePinoneCard() {
         if (document.getElementById('pinone-sdl-card')) return;
-        const grid = document.querySelector('.settings-grid');
+        const grid = document.getElementById('tools-grid');
         if (!grid) return;
         const wrap = document.createElement('div');
         wrap.innerHTML = this._pinoneCardHtml();
@@ -1078,23 +1106,41 @@ const ToolsPage = {
         const btn = document.getElementById('btn-ht-update');
         if (wrap) wrap.style.display = '';
         if (btn) btn.disabled = true;
+        let timerId = null;
+        const clearIfCurrent = () => {
+            if (this._htPoll === timerId) this._htPoll = null;
+        };
         const tick = async () => {
             if (wrap && !wrap.isConnected) {
-                this._htPoll = null;
+                clearIfCurrent();
                 return;
             }
             try {
                 const res = await fetch('/api/tools/headtracking/update/progress');
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
+                if (!res.ok) {
+                    clearIfCurrent();
+                    if (wrap) wrap.style.display = 'none';
+                    if (btn) btn.disabled = false;
+                    return;
+                }
                 const data = await res.json();
-                if (wrap && !wrap.isConnected) return;
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
                 const task = data.task || {};
                 if (bar) bar.style.width = `${task.percentage || 0}%`;
                 if (text) text.textContent = task.message || '';
                 if (task.status === 'running' || task.status === 'idle') {
-                    this._htPoll = setTimeout(tick, 800);
+                    timerId = setTimeout(tick, 800);
+                    this._htPoll = timerId;
                     return;
                 }
-                this._htPoll = null;
+                clearIfCurrent();
                 if (wrap) wrap.style.display = 'none';
                 if (btn) btn.disabled = false;
                 if (outcome) {
@@ -1112,7 +1158,7 @@ const ToolsPage = {
                 }
                 this.loadHeadTrackingStatus();
             } catch (e) {
-                this._htPoll = null;
+                clearIfCurrent();
                 if (wrap) wrap.style.display = 'none';
                 if (btn) btn.disabled = false;
             }

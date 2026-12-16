@@ -120,7 +120,7 @@ def validate_manifest(data, source="<manifest>"):
     if not isinstance(description, str):
         raise ValueError(f"{source}: 'description' must be a string")
     min_manager = data.get("min_manager_version", "0")
-    if not isinstance(min_manager, (str, int)):
+    if not isinstance(min_manager, (str, int)) or isinstance(min_manager, bool):
         raise ValueError(f"{source}: 'min_manager_version' must be a string")
     platforms = data.get("platforms", None)
     if platforms is not None:
@@ -143,11 +143,15 @@ def validate_manifest(data, source="<manifest>"):
         raise ValueError(f"{source}: 'panel' must be a string or null")
     prefixes = data.get("api_prefixes", [])
     if not isinstance(prefixes, list) or not all(
-        isinstance(p, str) and p.startswith("/api/") for p in prefixes
+        isinstance(p, str)
+        and p.startswith("/api/")
+        and len(p.rstrip("/")) > len("/api")
+        for p in prefixes
     ):
         raise ValueError(
             f"{source}: 'api_prefixes' must be a list of '/api/...' prefixes"
         )
+    prefixes = [p.rstrip("/") for p in prefixes]
     return {
         "id": plugin_id,
         "name": name,
@@ -279,9 +283,11 @@ def list_plugins(support_dir=None, bundled_dir=None, catalog_data=None,
 
     catalog_by_id = {}
     if isinstance(catalog_data, dict):
-        for entry in catalog_data.get("plugins") or []:
-            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
-                catalog_by_id[entry["id"]] = entry
+        raw_plugins = catalog_data.get("plugins")
+        if isinstance(raw_plugins, list):
+            for entry in raw_plugins:
+                if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                    catalog_by_id[entry["id"]] = entry
 
     plugins = []
     for manifest in manifests.values():
@@ -385,13 +391,13 @@ def blocked_plugin_for_path(path, support_dir=None, bundled_dir=None):
         return None
     best = None
     for manifest in manifests.values():
-        if overrides.get(manifest["id"], True):
-            continue
         for prefix in manifest["api_prefixes"]:
             if path == prefix or path.startswith(prefix + "/"):
                 if best is None or len(prefix) > len(best[0]):
                     best = (prefix, manifest["id"])
-    return best[1] if best else None
+    if best is None:
+        return None
+    return None if overrides.get(best[1], True) else best[1]
 
 
 async def plugin_gate_middleware(request, call_next):

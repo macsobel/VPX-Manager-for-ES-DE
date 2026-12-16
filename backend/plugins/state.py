@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -44,7 +45,16 @@ __all__ = [
 STATE_FILENAME = "plugins_state.json"
 STATE_VERSION = 1
 
-_cache = {"path": None, "mtime": None, "overrides": {}}
+_lock = threading.Lock()
+_cache = {"path": None, "stat_key": None, "overrides": {}}
+
+
+def _stat_key(path):
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return None
 
 
 def resolve_support_dir(support_dir=None):
@@ -78,17 +88,15 @@ def _read_overrides(path):
 
 
 def installed_overrides(support_dir=None):
-    """The recorded install overrides, mtime-cached.  Never raises."""
+    """The recorded install overrides, stat-cached.  Never raises."""
     path = _state_path(support_dir)
-    try:
-        mtime = path.stat().st_mtime if path.exists() else None
-    except OSError:
-        mtime = None
-    if _cache["path"] == str(path) and _cache["mtime"] == mtime:
-        return dict(_cache["overrides"])
-    overrides = _read_overrides(path) if mtime is not None else {}
-    _cache.update({"path": str(path), "mtime": mtime, "overrides": overrides})
-    return dict(overrides)
+    with _lock:
+        key = _stat_key(path)
+        if _cache["path"] == str(path) and _cache["stat_key"] == key:
+            return dict(_cache["overrides"])
+        overrides = _read_overrides(path) if key is not None else {}
+        _cache.update({"path": str(path), "stat_key": key, "overrides": overrides})
+        return dict(overrides)
 
 
 def _write_state_file(support_dir, plugins_map):
@@ -121,23 +129,22 @@ def set_installed(plugin_id, installed, support_dir=None, now=None):
     """
     support_dir = resolve_support_dir(support_dir)
     path = _state_path(support_dir)
-    existing = {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("plugins"), dict):
-            existing = data["plugins"]
-    except Exception:
+    with _lock:
         existing = {}
-    plugins_map = dict(existing)
-    plugins_map[str(plugin_id)] = {
-        "installed": bool(installed),
-        "changed_at": float(time.time() if now is None else now),
-    }
-    _write_state_file(support_dir, plugins_map)
-    overrides = _read_overrides(path)
-    try:
-        mtime = path.stat().st_mtime
-    except OSError:
-        mtime = None
-    _cache.update({"path": str(path), "mtime": mtime, "overrides": overrides})
-    return overrides
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("plugins"), dict):
+                existing = data["plugins"]
+        except Exception:
+            existing = {}
+        plugins_map = dict(existing)
+        plugins_map[str(plugin_id)] = {
+            "installed": bool(installed),
+            "changed_at": float(time.time() if now is None else now),
+        }
+        _write_state_file(support_dir, plugins_map)
+        overrides = _read_overrides(path)
+        _cache.update(
+            {"path": str(path), "stat_key": _stat_key(path), "overrides": overrides}
+        )
+        return dict(overrides)
