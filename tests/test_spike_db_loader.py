@@ -1,14 +1,18 @@
 """Tests for the sets_db.json loader and the regen JSON emission.
 
 All fixtures are synthetic: small hand-built payloads written to tmp
-dirs, never real ROM data. The bundled database's db_version is
-2026-12-14 (see tests/test_spike_sets_data.py).
+dirs, never real ROM data. BUNDLED_VERSION is read from the bundled
+database itself, never hardcoded: the weekly sets-db workflow
+regenerates sets_db.json (bumping db_version) and then runs this
+file as its publish gate, so a hardcoded date would fail the gate
+on exactly the runs that have an update to publish.
 """
 
 import copy
 import importlib.util
 import json
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -18,7 +22,12 @@ from backend.services.spike.sets_db import SetsDBError
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SPIKE_DIR = REPO_ROOT / "backend" / "services" / "spike"
-BUNDLED_VERSION = "2026-12-14"
+BUNDLED_VERSION = json.loads(
+    (SPIKE_DIR / "sets_db.json").read_text(encoding="utf-8"))["db_version"]
+# A version safely newer than whatever is bundled right now, for the
+# "downloaded update is adopted" tests.
+NEWER_VERSION = (date.fromisoformat(BUNDLED_VERSION)
+                 + timedelta(days=30)).isoformat()
 
 
 def _load(name, path):
@@ -34,7 +43,7 @@ regen = _load("regen_sets_data_loader_test", SPIKE_DIR / "regen_sets_data.py")
 from tests.test_spike_sets_data import SNIPPET  # noqa: E402
 
 
-def make_payload(db_version="2026-12-20", title="Demo LE 1.00.0"):
+def make_payload(db_version=NEWER_VERSION, title="Demo LE 1.00.0"):
     """A minimal valid payload with one synthetic set."""
     return {
         "format_version": 1,
@@ -96,10 +105,10 @@ def test_bundled_missing_raises(tmp_path):
 
 def test_downloaded_newer_date_adopted(support):
     support.mkdir()
-    write_downloaded(support, make_payload(db_version="2026-12-20"))
+    write_downloaded(support, make_payload(db_version=NEWER_VERSION))
     db = sets_db.load_database(support_dir=support)
     assert db.source == "downloaded"
-    assert db.db_version == "2026-12-20"
+    assert db.db_version == NEWER_VERSION
     assert db.SPIKE2_SETS[0]["set"] == "demo_100h"
 
 
@@ -132,7 +141,7 @@ def test_downloaded_same_date_identical_content_uses_bundled(support):
 def test_downloaded_newer_date_identical_content_not_adopted(support):
     support.mkdir()
     payload = json.loads(sets_db.bundled_path().read_text())
-    payload["db_version"] = "2027-01-01"  # newer stamp, same data
+    payload["db_version"] = NEWER_VERSION  # newer stamp, same data
     write_downloaded(support, payload)
     db = sets_db.load_database(support_dir=support)
     assert db.source == "bundled"
@@ -142,10 +151,10 @@ def test_downloaded_update_picked_up_mid_session(support):
     support.mkdir()
     first = sets_db.load_database(support_dir=support)
     assert first.source == "bundled"
-    write_downloaded(support, make_payload(db_version="2026-12-25"))
+    write_downloaded(support, make_payload(db_version=NEWER_VERSION))
     second = sets_db.load_database(support_dir=support)
     assert second.source == "downloaded"
-    assert second.db_version == "2026-12-25"
+    assert second.db_version == NEWER_VERSION
 
 
 # ── Bad downloaded copies are ignored ───────────────────────────────
@@ -204,7 +213,7 @@ def test_parse_database_bytes_roundtrip_shapes():
     assert db.SPIKE1_SETS[0]["files"] == [("a.bin", 1, 0x1)]
     assert db.CGC_ROMS == {"pf": [("pf.bin", 2, 0x2)]}
     assert db.FH2_ROMS == [("fh.bin", 3, 0x3)]
-    assert db.version == db.db_version == "2026-12-20"
+    assert db.version == db.db_version == NEWER_VERSION
 
 
 # ── Regen JSON emission ─────────────────────────────────────────────
