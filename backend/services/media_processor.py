@@ -27,7 +27,9 @@ def rotate_image(file_path: str, angle: int):
         logger.error(f"Error rotating image {file_path} with sips: {e}")
         # Fallback to Pillow if sips fails (e.g. if we were on Linux, but this app is Mac-focused)
         try:
-
+            # Normalize like rotate_video_metadata_manual does, so
+            # 450 means 90 and -90 means 270 for the comparisons below.
+            angle = angle % 360
             with Image.open(file_path) as img:
                 if angle == 90:
                     method = Image.ROTATE_270
