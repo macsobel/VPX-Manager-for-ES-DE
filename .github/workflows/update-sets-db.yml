@@ -1,0 +1,245 @@
+# Update Spike Sets Database
+#
+# Purpose
+# -------
+# Regenerates the live Spike sets database
+# (backend/services/spike/sets_db.json plus its companion
+# backend/services/spike/sets_db.manifest.json) from the BSD-3-Clause
+# marked set tables in the upstream VPMU repository, and publishes the
+# result so installed copies of the app can pick up new/changed sets
+# without an app release.
+#
+# Publishing model: FULLY HANDS-OFF, DIRECT COMMIT
+# ------------------------------------------------
+# This workflow commits and pushes the regenerated data files DIRECTLY
+# to the branch it runs on (for scheduled runs, the default branch,
+# `main`). There is NO pull request and NO human approval step. That is
+# a deliberate decision by the project owner, not an oversight: the
+# data is pure set-matching data (file names, sizes, CRC-32s), the app
+# never executes database content, and the gates below run before
+# anything is published. See backend/services/spike/NOTICE.md,
+# "Security model", for the stated residual risk of this model.
+#
+# Publish target / URL consistency requirement
+# --------------------------------------------
+# The app fetches the database from raw URLs on `main`:
+#   https://raw.githubusercontent.com/macsobel/VPX-Manager-for-ES-DE/main/backend/services/spike/sets_db.json
+#   https://raw.githubusercontent.com/macsobel/VPX-Manager-for-ES-DE/main/backend/services/spike/sets_db.manifest.json
+# The paths this workflow commits to on `main` MUST therefore remain
+# exactly backend/services/spike/sets_db.json and
+# backend/services/spike/sets_db.manifest.json. Renaming or moving
+# either file in the repo silently breaks live updates for every
+# installed app until the app's URLs are updated too.
+#
+# Switching to a PR-based flow later
+# ----------------------------------
+# If human review is ever wanted: give this workflow a
+# `pull-requests: write` permission, replace the commit step's direct
+# `git push` with a push to a dedicated update branch, and open a pull
+# request from that branch (e.g. with `gh pr create` or an action such
+# as peter-evans/create-pull-request). Everything else — schedule,
+# regeneration, gates, diff check, change summary — stays as is; only
+# the final publish step changes.
+#
+# Security notes
+# --------------
+# - Least privilege: the job's GITHUB_TOKEN gets `contents: write`
+#   only — no pull-requests or other permissions.
+# - License gate: regen_sets_data.py refuses to run (exit 1) unless
+#   every VPMU source file's first line is exactly
+#   `// license:BSD-3-Clause`. A gate trip fails this job and nothing
+#   is committed.
+# - Test gate: the database/generator test subset must pass before
+#   anything is committed. Any failure fails the job; nothing is
+#   published.
+# - No step is allowed to fail silently: a failed regeneration, test
+#   run, or push fails the whole job loudly.
+# - Pushes are never forced. If another run pushed first, the push
+#   fails and the job fails; the next scheduled run regenerates from
+#   the new state. Runs are also serialized via the concurrency group
+#   below so two runs cannot interleave pushes.
+
+name: Update Spike Sets Database
+
+on:
+  schedule:
+    # Monday 06:00 UTC
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  update-sets-db:
+    name: Regenerate and publish Spike sets database
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    # Only what the database test subset needs: the subset's imports
+    # (tests/test_spike_sets_data.py, tests/test_spike_db_loader.py,
+    # tests/test_spike_set_builder.py and the backend modules they pull
+    # in) are standard-library only, so pytest alone is enough.
+    - name: Install test dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install pytest
+
+    # License gate lives inside the regen script: if any VPMU source
+    # file lacks the exact BSD-3-Clause first line, this step exits
+    # non-zero, the job fails, and nothing below runs.
+    - name: Regenerate sets database from VPMU
+      run: python3 backend/services/spike/regen_sets_data.py
+
+    # Test gate: a failure here fails the job and nothing is published.
+    - name: Run database test subset
+      run: |
+        python -m pytest tests/test_spike_sets_data.py tests/test_spike_db_loader.py tests/test_spike_set_builder.py -q
+
+    # The diff gate is purely content-based (git status on the two
+    # data files), so a same-day republication — same db_version date,
+    # changed data, new hash — is still detected and published.
+    - name: Check for database changes
+      id: changes
+      run: |
+        if [ -n "$(git status --porcelain -- backend/services/spike/sets_db.json backend/services/spike/sets_db.manifest.json)" ]; then
+          echo "has_changes=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          echo "No changes to the Spike sets database — nothing to publish."
+        fi
+
+    - name: Summarize database changes
+      id: summary
+      if: steps.changes.outputs.has_changes == 'true'
+      run: |
+        python3 - <<'PYEOF'
+        import json
+        import os
+        import subprocess
+        from pathlib import Path
+
+        DATA_REL = "backend/services/spike/sets_db.json"
+        MANIFEST_REL = "backend/services/spike/sets_db.manifest.json"
+
+
+        def committed(rel):
+            result = subprocess.run(
+                ["git", "show", f"HEAD:{rel}"],
+                capture_output=True, text=True,
+            )
+            if result.returncode != 0:
+                return {}
+            try:
+                return json.loads(result.stdout)
+            except json.JSONDecodeError:
+                return {}
+
+
+        def on_disk(rel):
+            try:
+                return json.loads(Path(rel).read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return {}
+
+
+        def by_name(entries):
+            named = {}
+            if isinstance(entries, list):
+                for entry in entries:
+                    if isinstance(entry, dict):
+                        name = entry.get("set") or entry.get("name")
+                        if name:
+                            named[str(name)] = entry
+            return named
+
+
+        old_db = committed(DATA_REL)
+        new_db = on_disk(DATA_REL)
+        old_manifest = committed(MANIFEST_REL)
+        new_manifest = on_disk(MANIFEST_REL)
+        # The database version IS the upstream snapshot date
+        # ("db_version": "YYYY-MM-DD").
+        old_db_version = old_manifest.get("db_version", "?")
+        new_db_version = new_manifest.get("db_version", "?")
+        upstream_commit = new_manifest.get("upstream_commit") or "unknown"
+
+        lines = [
+            f"Database version: {old_db_version} -> {new_db_version}",
+            f"Upstream VPMU commit: {upstream_commit}",
+        ]
+        for key in ("spike2_sets", "spike1_sets"):
+            old_map = by_name(old_db.get(key))
+            new_map = by_name(new_db.get(key))
+            added = sorted(set(new_map) - set(old_map))
+            removed = sorted(set(old_map) - set(new_map))
+            changed = sorted(
+                name for name in set(old_map) & set(new_map)
+                if json.dumps(old_map[name], sort_keys=True)
+                != json.dumps(new_map[name], sort_keys=True)
+            )
+            lines.append(
+                f"{key}: {len(added)} added, {len(removed)} removed, "
+                f"{len(changed)} changed"
+            )
+            for label, names in (("added", added), ("removed", removed),
+                                 ("changed", changed)):
+                if names:
+                    shown = ", ".join(names[:20])
+                    if len(names) > 20:
+                        shown += f" (+{len(names) - 20} more)"
+                    lines.append(f"  {label}: {shown}")
+
+        summary = "\n".join(lines)
+        print(summary)
+
+        temp = Path(os.environ["RUNNER_TEMP"])
+        summary_path = temp / "change-summary.txt"
+        summary_path.write_text(summary + "\n", encoding="utf-8")
+        commit_message_path = temp / "commit-message.txt"
+        commit_message_path.write_text(
+            f"Update Spike sets database from VPMU ({new_db_version})\n"
+            f"\n"
+            f"{summary}\n"
+            f"\n"
+            f"Regenerated by the Update Spike Sets Database workflow.\n"
+            f"License gate passed: every VPMU source file verified to\n"
+            f"carry the // license:BSD-3-Clause first line, and the\n"
+            f"database test subset passed before this commit.\n",
+            encoding="utf-8",
+        )
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+            fh.write(f"db_version={new_db_version}\n")
+            fh.write(f"upstream_commit={upstream_commit}\n")
+            fh.write(f"summary_path={summary_path}\n")
+            fh.write(f"commit_message_path={commit_message_path}\n")
+        PYEOF
+
+    # Fully hands-off publish: commit the two data files and push
+    # directly to the branch this run is on (main for scheduled runs).
+    # Never force-push: if another run pushed first, this push fails
+    # and the job fails loudly.
+    - name: Commit and push updated database
+      if: steps.changes.outputs.has_changes == 'true'
+      env:
+        COMMIT_MESSAGE_FILE: ${{ steps.summary.outputs.commit_message_path }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        git add backend/services/spike/sets_db.json backend/services/spike/sets_db.manifest.json
+        git commit -F "$COMMIT_MESSAGE_FILE"
+        git push origin "HEAD:${{ github.ref_name }}"
