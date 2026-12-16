@@ -134,6 +134,7 @@ def _resolve(overrides):
     return {
         "home": home,
         "os_name": os_name,
+        "machine": overrides.get("machine"),
         "support_dir": _support_dir(overrides),
         "user_dir": user_dir,
         "app": app,
@@ -195,7 +196,7 @@ def _platform_libkey(os_name=None, machine=None):
     return "linux.aarch64" if arm else "linux.x64"
 
 
-def is_headtracking_plugin_dir(path, os_name=None):
+def is_headtracking_plugin_dir(path, os_name=None, machine=None):
     """True when ``path`` holds the Head Tracking plugin for this
     platform: plugin.cfg [configuration] id = "headtracking" and the
     library named for this platform in [libraries] exists inside."""
@@ -209,7 +210,7 @@ def is_headtracking_plugin_dir(path, os_name=None):
     if (cfg.get("configuration", {}).get("id") or "").lower() != "headtracking":
         return False
     lib = cfg.get("libraries", {}).get(
-        _platform_libkey(os_name=os_name)
+        _platform_libkey(os_name=os_name, machine=machine)
     )
     if not lib:
         return False
@@ -229,7 +230,7 @@ def plugin_target(user_dir):
     return Path(user_dir) / "plugins" / PLUGIN_DIR_NAME
 
 
-def find_app_copy(app, os_name=None):
+def find_app_copy(app, os_name=None, machine=None):
     """A Head Tracking copy inside the VPX install itself, or None.
 
     VPX loads its own ``plugins`` folder before the per-user one, so
@@ -247,7 +248,7 @@ def find_app_copy(app, os_name=None):
         app / "Contents" / "MacOS" / "plugins" / PLUGIN_DIR_NAME,
     ]
     for cand in candidates:
-        if is_headtracking_plugin_dir(cand, os_name=os_name):
+        if is_headtracking_plugin_dir(cand, os_name=os_name, machine=machine):
             return cand
     return None
 
@@ -319,9 +320,16 @@ def check_readiness(repair=False, **overrides):
     v_ok = vpmu_setup.version_ok(version)
     target = plugin_target(user_dir)
     plugin_present = bool(
-        target and is_headtracking_plugin_dir(target, os_name=env["os_name"])
+        target
+        and is_headtracking_plugin_dir(
+            target, os_name=env["os_name"], machine=env["machine"]
+        )
     )
-    app_copy = find_app_copy(app, os_name=env["os_name"]) if app else None
+    app_copy = (
+        find_app_copy(app, os_name=env["os_name"], machine=env["machine"])
+        if app
+        else None
+    )
     enabled = _ini_enabled(ini_path) if ini_path else False
     state = _read_state(support)
     ini_pending = bool(state.get("ini_pending"))
@@ -429,7 +437,7 @@ def _extract_package(package_path, tmp_dir):
             tar.extractall(tmp_dir, members=members)
 
 
-def _find_package_root(extract_dir, os_name=None):
+def _find_package_root(extract_dir, os_name=None, machine=None):
     """The extracted dir (top level or one level down) holding a
     Head Tracking plugin.cfg for this platform."""
     extract_dir = Path(extract_dir)
@@ -437,7 +445,7 @@ def _find_package_root(extract_dir, os_name=None):
     if extract_dir.is_dir():
         candidates.extend(sorted(p for p in extract_dir.iterdir() if p.is_dir()))
     for cand in candidates:
-        if is_headtracking_plugin_dir(cand, os_name=os_name):
+        if is_headtracking_plugin_dir(cand, os_name=os_name, machine=machine):
             return cand
     return None
 
@@ -495,7 +503,9 @@ def install_package(package_path, version=None, **overrides):
             )
             return _finish()
 
-        root = _find_package_root(tmp_dir, os_name=env["os_name"])
+        root = _find_package_root(
+            tmp_dir, os_name=env["os_name"], machine=env["machine"]
+        )
         if root is None:
             result["error"] = (
                 "That package does not look like a Head Tracking release "
@@ -505,7 +515,7 @@ def install_package(package_path, version=None, **overrides):
 
         cfg = vpmu_setup._read_ini_file(root / "plugin.cfg")
         lib_name = cfg.get("libraries", {}).get(
-            _platform_libkey(os_name=env["os_name"])
+            _platform_libkey(os_name=env["os_name"], machine=env["machine"])
         )
         lib_src = root / lib_name
         target = plugin_target(user_dir)

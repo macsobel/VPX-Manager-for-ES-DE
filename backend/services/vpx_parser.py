@@ -202,6 +202,35 @@ class VPXParser:
             return ""
 
     @staticmethod
+    def _strip_vbs_comments(script_text: str) -> str:
+        """Strip VBScript single-quote and REM comments while keeping string literals."""
+        cleaned_lines = []
+        for line in script_text.splitlines():
+            in_str = False
+            cut = len(line)
+            i = 0
+            n = len(line)
+            while i < n:
+                ch = line[i]
+                if ch == '"':
+                    if in_str and i + 1 < n and line[i + 1] == '"':
+                        i += 2
+                        continue
+                    in_str = not in_str
+                elif not in_str and ch == "'":
+                    cut = i
+                    break
+                i += 1
+            code = line[:cut]
+            stripped = code.lstrip()
+            if stripped[:3].lower() == "rem" and (
+                len(stripped) == 3 or stripped[3].isspace()
+            ):
+                code = ""
+            cleaned_lines.append(code)
+        return "\n".join(cleaned_lines)
+
+    @staticmethod
     def uses_pinmame(script_text: str) -> bool:
         """True when a table script actually drives PinMAME.
 
@@ -210,7 +239,7 @@ class VPXParser:
         """
         if not script_text:
             return False
-        return bool(_PINMAME_USAGE_RE.search(script_text))
+        return bool(_PINMAME_USAGE_RE.search(VPXParser._strip_vbs_comments(script_text)))
 
     @staticmethod
     def rom_names_from_script(script_text: str) -> list[str]:

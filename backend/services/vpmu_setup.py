@@ -315,8 +315,20 @@ def version_ok(version):
 
 
 def vpx_running():
-    """True when a VPinballX process is running (pgrep '^VPinballX')."""
+    """True when a VPinballX process is running."""
     try:
+        if platform.system() == "Windows":
+            proc = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq VPinballX*", "/NH", "/FO", "CSV"],
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode != 0:
+                return False
+            return any(
+                line.lstrip('"').lower().startswith("vpinballx")
+                for line in proc.stdout.splitlines()
+            )
         proc = subprocess.run(
             ["pgrep", "^VPinballX"], capture_output=True, text=True
         )

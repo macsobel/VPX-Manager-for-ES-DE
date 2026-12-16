@@ -196,6 +196,15 @@ def platform_asset_name(tag, os_name=None, machine=None):
     return f"VPMU-{tag}-{token}.tar.gz"
 
 
+def _safe_asset_name(name):
+    """True when ``name`` is a single plain filename (no path traversal)."""
+    if not isinstance(name, str) or not name or name in (".", ".."):
+        return False
+    if "/" in name or "\\" in name:
+        return False
+    return Path(name).name == name
+
+
 def select_asset(release, os_name=None, machine=None):
     """Pick this platform's asset dict from a release, or None.
 
@@ -215,6 +224,8 @@ def select_asset(release, os_name=None, machine=None):
         if not isinstance(asset, dict):
             continue
         name = asset.get("name") or ""
+        if not _safe_asset_name(name):
+            continue
         if expected and name == expected:
             return asset
         if name.endswith(f"-{token}.tar.gz"):
@@ -659,7 +670,12 @@ def latest_backup(support):
             )
         if not candidates:
             return None
-        candidates.sort(key=lambda c: c["name"])
+        candidates.sort(
+            key=lambda c: (
+                c["created"] if isinstance(c["created"], str) else "",
+                c["name"],
+            )
+        )
         return candidates[-1]
     except Exception:
         return None
@@ -764,6 +780,9 @@ def rollback_update(**overrides):
             result["error"] = "The VPMU plugin folder could not be located."
             return result
         plugin_src = backup["path"] / "plugin"
+        if not plugin_src.is_dir():
+            result["error"] = "The VPMU backup is incomplete and cannot be restored."
+            return result
         if plugin_target.exists():
             shutil.rmtree(plugin_target)
         shutil.copytree(plugin_src, plugin_target)
@@ -898,7 +917,11 @@ def perform_update(opener=None, progress=None, **overrides):
 
         download_dir = Path(support) / DOWNLOAD_DIR_NAME
         download_dir.mkdir(parents=True, exist_ok=True)
-        package_path = download_dir / asset["name"]
+        package_path = download_dir / Path(asset["name"]).name
+        if package_path.resolve().parent != download_dir.resolve():
+            result["status"] = "error"
+            result["error"] = "Refusing unsafe release asset filename."
+            return result
         try:
             _progress(0, int(asset.get("size") or 0), "Downloading VPMU…")
             _download_to_file(
@@ -998,8 +1021,17 @@ def start_update(**overrides):
                 name="vpmu-update",
                 daemon=True,
             )
+            task_registry.start_task(
+                TASK_ID, message="Checking for the latest VPMU…"
+            )
+            try:
+                thread.start()
+            except Exception as e:
+                task_registry.fail_task(
+                    TASK_ID, f"VPMU update could not start: {e}"
+                )
+                raise
             _run_thread = thread
-            thread.start()
             return True
     except Exception as e:
         logger.warning(f"vpmu update: could not start thread: {e}")
@@ -1007,8 +1039,6 @@ def start_update(**overrides):
 
 
 def _run_update(overrides):
-    task_registry.start_task(TASK_ID, message="Checking for the latest VPMU…")
-
     def _cb(current, total, message):
         task = task_registry.get_task(TASK_ID)
         task.total = total or 0

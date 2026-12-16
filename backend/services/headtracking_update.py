@@ -214,6 +214,15 @@ def platform_asset_name(tag, os_name=None, machine=None):
     return f"headtracking-{bare}-{token}.{ext}"
 
 
+def _safe_asset_name(name):
+    """True when ``name`` is a single plain filename (no path traversal)."""
+    if not isinstance(name, str) or not name or name in (".", ".."):
+        return False
+    if "/" in name or "\\" in name:
+        return False
+    return Path(name).name == name
+
+
 def select_asset(release, os_name=None, machine=None):
     """Pick this platform's asset dict from a release, or None.
 
@@ -234,6 +243,8 @@ def select_asset(release, os_name=None, machine=None):
         if not isinstance(asset, dict):
             continue
         name = asset.get("name") or ""
+        if not _safe_asset_name(name):
+            continue
         if expected and name == expected:
             return asset
         if name.endswith(f"-{token}.{ext}"):
@@ -638,7 +649,14 @@ def update_status(now=None, opener=None, force=False, **overrides):
             info["release_url"] = latest["release_url"] or RELEASES_PAGE_URL
             info["asset_name"] = latest["asset_name"]
             info["asset_supported"] = bool(latest["asset_supported"])
-        if not info["asset_supported"]:
+        if not info["asset_supported"] and (
+            latest is not None
+            or _platform_asset(
+                os_name=overrides.get("os_name"),
+                machine=overrides.get("machine"),
+            )
+            is None
+        ):
             info["unsupported_reason"] = unsupported_reason(
                 os_name=overrides.get("os_name"),
                 machine=overrides.get("machine"),
@@ -699,7 +717,12 @@ def latest_backup(support):
             )
         if not candidates:
             return None
-        candidates.sort(key=lambda c: c["name"])
+        candidates.sort(
+            key=lambda c: (
+                c["created"] if isinstance(c["created"], str) else "",
+                c["name"],
+            )
+        )
         return candidates[-1]
     except Exception:
         return None
@@ -714,7 +737,7 @@ def _make_backup(env, installed_version):
     support = env["support_dir"]
     target = headtracking_setup.plugin_target(env["user_dir"])
     if not target or not headtracking_setup.is_headtracking_plugin_dir(
-        target, os_name=env["os_name"]
+        target, os_name=env["os_name"], machine=env.get("machine")
     ):
         return None
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -780,6 +803,11 @@ def rollback_update(**overrides):
             result["error"] = "The Head Tracking plugin folder could not be located."
             return result
         plugin_src = backup["path"] / "plugin"
+        if not plugin_src.is_dir():
+            result["error"] = (
+                "The Head Tracking backup is incomplete and cannot be restored."
+            )
+            return result
         if target.exists():
             shutil.rmtree(target)
         shutil.copytree(plugin_src, target)
@@ -892,7 +920,11 @@ def perform_update(opener=None, progress=None, **overrides):
 
         download_dir = Path(support) / DOWNLOAD_DIR_NAME
         download_dir.mkdir(parents=True, exist_ok=True)
-        package_path = download_dir / asset["name"]
+        package_path = download_dir / Path(asset["name"]).name
+        if package_path.resolve().parent != download_dir.resolve():
+            result["status"] = "error"
+            result["error"] = "Refusing unsafe release asset filename."
+            return result
         try:
             _progress(0, int(asset.get("size") or 0), "Downloading Head Tracking…")
             _download_to_file(
@@ -992,8 +1024,17 @@ def start_update(**overrides):
                 name="headtracking-update",
                 daemon=True,
             )
+            task_registry.start_task(
+                TASK_ID, message="Checking for the latest Head Tracking…"
+            )
+            try:
+                thread.start()
+            except Exception as e:
+                task_registry.fail_task(
+                    TASK_ID, f"Head Tracking update could not start: {e}"
+                )
+                raise
             _run_thread = thread
-            thread.start()
             return True
     except Exception as e:
         logger.warning(f"headtracking update: could not start thread: {e}")
@@ -1001,8 +1042,6 @@ def start_update(**overrides):
 
 
 def _run_update(overrides):
-    task_registry.start_task(TASK_ID, message="Checking for the latest Head Tracking…")
-
     def _cb(current, total, message):
         task = task_registry.get_task(TASK_ID)
         task.total = total or 0

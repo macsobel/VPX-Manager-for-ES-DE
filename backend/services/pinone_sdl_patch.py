@@ -434,14 +434,14 @@ def _refusal(message, **extra):
     return result
 
 
-def _replace_file(path, data):
+def _replace_file(path, data, stat_from=None):
     """Write ``data`` over ``path`` atomically, keeping its mode."""
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         try:
-            shutil.copystat(path, tmp_name)
+            shutil.copystat(stat_from if stat_from is not None else path, tmp_name)
         except OSError:
             pass
         os.replace(tmp_name, path)
@@ -482,7 +482,10 @@ def apply_patch(**overrides):
     if library is None or not library.is_file():
         return _refusal("The SDL library was not found in the VPX app bundle.")
 
-    data = library.read_bytes()
+    try:
+        data = library.read_bytes()
+    except OSError as exc:
+        return _refusal(f"Could not read the SDL library: {exc}")
     state, version = _identify(data)
     if state == "patched":
         return _refusal(
@@ -499,16 +502,23 @@ def apply_patch(**overrides):
         return _refusal("The library's patch sites do not match the expected stock bytes.")
 
     backup = library.parent / BACKUP_NAME
-    if backup.is_file():
-        backup_state, _ = _identify(backup.read_bytes())
-        if backup_state != "stock_supported":
-            return _refusal(
-                "A backup from an earlier patch is present but is not a "
-                "recognizable stock library, so nothing was changed. "
-                f"Review {backup.name} manually before continuing."
-            )
-    else:
-        shutil.copy2(library, backup)
+    try:
+        if backup.is_file():
+            backup_state, backup_version = _identify(backup.read_bytes())
+            if backup_state != "stock_supported":
+                return _refusal(
+                    "A backup from an earlier patch is present but is not a "
+                    "recognizable stock library, so nothing was changed. "
+                    f"Review {backup.name} manually before continuing."
+                )
+            if backup_version != version:
+                _replace_file(backup, data, stat_from=library)
+        else:
+            _replace_file(backup, data, stat_from=library)
+    except OSError as exc:
+        return _refusal(
+            f"Could not back up the stock SDL library, so nothing was changed: {exc}"
+        )
 
     patched = bytearray(data)
     for offset, _stock, patched_bytes in patch_set["sites"]:
@@ -519,14 +529,17 @@ def apply_patch(**overrides):
     if not _sites_match(patched, patch_set, patched=True):
         return _refusal("The patched library failed verification, so nothing was changed.")
 
-    _replace_file(library, patched)
+    try:
+        _replace_file(library, patched)
+    except OSError as exc:
+        return _refusal(f"Could not write the patched SDL library: {exc}")
 
     runner = overrides.get("runner") or _default_runner
     rc, _out, err = runner(["codesign", "--force", "--sign", "-", str(library)])
     if rc != 0:
         # Roll the stock library back rather than leave an unsigned one.
         try:
-            _replace_file(library, backup.read_bytes())
+            _replace_file(library, data)
         except OSError:
             pass
         return _refusal(
@@ -534,7 +547,10 @@ def apply_patch(**overrides):
             f"was restored. codesign said: {err.strip() or 'unknown error'}"
         )
 
-    installed = library.read_bytes()
+    try:
+        installed = library.read_bytes()
+    except OSError as exc:
+        return _refusal(f"Could not verify the installed SDL library: {exc}")
     if not _sites_match(installed, patch_set, patched=True):
         return _refusal(
             "The installed library failed post-signing verification. "
@@ -568,15 +584,30 @@ def restore_backup(**overrides):
     backup = library.parent / BACKUP_NAME
     if not backup.is_file():
         return _refusal("No backup of the stock SDL library was found.")
-    backup_data = backup.read_bytes()
+    try:
+        backup_data = backup.read_bytes()
+    except OSError as exc:
+        return _refusal(f"Could not read the SDL library backup: {exc}")
     state, version = _identify(backup_data)
     if state != "stock_supported":
         return _refusal(
             "The backup is not a recognizable stock SDL library, so it "
             "was not restored."
         )
-    _replace_file(library, backup_data)
-    installed = library.read_bytes()
+    try:
+        _lib_state, lib_version = _identify(library.read_bytes())
+    except OSError:
+        lib_version = None
+    if lib_version is not None and lib_version != version:
+        return _refusal(
+            f"The backup is for SDL {version}, but this VPX build uses SDL "
+            f"{lib_version}, so it was not restored."
+        )
+    try:
+        _replace_file(library, backup_data)
+        installed = library.read_bytes()
+    except OSError as exc:
+        return _refusal(f"Could not restore the stock SDL library: {exc}")
     if _sha256(installed) != _sha256(backup_data):
         return _refusal("The restored library failed verification.")
     return {

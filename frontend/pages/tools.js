@@ -4,6 +4,14 @@
 
 const ToolsPage = {
     render() {
+        if (this._vpmuPoll) {
+            clearTimeout(this._vpmuPoll);
+            this._vpmuPoll = null;
+        }
+        if (this._htPoll) {
+            clearTimeout(this._htPoll);
+            this._htPoll = null;
+        }
         const container = document.getElementById('page-container');
         container.innerHTML = `
             <div class="page-header">
@@ -498,7 +506,7 @@ const ToolsPage = {
                 ? `VPMU is not installed. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`
                 : 'VPMU is not installed.';
             label = `Download and install VPMU ${info.latest_version || ''}`.trim();
-            showBtn = !!info.latest_version && info.asset_supported !== false;
+            showBtn = !!info.latest_version;
         } else if (info.state === 'unknown_version') {
             main = `VPMU is installed, but its version could not be determined. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`;
             showBtn = true;
@@ -559,9 +567,14 @@ const ToolsPage = {
         if (wrap) wrap.style.display = '';
         if (btn) btn.disabled = true;
         const tick = async () => {
+            if (wrap && !wrap.isConnected) {
+                this._vpmuPoll = null;
+                return;
+            }
             try {
                 const res = await fetch('/api/tools/vpmu/update/progress');
                 const data = await res.json();
+                if (wrap && !wrap.isConnected) return;
                 const task = data.task || {};
                 if (bar) bar.style.width = `${task.percentage || 0}%`;
                 if (text) text.textContent = task.message || '';
@@ -652,7 +665,7 @@ const ToolsPage = {
         // VPX closed) — the backend re-checks all of them on POST.
         if (applyBtn) applyBtn.style.display = info.can_apply ? '' : 'none';
         if (restoreBtn) {
-            const showRestore = info.backup_available && info.library_state === 'patched' && !info.vpx_running;
+            const showRestore = info.backup_available && info.library_state !== 'stock_supported' && !info.vpx_running;
             restoreBtn.style.display = showRestore ? '' : 'none';
         }
     },
@@ -881,9 +894,14 @@ const ToolsPage = {
         if (wrap) wrap.style.display = '';
         if (btn) btn.disabled = true;
         const tick = async () => {
+            if (wrap && !wrap.isConnected) {
+                this._htPoll = null;
+                return;
+            }
             try {
                 const res = await fetch('/api/tools/headtracking/update/progress');
                 const data = await res.json();
+                if (wrap && !wrap.isConnected) return;
                 const task = data.task || {};
                 if (bar) bar.style.width = `${task.percentage || 0}%`;
                 if (text) text.textContent = task.message || '';
