@@ -118,16 +118,14 @@ const UploadPage = {
 
                 <!-- Progress overlay -->
                 <div id="import-overlay" class="import-overlay" style="display: none;">
-                    <div class="import-overlay-content">
-                        <div class="spinner" style="width: 40px; height: 40px;"></div>
-                        <div id="import-progress-text" style="font-size: 1.1rem; font-weight: 600;">Importing table...</div>
-                    </div>
+                    <div id="import-progress-root"></div>
                 </div>
             </div>
         `;
 
         this._resetState();
         this._bindEvents();
+        this._maybeReattach('import');
     },
 
     _renderFileSlot(id, label, accept, required, color, description, iconPath, existingFiles = [], multiple = false) {
@@ -996,6 +994,441 @@ const UploadPage = {
 
     /* ── Import Action ───────────────────────────────── */
 
+    /* ═══════════════════════════════════════════════════
+       Descriptive progress (Add/Edit Files)
+       A progress card with a stage checklist, an honest
+       progress bar, heartbeat reassurance, and held
+       completion / error states. Server-side work runs as
+       jobs (see /api/jobs) that the card polls; file
+       transfers are measured locally with XHR.
+       ═══════════════════════════════════════════════════ */
+
+    _fmtBytes(n) {
+        if (n == null || isNaN(n)) return '';
+        const units = ['B', 'KB', 'MB', 'GB'];
+        let v = Math.max(0, Number(n));
+        let i = 0;
+        while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+        const text = i === 0 ? String(Math.round(v)) : (Math.round(v * 10) / 10).toString();
+        return `${text} ${units[i]}`;
+    },
+
+    _fmtClock(totalSeconds) {
+        const s = Math.max(0, Math.floor(totalSeconds || 0));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    },
+
+    _fmtEta(seconds) {
+        if (!isFinite(seconds) || seconds <= 0) return '';
+        if (seconds < 60) return `About ${Math.max(1, Math.round(seconds))} seconds left`;
+        return `About ${Math.round(seconds / 60)} minute${Math.round(seconds / 60) === 1 ? '' : 's'} left`;
+    },
+
+    _storeJobSession(info) {
+        try { sessionStorage.setItem('vpx_active_job', JSON.stringify(info)); } catch (e) { /* ignore */ }
+    },
+
+    _clearJobSession() {
+        try { sessionStorage.removeItem('vpx_active_job'); } catch (e) { /* ignore */ }
+    },
+
+    _readJobSession() {
+        try { return JSON.parse(sessionStorage.getItem('vpx_active_job') || 'null'); } catch (e) { return null; }
+    },
+
+    _createProgressCard({ title, stages }) {
+        const root = document.getElementById('import-progress-root');
+        const overlay = document.getElementById('import-overlay');
+        const esc = (s) => this._esc(s == null ? '' : String(s));
+        const stageList = stages.map(s => ({ key: s.key, label: s.label, state: 'pending', fact: null }));
+        root.innerHTML = `
+            <div class="progress-card">
+                <div class="progress-card-title"><span>${esc(title)}</span><span class="progress-card-elapsed">0:00</span></div>
+                <div class="progress-card-activity"></div>
+                <div class="progress-bar"><div class="progress-bar-fill"></div></div>
+                <div class="progress-card-sub"></div>
+                <div class="progress-card-telemetry"></div>
+                <div class="progress-card-heartbeat" style="display:none;"></div>
+                <div class="progress-stages"></div>
+                <button type="button" class="progress-details-toggle" style="display:none;">▸ Details</button>
+                <div class="progress-details" style="display:none;"></div>
+                <div class="progress-callout" style="display:none;"></div>
+                <div class="progress-actions"></div>
+            </div>`;
+        const q = (sel) => root.querySelector(sel);
+        const els = {
+            elapsed: q('.progress-card-elapsed'),
+            activity: q('.progress-card-activity'),
+            bar: q('.progress-bar'),
+            fill: q('.progress-bar-fill'),
+            sub: q('.progress-card-sub'),
+            telemetry: q('.progress-card-telemetry'),
+            heartbeat: q('.progress-card-heartbeat'),
+            stages: q('.progress-stages'),
+            detailsToggle: q('.progress-details-toggle'),
+            details: q('.progress-details'),
+            callout: q('.progress-callout'),
+            actions: q('.progress-actions'),
+        };
+        const HEARTBEAT = {
+            lookup: ['Still searching. Some databases answer slowly.', 'Still searching. Nothing is wrong, this step takes as long as the databases take.'],
+            download: ['Still downloading. A slow server can pause between files.', 'Still working. Nothing is wrong, artwork downloads are often the slowest part.'],
+            save: ['Still saving. Writing and checking a large table file can take a while.', 'Still going. Large table files take time to write and check.'],
+            snapshot: ['Still copying. A table with many files takes a while to back up.', 'Still copying your safety snapshot. Nothing is wrong.'],
+            _default: ['Still working on this step.', 'Still going. Nothing is stuck as far as VPX Manager can tell.'],
+        };
+        const card = {
+            startedAt: Date.now(),
+            lastUpdateAt: Date.now(),
+            terminal: false,
+            lostContact: false,
+            phaseKey: null,
+            _actions: new Map(),
+            _details: new Map(),
+            _detailsOpen: false,
+            _lastJobStamp: null,
+        };
+
+        card.elapsedText = () => this._fmtClock((Date.now() - card.startedAt) / 1000);
+        card.touch = () => {
+            card.lastUpdateAt = Date.now();
+            if (!card.lostContact) els.heartbeat.style.display = 'none';
+        };
+        card.setLostContact = () => {
+            card.lostContact = true;
+            els.heartbeat.textContent = 'Lost contact with VPX Manager. Retrying...';
+            els.heartbeat.classList.add('warning');
+            els.heartbeat.style.display = 'block';
+        };
+        card.clearLostContact = () => {
+            if (!card.lostContact) return;
+            card.lostContact = false;
+            els.heartbeat.classList.remove('warning');
+            els.heartbeat.style.display = 'none';
+            card.touch();
+        };
+        card._timer = setInterval(() => {
+            els.elapsed.textContent = card.elapsedText();
+            if (card.terminal || card.lostContact) return;
+            const quiet = (Date.now() - card.lastUpdateAt) / 1000;
+            const lines = HEARTBEAT[card.phaseKey] || HEARTBEAT._default;
+            if (quiet >= 25) {
+                els.heartbeat.textContent = lines[1];
+                els.heartbeat.style.display = 'block';
+            } else if (quiet >= 10) {
+                els.heartbeat.textContent = lines[0];
+                els.heartbeat.style.display = 'block';
+            } else {
+                els.heartbeat.style.display = 'none';
+            }
+        }, 1000);
+
+        const stageIcon = (state) => {
+            if (state === 'done') return '✓';
+            if (state === 'active') return '<span class="stage-dot"></span>';
+            if (state === 'error') return '✕';
+            if (state === 'skipped') return '–';
+            return '○';
+        };
+        card.renderStages = () => {
+            els.stages.innerHTML = stageList.map(s => `
+                <div class="progress-stage ${s.state}">
+                    <span class="stage-icon">${stageIcon(s.state)}</span>
+                    <span>${esc(s.label)}</span>
+                    ${s.fact ? `<span class="stage-fact">${esc(s.fact)}</span>` : ''}
+                </div>`).join('');
+        };
+        card.setStage = (key, patch) => {
+            const stage = stageList.find(s => s.key === key);
+            if (!stage) return;
+            Object.assign(stage, patch);
+            card.renderStages();
+            card.touch();
+        };
+        card.setActivity = (text) => { els.activity.textContent = text || ''; card.touch(); };
+        card.setSub = (text) => { els.sub.textContent = text || ''; card.touch(); };
+        card.setTelemetry = (text) => { els.telemetry.textContent = text || ''; };
+        card.setBar = (mode) => {
+            els.bar.classList.remove('progress-bar-indeterminate', 'progress-bar-complete', 'progress-bar-error');
+            if (mode.indeterminate) {
+                els.fill.style.width = '0%';
+                els.bar.classList.add('progress-bar-indeterminate');
+            } else if (mode.complete) {
+                els.fill.style.width = '100%';
+                els.bar.classList.add('progress-bar-complete');
+            } else if (mode.error) {
+                els.bar.classList.add('progress-bar-error');
+            } else {
+                els.fill.style.width = `${Math.round(Math.min(1, Math.max(0, mode.fraction || 0)) * 100)}%`;
+            }
+        };
+        card._renderDetails = () => {
+            const rows = [...card._details.values()];
+            els.detailsToggle.style.display = rows.length ? 'inline-block' : 'none';
+            els.details.innerHTML = rows.map(r => `
+                <div class="progress-detail-row ${r.status || ''}">
+                    <span class="detail-icon">${r.status === 'done' ? '✓' : r.status === 'error' ? '✕' : '…'}</span>
+                    <span>${esc(r.name)}</span>
+                    ${r.size ? `<span class="detail-size">${esc(r.size)}</span>` : ''}
+                </div>`).join('');
+            if (card._detailsOpen) els.details.scrollTop = els.details.scrollHeight;
+        };
+        card.addDetail = (key, row) => { card._details.set(key, { ...row }); card._renderDetails(); };
+        card.updateDetail = (key, patch) => {
+            const existing = card._details.get(key) || {};
+            card._details.set(key, { ...existing, ...patch });
+            card._renderDetails();
+        };
+        els.detailsToggle.addEventListener('click', () => {
+            card._detailsOpen = !card._detailsOpen;
+            els.details.style.display = card._detailsOpen ? 'block' : 'none';
+            els.detailsToggle.textContent = card._detailsOpen ? '▾ Details' : '▸ Details';
+            if (card._detailsOpen) els.details.scrollTop = els.details.scrollHeight;
+        });
+        card._renderActions = () => {
+            els.actions.innerHTML = '';
+            card._actions.forEach((spec, key) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = spec.kind === 'primary' ? 'btn btn-primary' : 'btn btn-secondary';
+                if (spec.kind === 'danger') btn.style.borderColor = 'rgba(248, 113, 113, 0.5)';
+                btn.textContent = spec.label;
+                btn.addEventListener('click', () => spec.onClick && spec.onClick());
+                els.actions.appendChild(btn);
+            });
+        };
+        card.setAction = (key, spec) => {
+            if (spec) card._actions.set(key, spec); else card._actions.delete(key);
+            card._renderActions();
+        };
+        card.clearActions = () => { card._actions.clear(); card._renderActions(); };
+
+        // Merge a server job payload into the card: stages by key,
+        // activity, sub-status, bar and telemetry from its counters.
+        card.mergeJob = (job) => {
+            if (job.updated_at && job.updated_at !== card._lastJobStamp) {
+                card._lastJobStamp = job.updated_at;
+                card.touch();
+            }
+            (job.stages || []).forEach(js => {
+                const local = stageList.find(s => s.key === js.key);
+                if (local) {
+                    local.state = js.state;
+                    if (js.fact != null) local.fact = js.fact;
+                }
+            });
+            card.renderStages();
+            if (job.phase) card.phaseKey = job.phase;
+            if (job.activity) els.activity.textContent = job.activity;
+            let sub = job.message || '';
+            const d = job.detail;
+            if (d && d.item_name) {
+                sub = sub ? `${sub} · ${d.item_name}` : d.item_name;
+                if (d.item_total) sub += ` (${this._fmtBytes(d.item_loaded || 0)} of ${this._fmtBytes(d.item_total)})`;
+            }
+            els.sub.textContent = sub;
+            if (job.total && job.total > 0) {
+                card.setBar({ fraction: (job.current || 0) / job.total });
+                els.telemetry.textContent = job.unit === 'bytes'
+                    ? `${this._fmtBytes(job.current || 0)} of ${this._fmtBytes(job.total)}`
+                    : `${job.current || 0} of ${job.total}`;
+            } else {
+                card.setBar({ indeterminate: true });
+                els.telemetry.textContent = '';
+            }
+            if (Array.isArray(job.details)) {
+                job.details.forEach(row => card._details.set('srv-' + row.name, {
+                    name: row.name,
+                    status: row.status,
+                    size: row.size ? this._fmtBytes(row.size) : '',
+                }));
+                card._renderDetails();
+            }
+        };
+
+        card._finish = (kind, { heading, lines, actions }) => {
+            card.terminal = true;
+            clearInterval(card._timer);
+            els.elapsed.textContent = card.elapsedText();
+            els.heartbeat.style.display = 'none';
+            card.setBar(kind === 'error' ? { error: true } : { complete: true });
+            els.activity.textContent = heading;
+            els.sub.textContent = '';
+            els.telemetry.textContent = '';
+            els.callout.className = 'progress-callout' + (kind === 'partial' ? ' partial' : kind === 'complete' ? ' success' : '');
+            els.callout.innerHTML = (lines || []).map(l => `<p>${esc(l)}</p>`).join('');
+            els.callout.style.display = 'block';
+            card.clearActions();
+            (actions || []).forEach((spec, i) => card.setAction('final-' + i, spec));
+        };
+        card.showComplete = ({ heading, lines, partial, actions }) => {
+            card._finish(partial ? 'partial' : 'complete', { heading, lines, actions });
+        };
+        card.showError = ({ message, savedNote, technical, onRetry, onClose }) => {
+            card.terminal = true;
+            clearInterval(card._timer);
+            els.heartbeat.style.display = 'none';
+            card.setBar({ error: true });
+            els.activity.textContent = 'Something went wrong';
+            els.sub.textContent = '';
+            els.telemetry.textContent = '';
+            els.callout.className = 'progress-callout';
+            els.callout.innerHTML = `<p>${esc(message)}</p>` +
+                (savedNote ? `<p>${esc(savedNote)}</p>` : '') +
+                (technical ? `<button type="button" class="progress-details-toggle" data-tech-toggle>▸ Technical details</button><div class="progress-tech" style="display:none;">${esc(technical)}</div>` : '');
+            els.callout.style.display = 'block';
+            const techToggle = els.callout.querySelector('[data-tech-toggle]');
+            if (techToggle) {
+                techToggle.addEventListener('click', () => {
+                    const tech = els.callout.querySelector('.progress-tech');
+                    const open = tech.style.display !== 'none';
+                    tech.style.display = open ? 'none' : 'block';
+                    techToggle.textContent = open ? '▸ Technical details' : '▾ Technical details';
+                });
+            }
+            card.clearActions();
+            if (onRetry) card.setAction('retry', { label: 'Try again', kind: 'primary', onClick: onRetry });
+            card.setAction('close', { label: 'Close', kind: 'secondary', onClick: onClose || (() => card.destroy()) });
+        };
+        card.showJobError = (job, opts = {}) => {
+            if (job) card.mergeJob(job);
+            const err = (job && job.error) || {};
+            card.showError({
+                message: err.message || 'Something went wrong.',
+                technical: err.technical || '',
+                ...opts,
+            });
+        };
+        card.showLostJobError = (onRetry) => {
+            card.showError({
+                message: 'VPX Manager lost track of this job, so it cannot report the result.',
+                savedNote: 'If the table appears in your library, the work may have finished anyway.',
+                technical: 'The progress job was not found on the server. It may have been cleared by a restart.',
+                onRetry,
+            });
+        };
+        card.show = () => { overlay.style.display = 'flex'; };
+        card.destroy = () => {
+            clearInterval(card._timer);
+            overlay.style.display = 'none';
+            root.innerHTML = '';
+        };
+        card.renderStages();
+        return card;
+    },
+
+    // Poll a server job until it reaches a terminal state (or
+    // opts.stopWhen accepts it). Returns the last payload, or null
+    // when the server no longer knows the job.
+    async _pollJob(jobId, card, opts = {}) {
+        let failures = 0;
+        while (true) {
+            await new Promise(r => setTimeout(r, 650));
+            let job = null;
+            try {
+                job = await apiFetch(`/api/jobs/${jobId}`);
+                failures = 0;
+                card.clearLostContact();
+            } catch (e) {
+                if (e && e.message === 'Job not found') return null;
+                failures++;
+                if (failures >= 3) card.setLostContact();
+                continue;
+            }
+            card.mergeJob(job);
+            if (opts.onJob) opts.onJob(job);
+            if (job.state !== 'running') return job;
+            if (opts.stopWhen && opts.stopWhen(job)) return job;
+        }
+    },
+
+    // Wire the server-driven Cancel / Skip buttons for a job payload.
+    _wireJobActions(card, job, jobId) {
+        if (job.can_cancel) {
+            card.setAction('cancel', {
+                label: 'Cancel', kind: 'danger',
+                onClick: async () => {
+                    card.setAction('cancel', null);
+                    card.setSub('Stopping after the current step...');
+                    try { await apiFetch(`/api/jobs/${jobId}/cancel`, { method: 'POST' }); } catch (e) { /* ignore */ }
+                },
+            });
+        } else {
+            card.setAction('cancel', null);
+        }
+        if (job.can_skip) {
+            card.setAction('skip', {
+                label: 'Skip remaining artwork', kind: 'secondary',
+                onClick: async () => {
+                    card.setAction('skip', null);
+                    try { await apiFetch(`/api/jobs/${jobId}/skip`, { method: 'POST' }); } catch (e) { /* ignore */ }
+                },
+            });
+        } else {
+            card.setAction('skip', null);
+        }
+    },
+
+    // After a page refresh, reattach the progress card to a job that
+    // is still running on the server (stored in sessionStorage).
+    async _maybeReattach(flow) {
+        const saved = this._readJobSession();
+        if (!saved || saved.flow !== flow || !saved.jobId) return;
+        let job = null;
+        try { job = await apiFetch(`/api/jobs/${saved.jobId}`); } catch (e) { /* fall through */ }
+        if (!job || job.state !== 'running') { this._clearJobSession(); return; }
+
+        if (flow === 'update' && job.phase === 'send') {
+            // The files lived in the old page; they cannot be resumed.
+            const card = this._createProgressCard({
+                title: 'Updating table',
+                stages: [...job.stages, { key: 'finish', label: 'Update library' }],
+            });
+            card.show();
+            card.mergeJob(job);
+            card.showComplete({
+                heading: 'Update interrupted',
+                partial: true,
+                lines: ['This update was interrupted, for example by a page refresh. Files that were already sent stay in place.'],
+                actions: [{
+                    label: 'Close', kind: 'primary',
+                    onClick: async () => {
+                        try { await apiFetch(`/api/jobs/${saved.jobId}/cancel`, { method: 'POST' }); } catch (e) { /* ignore */ }
+                        this._clearJobSession();
+                        card.destroy();
+                    },
+                }],
+            });
+            return;
+        }
+
+        const card = this._createProgressCard({
+            title: flow === 'import' ? `Importing: ${saved.tableName || 'table'}` : 'Updating table',
+            stages: [...job.stages, { key: 'finish', label: 'Update library' }],
+        });
+        card.show();
+        const final = await this._pollJob(saved.jobId, card, {
+            onJob: (j) => this._wireJobActions(card, j, saved.jobId),
+        });
+        this._clearJobSession();
+        if (!final) { card.showLostJobError(null); return; }
+        if (final.state === 'complete') {
+            card.showComplete({
+                heading: flow === 'import' ? 'Import complete' : 'Update complete',
+                lines: ['The work finished while this page was reloading.'],
+                actions: [{ label: 'Done', kind: 'primary', onClick: () => { card.destroy(); window.location.hash = '#tables'; } }],
+            });
+        } else if (final.state === 'error') {
+            card.showJobError(final, {});
+        } else {
+            card.showComplete({
+                heading: 'Stopped',
+                partial: true,
+                lines: ['The job was stopped before it finished.'],
+                actions: [{ label: 'Close', kind: 'primary', onClick: () => card.destroy() }],
+            });
+        }
+    },
     async _doImport() {
         if (!this._state.vpxFile) return;
 
@@ -1005,152 +1438,309 @@ const UploadPage = {
             return;
         }
 
-        const overlay = document.getElementById('import-overlay');
-        const progressText = document.getElementById('import-progress-text');
-        overlay.style.display = 'flex';
-        progressText.textContent = 'Preparing import...';
         const spikePanel = document.getElementById('import-spike-panel');
         if (spikePanel) spikePanel.innerHTML = '';
 
+        const autoScrape = !!document.getElementById('import-scrape-media')?.checked;
+        const vpsId = this._state.vpsId || '';
+
+        // Companion files are sent one by one after the table exists,
+        // so folder structure is preserved via headers.
+        const secondaryFiles = [];
+        if (this._state.romFiles && this._state.romFiles.length > 0) {
+            this._state.romFiles.forEach(f => secondaryFiles.push({ file: f, type: 'rom' }));
+        }
+        const pushList = (value, type) => {
+            if (!value) return;
+            (Array.isArray(value) ? value : [value]).forEach(f => secondaryFiles.push({ file: f, type }));
+        };
+        pushList(this._state.puppackFile, 'puppack');
+        pushList(this._state.flexdmdFile, 'flexdmd');
+        pushList(this._state.musicFile, 'music');
+        pushList(this._state.altsoundFile, 'altsound');
+        pushList(this._state.altcolorFile, 'altcolor');
+
+        const stages = [
+            { key: 'send', label: 'Send table file' },
+            { key: 'save', label: 'Save table to library' },
+            ...(secondaryFiles.length ? [{ key: 'companions', label: 'Send companion files' }] : []),
+            ...(autoScrape ? [
+                { key: 'lookup', label: 'Look up artwork and details' },
+                { key: 'download', label: 'Download artwork and videos' },
+            ] : []),
+            { key: 'finish', label: 'Update library' },
+        ];
+        const card = this._createProgressCard({ title: `Importing: ${name}`, stages });
+        card.show();
+        const session = { cancelled: false, xhr: null };
+        card.setAction('cancel', {
+            label: 'Cancel', kind: 'danger',
+            onClick: () => {
+                session.cancelled = true;
+                if (session.xhr) session.xhr.abort();
+            },
+        });
+
+        let tableId = null;
+        let spikePipeline = null;
+
         try {
+            // ── Send the main files (progress measured by XHR) ──
             const formData = new FormData();
             formData.append('table_name', name);
             formData.append('manufacturer', document.getElementById('import-manufacturer')?.value?.trim() || '');
             formData.append('year', document.getElementById('import-year')?.value?.trim() || '');
-            formData.append('vps_id', this._state.vpsId || '');
+            formData.append('vps_id', vpsId);
             formData.append('table_type', this._state.vpsType || '');
             formData.append('vps_version', this._state.vpsVersion || '');
             formData.append('vps_table_url', this._state.vpsTableUrl || '');
             formData.append('ipdb_id', this._state.ipdbId || '');
             formData.append('vpx_file', this._state.vpxFile);
-
-            const autoScrape = document.getElementById('import-scrape-media')?.checked;
             formData.append('auto_scrape', autoScrape || false);
-
-            if (autoScrape) {
-                progressText.textContent = 'Importing table & searching for media...';
-            } else {
-                progressText.textContent = 'Uploading files...';
-            }
-
             if (this._state.b2sFile) formData.append('directb2s_file', this._state.b2sFile);
-            
-            // Note: rom_files, puppack_file, flexdmd_file, music_file, altsound_file, altcolor_file
-            // are now handled sequentially after table creation to support folder structures.
-            
             if (this._state.vbsFile) formData.append('vbs_file', this._state.vbsFile);
             if (this._state.iniFile) formData.append('ini_file', this._state.iniFile);
-
             if (this._state.nvramFiles && this._state.nvramFiles.length > 0) {
                 const repoNames = [];
                 this._state.nvramFiles.forEach(f => {
-                    if (typeof f === 'string') {
-                        repoNames.push(f);
-                    } else {
-                        formData.append('uploaded_nvram_files', f);
-                    }
+                    if (typeof f === 'string') repoNames.push(f);
+                    else formData.append('uploaded_nvram_files', f);
                 });
-                if (repoNames.length > 0) {
-                    formData.append('nvram_files', repoNames.join(','));
-                }
+                if (repoNames.length > 0) formData.append('nvram_files', repoNames.join(','));
             }
 
+            const mainFiles = [this._state.vpxFile, this._state.b2sFile, this._state.vbsFile, this._state.iniFile]
+                .filter(Boolean)
+                .concat((this._state.nvramFiles || []).filter(f => typeof f !== 'string'));
+            const mainTotal = mainFiles.reduce((sum, f) => sum + (f.size || 0), 0);
 
-            const data = await apiFetch('/api/upload/import-table', {
-                method: 'POST',
-                body: formData,
+            card.phaseKey = 'send';
+            card.setStage('send', { state: 'active' });
+            card.setActivity('Sending table file');
+            card.setSub(`Sending ${this._state.vpxFile.name}`);
+            card.setBar({ fraction: 0 });
+            card.touch();
+
+            let lastLoaded = 0;
+            let lastTime = performance.now();
+            let rate = 0;
+            const importPromise = window.uploadWithProgress('/api/upload/import-table', formData, {
+                onProgress: (e) => {
+                    if (!e.total) return;
+                    const now = performance.now();
+                    const dt = (now - lastTime) / 1000;
+                    if (dt >= 0.25) {
+                        const instant = (e.loaded - lastLoaded) / dt;
+                        rate = rate > 0 ? rate * 0.6 + instant * 0.4 : instant;
+                        lastLoaded = e.loaded;
+                        lastTime = now;
+                    }
+                    card.touch();
+                    if (e.loaded >= e.total) {
+                        // Hand off at once: never sit on a full bar.
+                        card.setBar({ indeterminate: true });
+                        card.setSub('Finishing the send...');
+                        card.setTelemetry('');
+                        return;
+                    }
+                    card.setBar({ fraction: e.loaded / e.total });
+                    let telemetry = `${this._fmtBytes(e.loaded)} of ${this._fmtBytes(e.total)}`;
+                    if (rate > 0) {
+                        telemetry += ` · ${this._fmtBytes(rate)}/s`;
+                        const eta = this._fmtEta((e.total - e.loaded) / rate);
+                        if (eta) telemetry += ` · ${eta}`;
+                    }
+                    card.setTelemetry(telemetry);
+                },
             });
-
-            if (data.success) {
-                const tableId = data.id;
-                let spikePipeline = data.spike_pipeline || null;
-                const vpsNote = this._state.vpsId ? ' (VPS matched)' : '';
-                Toast.success(`Table created: ${data.folder}${vpsNote}`);
-
-                // Now upload secondary files sequentially to ensure folder structure is preserved via headers
-                const secondaryFiles = [];
-                if (this._state.romFiles && this._state.romFiles.length > 0) {
-                    this._state.romFiles.forEach(f => secondaryFiles.push({ file: f, type: 'rom' }));
-                }
-                if (this._state.puppackFile) {
-                    const list = Array.isArray(this._state.puppackFile) ? this._state.puppackFile : [this._state.puppackFile];
-                    list.forEach(f => secondaryFiles.push({ file: f, type: 'puppack' }));
-                }
-                if (this._state.flexdmdFile) {
-                    const list = Array.isArray(this._state.flexdmdFile) ? this._state.flexdmdFile : [this._state.flexdmdFile];
-                    list.forEach(f => secondaryFiles.push({ file: f, type: 'flexdmd' }));
-                }
-                if (this._state.musicFile) {
-                    const list = Array.isArray(this._state.musicFile) ? this._state.musicFile : [this._state.musicFile];
-                    list.forEach(f => secondaryFiles.push({ file: f, type: 'music' }));
-                }
-                if (this._state.altsoundFile) {
-                    const list = Array.isArray(this._state.altsoundFile) ? this._state.altsoundFile : [this._state.altsoundFile];
-                    list.forEach(f => secondaryFiles.push({ file: f, type: 'altsound' }));
-                }
-                if (this._state.altcolorFile) {
-                    const list = Array.isArray(this._state.altcolorFile) ? this._state.altcolorFile : [this._state.altcolorFile];
-                    list.forEach(f => secondaryFiles.push({ file: f, type: 'altcolor' }));
-                }
-
-                if (secondaryFiles.length > 0) {
-                    let uploaded = 0;
-                    for (const { file, type } of secondaryFiles) {
-                        uploaded++;
-                        progressText.textContent = `Uploading ${uploaded}/${secondaryFiles.length}: ${file.name}...`;
-                        const fData = new FormData();
-                        fData.append('file_type', type);
-                        fData.append('file', file);
-
-                        const headers = {};
-                        if (file.webkitRelativePath) {
-                            headers['x-webkit-relative-path'] = encodeURIComponent(file.webkitRelativePath);
-                        }
-
-                        const fDataRes = await apiFetch(`/api/upload/file-to-table/${tableId}`, {
-                            method: 'POST',
-                            headers: headers,
-                            body: fData,
-                        });
-                        if (fDataRes && fDataRes.spike_pipeline) spikePipeline = fDataRes.spike_pipeline;
-                    }
-                }
-
-                if (data.scraped && data.scraped.downloaded && data.scraped.downloaded.length > 0) {
-                    Toast.success(`Successfully downloaded ${data.scraped.downloaded.length} media assets!`);
-                }
-
-                progressText.textContent = 'Import complete! Updating library...';
-
-                // Trigger a table scan refresh
-                fetch('/api/tables/scan', { method: 'POST' }).catch(() => { });
-                setTimeout(async () => {
-                    overlay.style.display = 'none';
-                    // Game-code setup runs as part of the import: silent on
-                    // success, a plain error / readiness panel only when a
-                    // step could not complete.
-                    if (spikePipeline && !spikePipeline.success) {
-                        this._handleSpikePipelineFailure(spikePipeline, document.getElementById('import-spike-panel'));
-                    }
-                    const hasPupPack = this._state.puppackFile && (!Array.isArray(this._state.puppackFile) || this._state.puppackFile.length > 0);
-                    if (hasPupPack && tableId) {
-                        this._showPupPackPrompt(tableId, name);
-                    } else if (this._hasStagedPac()) {
-                        this._showPacPrompt(name);
-                    } else {
-                        this._resetState();
-                    }
-                }, 1500);
-            } else {
-                Toast.error(data.error || 'Import failed');
-                overlay.style.display = 'none';
+            session.xhr = importPromise.xhr;
+            let data;
+            try {
+                data = await importPromise;
+            } catch (e) {
+                if (e.aborted || session.cancelled) { card.destroy(); return; }
+                throw e;
             }
+            session.xhr = null;
+            if (!data || data.success === false || !data.job_id) {
+                throw new Error((data && data.error) || 'Import failed');
+            }
+            card.setStage('send', { state: 'done', fact: this._fmtBytes(mainTotal) });
+            this._storeJobSession({ flow: 'import', jobId: data.job_id, phase: 'save', tableName: name });
+
+            // ── The server saves the table (polled job) ──
+            card.setAction('cancel', null);
+            const importJob = await this._pollJob(data.job_id, card);
+            if (!importJob) { card.showLostJobError(() => this._doImport()); return; }
+            if (importJob.state === 'error') {
+                this._clearJobSession();
+                card.showJobError(importJob, {
+                    savedNote: 'The import did not finish. If a partial table folder was left behind, remove it from the Tables page before trying again.',
+                    onRetry: () => this._doImport(),
+                });
+                return;
+            }
+            const result = importJob.result || {};
+            tableId = result.id;
+            spikePipeline = result.spike_pipeline || null;
+
+            // ── Companion files, one by one ──
+            const failedFiles = [];
+            let stoppedEarly = false;
+            if (secondaryFiles.length > 0) {
+                card.setAction('cancel', {
+                    label: 'Cancel', kind: 'danger',
+                    onClick: () => {
+                        session.cancelled = true;
+                        if (session.xhr) session.xhr.abort();
+                    },
+                });
+                const totalBytes = secondaryFiles.reduce((sum, x) => sum + (x.file.size || 0), 0);
+                card.phaseKey = 'companions';
+                card.setStage('companions', { state: 'active' });
+                card.setActivity('Sending companion files');
+                card.setBar({ fraction: 0 });
+                let sentBytes = 0;
+                let sentCount = 0;
+                for (let i = 0; i < secondaryFiles.length; i++) {
+                    if (session.cancelled) { stoppedEarly = true; break; }
+                    const { file, type } = secondaryFiles[i];
+                    card.setSub(`File ${i + 1} of ${secondaryFiles.length}: ${file.name} (${this._fmtBytes(sentBytes + (file.size || 0))} of ${this._fmtBytes(totalBytes)})`);
+                    card.addDetail('c' + i, { name: file.name, status: 'active', size: this._fmtBytes(file.size || 0) });
+                    const fData = new FormData();
+                    fData.append('file_type', type);
+                    fData.append('file', file);
+                    const headers = {};
+                    if (file.webkitRelativePath) headers['x-webkit-relative-path'] = encodeURIComponent(file.webkitRelativePath);
+                    const base = sentBytes;
+                    const p = window.uploadWithProgress(`/api/upload/file-to-table/${tableId}`, fData, {
+                        headers,
+                        onProgress: (e) => {
+                            card.touch();
+                            card.setBar({ fraction: totalBytes ? (base + (e.loaded || 0)) / totalBytes : 0 });
+                        },
+                    });
+                    session.xhr = p.xhr;
+                    try {
+                        const res = await p;
+                        if (res && res.spike_pipeline) spikePipeline = res.spike_pipeline;
+                        if (res && res.success === false) throw new Error(res.error || 'Upload failed');
+                        card.updateDetail('c' + i, { status: 'done' });
+                        sentCount++;
+                    } catch (e) {
+                        if (e.aborted) { stoppedEarly = true; break; }
+                        card.updateDetail('c' + i, { status: 'error' });
+                        failedFiles.push(file.name);
+                    }
+                    session.xhr = null;
+                    sentBytes += file.size || 0;
+                }
+                card.setAction('cancel', null);
+                card.setStage('companions', {
+                    state: failedFiles.length ? 'error' : 'done',
+                    fact: `${sentCount} of ${secondaryFiles.length} files`,
+                });
+            }
+
+            // ── Artwork lookup + download (its own polled job) ──
+            let mediaResult = null;
+            let mediaFailed = false;
+            if (autoScrape && !stoppedEarly) {
+                try {
+                    const started = await apiFetch(`/api/upload/scrape-job/${tableId}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ vps_id: vpsId }),
+                    });
+                    if (started && started.job_id) {
+                        this._storeJobSession({ flow: 'import', jobId: started.job_id, phase: 'scrape', tableName: name, tableId });
+                        const scrapeJob = await this._pollJob(started.job_id, card, {
+                            onJob: (j) => this._wireJobActions(card, j, started.job_id),
+                        });
+                        card.setAction('cancel', null);
+                        card.setAction('skip', null);
+                        if (!scrapeJob) {
+                            mediaFailed = true;
+                        } else if (scrapeJob.state === 'complete' || scrapeJob.state === 'cancelled') {
+                            mediaResult = scrapeJob.result || null;
+                            if (mediaResult && mediaResult.errors && mediaResult.errors.length) mediaFailed = true;
+                            if (scrapeJob.state === 'cancelled') {
+                                card.setStage('download', { state: 'skipped' });
+                            }
+                        } else {
+                            mediaFailed = true;
+                            card.setStage('download', { state: 'error' });
+                        }
+                    } else {
+                        card.setStage('lookup', { state: 'skipped' });
+                        card.setStage('download', { state: 'skipped' });
+                    }
+                } catch (e) {
+                    mediaFailed = true;
+                }
+            } else if (autoScrape && stoppedEarly) {
+                card.setStage('lookup', { state: 'skipped' });
+                card.setStage('download', { state: 'skipped' });
+            }
+
+            // ── Refresh the library ──
+            card.phaseKey = 'finish';
+            card.setStage('finish', { state: 'active' });
+            card.setActivity('Updating library');
+            card.setSub('Refreshing the table list so everything shows up');
+            card.setBar({ indeterminate: true });
+            card.touch();
+            await fetch('/api/tables/scan', { method: 'POST' }).catch(() => { });
+            card.setStage('finish', { state: 'done' });
+            this._clearJobSession();
+
+            // ── Held completion state ──
+            const lines = [`${name} is in your library.`];
+            if (stoppedEarly) lines.push('Stopped early. The table and the files that were already sent are in your library.');
+            if (failedFiles.length) lines.push(`These files could not be sent: ${failedFiles.join(', ')}. You can add them later from the table's Edit Files page.`);
+            if (mediaResult && mediaResult.downloaded_count) lines.push(`${mediaResult.downloaded_count} artwork and video files were downloaded.`);
+            if (mediaFailed) lines.push('Some artwork could not be downloaded. The table itself is fine, and you can fetch missing artwork later from the table\'s page.');
+            lines.push(`Total time ${card.elapsedText()}.`);
+            const partial = stoppedEarly || failedFiles.length > 0 || mediaFailed;
+            card.showComplete({
+                heading: partial ? (mediaFailed && !stoppedEarly && !failedFiles.length ? 'Table imported with a few missing images' : 'Table imported with a few gaps') : 'Import complete',
+                partial,
+                lines,
+                actions: [
+                    { label: 'Done', kind: 'primary', onClick: () => this._finishImport(card, spikePipeline, tableId, name) },
+                    { label: 'View table', kind: 'secondary', onClick: () => { card.destroy(); window.location.hash = '#tables'; } },
+                ],
+            });
         } catch (e) {
-            Toast.error('Import failed: ' + e.message);
-            overlay.style.display = 'none';
+            this._clearJobSession();
+            card.showError({
+                message: e.message && e.message.includes('already running')
+                    ? e.message
+                    : 'Something went wrong while importing the table.',
+                savedNote: 'Nothing was saved. You can fix the problem and try again.',
+                technical: e.message || String(e),
+                onRetry: () => this._doImport(),
+            });
         }
     },
 
+    _finishImport(card, spikePipeline, tableId, name) {
+        card.destroy();
+        // Game-code setup runs as part of the import: silent on
+        // success, a plain error / readiness panel only when a step
+        // could not complete.
+        if (spikePipeline && !spikePipeline.success) {
+            this._handleSpikePipelineFailure(spikePipeline, document.getElementById('import-spike-panel'));
+        }
+        const hasPupPack = this._state.puppackFile && (!Array.isArray(this._state.puppackFile) || this._state.puppackFile.length > 0);
+        if (hasPupPack && tableId) {
+            this._showPupPackPrompt(tableId, name);
+        } else if (this._hasStagedPac()) {
+            this._showPacPrompt(name);
+        } else {
+            this._resetState();
+        }
+    },
 
     _showPupPackPrompt(tableId, tableName) {
         Modal.show(`
@@ -1536,15 +2126,13 @@ const UploadPage = {
                     <div id="addfiles-spike-panel"></div>
 
                     <div id="import-overlay" class="import-overlay" style="display: none;">
-                        <div class="import-overlay-content">
-                            <div class="spinner" style="width: 40px; height: 40px;"></div>
-                            <div id="import-progress-text" style="font-size: 1.1rem; font-weight: 600;">Updating table...</div>
-                        </div>
+                        <div id="import-progress-root"></div>
                     </div>
                 </div>
             `;
 
             document.getElementById('maintenance-content').innerHTML = html;
+            this._maybeReattach('update');
 
             // Re-init file state
             this._resetState();
@@ -1791,24 +2379,7 @@ const UploadPage = {
     },
 
     async _doAddFiles(tableId) {
-        const overlay = document.getElementById('import-overlay');
-        const progressText = document.getElementById('import-progress-text');
-        const backupRequested = document.getElementById('edit-backup-before')?.checked;
-        if (backupRequested) {
-            progressText.textContent = 'Creating safety snapshot...';
-            try {
-                const res = await fetch(`/api/tables/${tableId}/snapshots`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ label: `Pre-Edit Backup (${new Date().toLocaleString()})` })
-                });
-                if (!res.ok) console.warn("Safety snapshot failed, proceeding anyway.");
-            } catch (err) {
-                console.warn("Safety snapshot error:", err);
-            }
-        }
-
-        overlay.style.display = 'flex';
+        const backupRequested = !!document.getElementById('edit-backup-before')?.checked;
 
         const fileMap = {
             vpx: { files: this._state.vpxFile ? [this._state.vpxFile] : [], type: 'vpx' },
@@ -1826,80 +2397,204 @@ const UploadPage = {
 
         const itemsToUpload = [];
         Object.values(fileMap).forEach(group => {
-            group.files.forEach(file => {
-                itemsToUpload.push({ file, type: group.type });
-            });
+            (group.files || []).forEach(file => itemsToUpload.push({ file, type: group.type }));
         });
+        const deletePaths = [...(this._state.deletedFiles || [])];
 
-        let uploaded = 0;
+        const stages = [
+            { key: 'snapshot', label: 'Create safety snapshot' },
+            { key: 'cleanup', label: 'Remove old files' },
+            { key: 'send', label: 'Send updated files' },
+            { key: 'finish', label: 'Update library' },
+        ];
+        const card = this._createProgressCard({ title: 'Updating table', stages });
+        card.show();
+        const session = { cancelled: false, xhr: null };
+
+        let jobId = null;
         let spikePipeline = null;
 
         try {
-            // 1. Process deletions first
-            if (this._state.deletedFiles.length > 0) {
-                progressText.textContent = `Cleaning up metadata...`;
-                for (const path of this._state.deletedFiles) {
-                    await fetch(`/api/tables/${tableId}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
-                }
+            // ── Server phases: snapshot, then cleanup. The job then
+            // waits while this page sends the files. ──
+            const begin = await apiFetch(`/api/upload/begin-update/${tableId}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    backup: backupRequested,
+                    label: `Pre-Edit Backup (${new Date().toLocaleString()})`,
+                    delete_paths: deletePaths,
+                    file_count: itemsToUpload.length,
+                }),
+            });
+            if (!begin || begin.success === false || !begin.job_id) {
+                throw new Error((begin && begin.error) || 'Could not start the update.');
             }
+            jobId = begin.job_id;
+            this._storeJobSession({ flow: 'update', jobId, phase: 'server', tableId });
 
-            // 2. Process uploads
-            for (const { file, type } of itemsToUpload) {
-                uploaded++;
-                progressText.textContent = `Uploading ${uploaded}/${itemsToUpload.length}: ${file.name}...`;
-                const formData = new FormData();
-                formData.append('file_type', type);
-                formData.append('file', file);
-
-                const headers = {};
-                // Pass relative path for folder drops so backend can recreate structure
-                if (file.webkitRelativePath) {
-                    headers['x-webkit-relative-path'] = encodeURIComponent(file.webkitRelativePath);
-                }
-
-                const res = await fetch(`/api/upload/file-to-table/${tableId}`, {
-                    method: 'POST',
-                    headers: headers,
-                    body: formData,
+            const ready = await this._pollJob(jobId, card, {
+                stopWhen: (j) => j.phase === 'send',
+                onJob: (j) => this._wireJobActions(card, j, jobId),
+            });
+            if (!ready) { card.showLostJobError(() => this._doAddFiles(tableId)); return; }
+            if (ready.state === 'error') {
+                this._clearJobSession();
+                card.showJobError(ready, {
+                    savedNote: 'The update did not start. Your table was not changed.',
+                    onRetry: () => this._doAddFiles(tableId),
                 });
-                const data = await res.json();
-                if (data.spike_pipeline) spikePipeline = data.spike_pipeline;
-                if (!data.success) {
-                    Toast.error(`Failed: ${data.error}`);
-                }
+                return;
             }
-            // Game-code setup is silent on success; failures surface below.
-            if (!(spikePipeline && !spikePipeline.success)) {
-                Toast.success(`Changes applied successfully`);
+            if (ready.state === 'cancelled') {
+                this._clearJobSession();
+                card.showComplete({
+                    heading: 'Update stopped',
+                    partial: true,
+                    lines: ['The update was stopped before any files were changed.'],
+                    actions: [{ label: 'Close', kind: 'primary', onClick: () => card.destroy() }],
+                });
+                return;
             }
-            progressText.textContent = 'Done! Updating library...';
+            card.setAction('cancel', null);
+            const warnings = ready.warnings || [];
 
-            // Trigger a table scan refresh
-            fetch('/api/tables/scan', { method: 'POST' }).catch(() => { });
-            setTimeout(async () => {
-                overlay.style.display = 'none';
-                const spikeFailed = spikePipeline && !spikePipeline.success;
-                const readinessGap = spikeFailed && spikePipeline.readiness && !spikePipeline.readiness.ready;
-                if (spikeFailed) {
-                    this._handleSpikePipelineFailure(spikePipeline, document.getElementById('addfiles-spike-panel'));
+            // ── Send the files, one by one ──
+            const failedFiles = [];
+            let stoppedEarly = false;
+            card.setAction('cancel', {
+                label: 'Cancel', kind: 'danger',
+                onClick: () => {
+                    session.cancelled = true;
+                    if (session.xhr) session.xhr.abort();
+                },
+            });
+            if (itemsToUpload.length > 0) {
+                const totalBytes = itemsToUpload.reduce((sum, x) => sum + (x.file.size || 0), 0);
+                card.phaseKey = 'send';
+                card.setActivity('Sending updated files');
+                card.setBar({ fraction: 0 });
+                let sentBytes = 0;
+                let sentCount = 0;
+                for (let i = 0; i < itemsToUpload.length; i++) {
+                    if (session.cancelled) { stoppedEarly = true; break; }
+                    const { file, type } = itemsToUpload[i];
+                    card.setSub(`File ${i + 1} of ${itemsToUpload.length}: ${file.name} (${this._fmtBytes(sentBytes + (file.size || 0))} of ${this._fmtBytes(totalBytes)})`);
+                    card.addDetail('u' + i, { name: file.name, status: 'active', size: this._fmtBytes(file.size || 0) });
+                    const formData = new FormData();
+                    formData.append('file_type', type);
+                    formData.append('file', file);
+                    formData.append('job_id', jobId);
+                    const headers = {};
+                    if (file.webkitRelativePath) headers['x-webkit-relative-path'] = encodeURIComponent(file.webkitRelativePath);
+                    const base = sentBytes;
+                    const p = window.uploadWithProgress(`/api/upload/file-to-table/${tableId}`, formData, {
+                        headers,
+                        onProgress: (e) => {
+                            card.touch();
+                            card.setBar({ fraction: totalBytes ? (base + (e.loaded || 0)) / totalBytes : 0 });
+                        },
+                    });
+                    session.xhr = p.xhr;
+                    try {
+                        const data = await p;
+                        if (data && data.spike_pipeline) spikePipeline = data.spike_pipeline;
+                        if (data && data.success === false) throw new Error(data.error || 'Upload failed');
+                        card.updateDetail('u' + i, { status: 'done' });
+                        sentCount++;
+                    } catch (e) {
+                        if (e.aborted) { stoppedEarly = true; break; }
+                        card.updateDetail('u' + i, { status: 'error' });
+                        failedFiles.push(file.name);
+                    }
+                    session.xhr = null;
+                    sentBytes += file.size || 0;
                 }
-                // With a readiness gap, stay on this page so the drop area
-                // above can be used; otherwise follow the usual flow.
-                if (readinessGap) return;
-                const hasPupPack = this._state.puppackFile && (!Array.isArray(this._state.puppackFile) || this._state.puppackFile.length > 0);
-                const tableName = document.querySelector('.page-header .badge-neutral')?.nextSibling?.textContent?.trim() || "this table";
-                if (hasPupPack && tableId) {
-                    // Re-use the prompt we made earlier, getting the table name if possible
-                    this._showPupPackPrompt(tableId, tableName);
-                } else if (this._hasStagedPac()) {
-                    this._showPacPrompt(tableName, true);
-                } else {
-                    window.location.hash = '#tables';
-                }
-            }, 1500);
+                card.setStage('send', {
+                    state: failedFiles.length ? 'error' : 'done',
+                    fact: `${sentCount} of ${itemsToUpload.length} files`,
+                });
+            }
+            card.setAction('cancel', null);
+
+            // ── Refresh the library, then close the job ──
+            card.phaseKey = 'finish';
+            card.setStage('finish', { state: 'active' });
+            card.setActivity('Updating library');
+            card.setSub('Refreshing the table list so everything shows up');
+            card.setBar({ indeterminate: true });
+            card.touch();
+            await fetch('/api/tables/scan', { method: 'POST' }).catch(() => { });
+            card.setStage('finish', { state: 'done' });
+
+            const allFailed = itemsToUpload.length > 0 && failedFiles.length === itemsToUpload.length;
+            const outcome = allFailed ? 'error' : (stoppedEarly || failedFiles.length || warnings.length) ? 'partial' : 'complete';
+            await apiFetch(`/api/jobs/${jobId}/finish`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ outcome, summary: 'Update finished from the Edit Files page.' }),
+            }).catch(() => { });
+            this._clearJobSession();
+
+            if (allFailed) {
+                card.showError({
+                    message: 'None of the files could be sent.',
+                    savedNote: 'Your existing table files were not replaced.',
+                    technical: `Failed: ${failedFiles.join(', ')}`,
+                    onRetry: () => this._doAddFiles(tableId),
+                });
+                return;
+            }
+
+            const lines = [];
+            warnings.forEach(w => lines.push(w));
+            if (stoppedEarly) lines.push('Stopped early. Files that were already sent stay in place.');
+            if (failedFiles.length) lines.push(`These files could not be sent: ${failedFiles.join(', ')}.`);
+            if (!lines.length) lines.push('Your changes are in place.');
+            lines.push(`Total time ${card.elapsedText()}.`);
+            card.showComplete({
+                heading: outcome === 'partial' ? 'Update finished with a few gaps' : 'Update complete',
+                partial: outcome === 'partial',
+                lines,
+                actions: [
+                    { label: 'Done', kind: 'primary', onClick: () => this._finishUpdate(card, spikePipeline, tableId) },
+                    { label: 'View table', kind: 'secondary', onClick: () => { card.destroy(); window.location.hash = `#upload-to/${tableId}`; } },
+                ],
+            });
         } catch (e) {
-            Toast.error('Upload failed: ' + e.message);
-            overlay.style.display = 'none';
+            this._clearJobSession();
+            card.showError({
+                message: e.message && e.message.includes('already running')
+                    ? e.message
+                    : 'Something went wrong while updating the table.',
+                savedNote: jobId
+                    ? 'Changes that were already sent stay in place.'
+                    : 'The update did not start. Your table was not changed.',
+                technical: e.message || String(e),
+                onRetry: () => this._doAddFiles(tableId),
+            });
+        }
+    },
+
+    _finishUpdate(card, spikePipeline, tableId) {
+        card.destroy();
+        // Game-code setup is silent on success; failures surface here.
+        const spikeFailed = spikePipeline && !spikePipeline.success;
+        const readinessGap = spikeFailed && spikePipeline.readiness && !spikePipeline.readiness.ready;
+        if (spikeFailed) {
+            this._handleSpikePipelineFailure(spikePipeline, document.getElementById('addfiles-spike-panel'));
+        }
+        // With a readiness gap, stay on this page so the drop area
+        // above can be used; otherwise follow the usual flow.
+        if (readinessGap) return;
+        const hasPupPack = this._state.puppackFile && (!Array.isArray(this._state.puppackFile) || this._state.puppackFile.length > 0);
+        const tableName = document.querySelector('.page-header .badge-neutral')?.nextSibling?.textContent?.trim() || 'this table';
+        if (hasPupPack && tableId) {
+            this._showPupPackPrompt(tableId, tableName);
+        } else if (this._hasStagedPac()) {
+            this._showPacPrompt(tableName, true);
+        } else {
+            window.location.hash = '#tables';
         }
     },
 };
