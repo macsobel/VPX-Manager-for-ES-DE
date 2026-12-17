@@ -410,6 +410,16 @@ def _scoreview_priority_info():
         return None
 
 
+def _nix_panel_size():
+    """The DMD panel's (width, height) for .nix centering, or None."""
+    try:
+        from backend.services import vpmu_setup
+
+        return vpmu_setup.scoreview_panel_size()
+    except Exception:
+        return None
+
+
 def _is_spike2_table(required_set, wiring, script_text=None):
     """True when a table is a Stern Spike 2 table (uses the 1360x768 LCD)."""
     if wiring == "convertible":
@@ -770,7 +780,9 @@ def table_spike_status(table_folder):
     status["conversion"] = conversion_state(table_folder)
     if vpx_path is not None and _is_spike2_table(required, wiring, script_text):
         status["is_spike2"] = True
-        status["nix"] = nix_layout.inspect_nix(vpx_path.with_suffix(".nix"))
+        status["nix"] = nix_layout.inspect_nix(
+            vpx_path.with_suffix(".nix"), panel=_nix_panel_size()
+        )
         status["scoreview_priority"] = _scoreview_priority_info()
     return status
 
@@ -1576,7 +1588,8 @@ def run_spike_pipeline(table_folder, extra_files=None):
     if final.get("is_spike2"):
         vpx_path = _find_vpx(table_folder)
         if vpx_path is not None:
-            nix_res = nix_layout.ensure_spike2_nix(vpx_path)
+            panel = _nix_panel_size()
+            nix_res = nix_layout.ensure_spike2_nix(vpx_path, panel=panel)
             if nix_res.get("ok"):
                 if nix_res.get("changed"):
                     verb = "Created" if nix_res["action"] == "created" else "Updated"
@@ -1584,7 +1597,9 @@ def run_spike_pipeline(table_folder, extra_files=None):
                     steps.append(detail)
                 else:
                     detail = f"{Path(nix_res['path']).name} is valid."
-                final["nix"] = nix_layout.inspect_nix(vpx_path.with_suffix(".nix"))
+                final["nix"] = nix_layout.inspect_nix(
+                    vpx_path.with_suffix(".nix"), panel=panel
+                )
                 stages.append(
                     {"name": "ScoreView layout (.nix)", "status": "ok", "detail": detail}
                 )

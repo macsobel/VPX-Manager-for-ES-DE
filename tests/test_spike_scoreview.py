@@ -168,6 +168,138 @@ def test_nix_merges_when_scoreview_missing_or_has_other_visuals(tmp_path):
     assert nix_layout.inspect_nix_text(text_b)["valid"] is True
 
 
+# ── Part 1b: monitor-aware centering ────────────────────────────────
+
+PANEL = (1920, 720)
+
+LEGACY_NIX = (
+    "# godzilla_le LCD, drawn by VPMU\n\n"
+    "- ScoreView\n"
+    "\tWidth: 1360\n"
+    "\tHeight: 768\n"
+    "\tFit: Contain\n\n"
+    "\tVisuals:\n"
+    "\t\t- Screen:\n"
+    "\t\t\tSrc: ctrl://VPMU/display?id=0\n"
+    "\t\t\tRect: [0,0,1360,768]\n"
+    "\t\t\tStyle: LCD\n"
+    "\t\t\tSize: [1360, 768]\n"
+)
+
+
+def test_centered_offset_math():
+    assert nix_layout.centered_offset(None) == (0, 0)
+    assert nix_layout.centered_offset((1920, 720)) == (280, 0)
+    assert nix_layout.centered_offset((1920, 1080)) == (280, 156)
+    # Panel smaller than the LCD never goes negative.
+    assert nix_layout.centered_offset((1280, 720)) == (0, 0)
+
+
+def test_ensure_with_panel_creates_centered_layout(tmp_path):
+    vpx = tmp_path / "Godzilla.vpx"
+    vpx.write_bytes(b"vpx")
+
+    res = nix_layout.ensure_spike2_nix(vpx, panel=PANEL)
+    assert res["ok"] is True and res["action"] == "created"
+
+    nix = vpx.with_suffix(".nix")
+    text = nix.read_text(encoding="utf-8")
+    assert "\tWidth: 1920\n" in text
+    assert "\tHeight: 720\n" in text
+    assert "Rect: [280,0,1360,768]" in text
+    assert "Size: [1360, 768]" in text
+
+    info = nix_layout.inspect_nix(nix, panel=PANEL)
+    assert info["valid"] is True
+    assert info["rect"] == (280, 0, 1360, 768)
+    assert info["canvas"] == (1920, 720)
+
+    res2 = nix_layout.ensure_spike2_nix(vpx, panel=PANEL)
+    assert res2["changed"] is False and res2["action"] == "ok"
+
+
+def test_legacy_layout_is_repaired_for_the_panel(tmp_path):
+    vpx = tmp_path / "Godzilla.vpx"
+    vpx.write_bytes(b"vpx")
+    nix = vpx.with_suffix(".nix")
+    nix.write_text(LEGACY_NIX, encoding="utf-8")
+
+    # Still valid under the historical no-panel rules…
+    assert nix_layout.inspect_nix(nix)["valid"] is True
+    # …but flagged once the panel is known.
+    flagged = nix_layout.inspect_nix(nix, panel=PANEL)
+    assert flagged["valid"] is False
+    assert flagged["reason"] == "wrong_canvas"
+
+    res = nix_layout.ensure_spike2_nix(vpx, panel=PANEL)
+    assert res["ok"] is True and res["action"] == "merged"
+    assert Path(res["backup"]).read_text(encoding="utf-8") == LEGACY_NIX
+
+    updated = nix.read_text(encoding="utf-8")
+    assert nix_layout.inspect_nix_text(updated, panel=PANEL)["valid"] is True
+    assert "Rect: [280,0,1360,768]" in updated
+    # The pack's own header comment survives the repair.
+    assert "# godzilla_le LCD, drawn by VPMU" in updated
+
+
+def test_rect_off_center_and_out_of_bounds_are_flagged():
+    def nix_with_rect(rect, canvas=(1920, 1080)):
+        return (
+            "- ScoreView\n"
+            f"\tWidth: {canvas[0]}\n"
+            f"\tHeight: {canvas[1]}\n"
+            "\tFit: Contain\n"
+            "\tVisuals:\n"
+            "\t\t- Screen:\n"
+            f"\t\t\tRect: [{rect[0]},{rect[1]},{rect[2]},{rect[3]}]\n"
+            "\t\t\tStyle: LCD\n"
+            "\t\t\tSize: [1360, 768]\n"
+            "\t\t\tSrc: ctrl://VPMU/display?id=0\n"
+        )
+
+    panel = (1920, 1080)
+    off_center = nix_layout.inspect_nix_text(
+        nix_with_rect((0, 0, 1360, 768)), panel=panel
+    )
+    assert off_center["valid"] is False
+    assert off_center["reason"] == "rect_not_centered"
+
+    out = nix_layout.inspect_nix_text(
+        nix_with_rect((1000, 156, 1360, 768)), panel=panel
+    )
+    assert out["valid"] is False
+    assert out["reason"] == "rect_out_of_bounds"
+
+    centered = nix_layout.inspect_nix_text(
+        nix_with_rect((280, 156, 1360, 768)), panel=panel
+    )
+    assert centered["valid"] is True
+
+
+def test_scoreview_panel_size_resolution_order(tmp_path):
+    _user_dir, ini_path, _support, overrides = _make_home(tmp_path)
+
+    # (1) The display profile wins.
+    displays = [
+        {"role": "DMD", "name": "DMD", "width": 960, "height": 360,
+         "scale_factor": 2.0},
+    ]
+    assert vpmu_setup.scoreview_panel_size(
+        displays=displays, **overrides
+    ) == (1920, 720)
+
+    # (2) The ini's saved ScoreView geometry is the fallback.
+    vpmu_setup.ini_set(ini_path, "ScoreView", "ScoreViewWidth", "1920")
+    vpmu_setup.ini_set(ini_path, "ScoreView", "ScoreViewHeight", "720")
+    assert vpmu_setup.scoreview_panel_size(
+        displays=[], **overrides
+    ) == (1920, 720)
+
+    # (3) Neither -> None (content-sized canvas, historical behavior).
+    vpmu_setup.ini_set(ini_path, "ScoreView", "ScoreViewWidth", "")
+    assert vpmu_setup.scoreview_panel_size(displays=[], **overrides) is None
+
+
 # ── Part 2: [ScoreView] ini sync from Cabinet Display Profile ───────
 
 
