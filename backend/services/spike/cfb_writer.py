@@ -359,6 +359,7 @@ def write_patched(
     src, dst, gamedata=None, new_items=(), script=None, streams=None, drop=()
 ):
     """Cross-platform drop-in replacement for ``vpxfile.write_patched``."""
+    # pyrefly: ignore[missing-import]
     import vpxfile
 
     table = vpxfile.VpxTable(src)

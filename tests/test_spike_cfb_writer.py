@@ -18,7 +18,9 @@ def _make_synthetic_vpx(path: Path, script: str, extra_big_stream_size: int = 0)
     spike_dir = str(Path(cfb_writer.__file__).resolve().parent)
     if spike_dir not in sys.path:
         sys.path.insert(0, spike_dir)
+    # pyrefly: ignore[missing-import]
     from vpmu_patcher import table as _tbl  # ensures upstream is on sys.path
+    # pyrefly: ignore[missing-import]
     import vpxfile
 
     script_bytes = script.encode("utf-8")
@@ -56,7 +58,9 @@ def test_cfb_writer_roundtrip_and_vpx_mac_verification(tmp_path):
     spike_dir = str(Path(cfb_writer.__file__).resolve().parent)
     if spike_dir not in sys.path:
         sys.path.insert(0, spike_dir)
+    # pyrefly: ignore[missing-import]
     from vpmu_patcher import table as vpmu_table
+    # pyrefly: ignore[missing-import]
     import vpxfile
 
     src = _make_synthetic_vpx(tmp_path / "source.vpx", 'Const cGameName = "orig"\n')
@@ -92,6 +96,7 @@ def test_cfb_writer_handles_difat_over_109_fat_sectors(tmp_path):
     spike_dir = str(Path(cfb_writer.__file__).resolve().parent)
     if spike_dir not in sys.path:
         sys.path.insert(0, spike_dir)
+    # pyrefly: ignore[missing-import]
     import vpxfile
 
     # 8 MiB stream forces ~129 FAT sectors (>109 header DIFAT slots -> DIFAT chain)

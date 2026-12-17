@@ -15,6 +15,7 @@ def run(argv=None) -> int:
         sys.path.insert(0, spike_dir)
 
     from vpmu_patcher import cli, convert
+    # pyrefly: ignore[missing-import]
     import vpxfile
 
     convert.map_folder = lambda: os.path.join(spike_dir, "maps")
