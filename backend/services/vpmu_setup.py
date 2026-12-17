@@ -720,6 +720,39 @@ def sync_scoreview_ini(displays=None, **overrides):
         return result
 
 
+def scoreview_panel_size(displays=None, ini_path=None, **overrides):
+    """(width, height) of the cabinet's DMD panel, or None.
+
+    Resolution order, per the monitor-aware .nix layout design:
+    (1) the display profile's DMD entry, scaled exactly as
+    ``scoreview_ini_values`` computes the ScoreView window;
+    (2) the ``[ScoreView]`` geometry already saved in VPinballX.ini.
+    None when neither exists — .nix layout writing then falls back
+    to a content-sized canvas, as it always has. Never raises.
+    """
+    try:
+        dmd = find_dmd_display(displays)
+        if dmd is not None:
+            scale = float(dmd.get("scale_factor") or 1.0)
+            w = int(round(float(dmd.get("width") or 0) * scale))
+            h = int(round(float(dmd.get("height") or 0) * scale))
+            if w > 0 and h > 0:
+                return (w, h)
+        if ini_path is None:
+            env = _resolve(overrides)
+            ini_path = _find_ini(env["user_dir"], env["app"])
+        if ini_path:
+            w_raw = ini_get(ini_path, "ScoreView", "ScoreViewWidth")
+            h_raw = ini_get(ini_path, "ScoreView", "ScoreViewHeight")
+            if w_raw and h_raw:
+                w, h = int(w_raw), int(h_raw)
+                if w > 0 and h > 0:
+                    return (w, h)
+    except Exception as e:
+        logger.warning(f"VPMU panel size resolution failed: {e}")
+    return None
+
+
 def check_scoreview_priority(ini_path):
     """Check whether Nixie can win the ``[ScoreView]`` renderer priority.
 
@@ -1533,8 +1566,11 @@ def audit_library(tables, **overrides):
                 try:
                     from backend.services.spike import nix_layout
 
-                    nix_res = nix_layout.ensure_spike2_nix(vpx_path)
-                    nix_info = nix_layout.inspect_nix(vpx_path.with_suffix(".nix"))
+                    panel = scoreview_panel_size()
+                    nix_res = nix_layout.ensure_spike2_nix(vpx_path, panel=panel)
+                    nix_info = nix_layout.inspect_nix(
+                        vpx_path.with_suffix(".nix"), panel=panel
+                    )
                     if not nix_res.get("ok") or not nix_info.get("valid"):
                         gaps.append(
                             f"Could not set up the ScoreView layout "
