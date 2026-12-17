@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
 
@@ -47,6 +48,15 @@ logger = logging.getLogger(__name__)
 
 PLUGIN_DIR_NAME = "headtracking"
 INI_SECTION = "Plugin.HeadTracking"
+
+# One Head Tracking file operation at a time: install, remove, the
+# background update, and rollback all mutate the same plugin folder,
+# kept package, and ini keys. Same protocol as vpmu_setup._work_lock:
+# the update service holds this lock for a whole update; install
+# takes it (waiting out a quick remove); remove takes it without
+# waiting and refuses while it is held. RLock: the update path
+# calls install_package on the same thread.
+_work_lock = threading.RLock()
 
 # Upstream's documented [Plugin.HeadTracking] defaults, in order
 # (docs/INSTALL.md). First install writes the full block; later
@@ -293,11 +303,20 @@ def _ini_enabled(ini_path):
 
 
 def _apply_ini_defaults(ini_path):
-    """ensure_ini_defaults with a timestamped backup first."""
+    """ensure_ini_defaults with a timestamped backup first.
+
+    Also sets Enable = 1 explicitly: an install means enabled, and
+    ensure_ini_defaults never overwrites an existing key — after a
+    Remove (which keeps the section with Enable = 0 so the user's
+    tuning survives), a reinstall would otherwise stay disabled.
+    Mirrors VPMU's ini edit, which writes Enable = 1 unconditionally.
+    """
     ini_path = Path(ini_path)
     if ini_path.is_file():
         vpmu_setup._backup_ini(ini_path)
-    return ensure_ini_defaults(ini_path)
+    added = ensure_ini_defaults(ini_path)
+    ini_set(ini_path, INI_SECTION, "Enable", "1")
+    return added
 
 
 # ── Readiness ───────────────────────────────────────────────────────
@@ -469,6 +488,15 @@ def _find_package_root(extract_dir, os_name=None, machine=None):
 def install_package(package_path, version=None, **overrides):
     """Install Head Tracking from an official release package.
 
+    Serialized on the module work lock (see ``_work_lock``).
+    """
+    with _work_lock:
+        return _install_package(package_path, version=version, **overrides)
+
+
+def _install_package(package_path, version=None, **overrides):
+    """Install Head Tracking from an official release package.
+
     Places exactly ``plugin.cfg`` + the platform library into the
     per-user plugin folder, keeps a copy in the support directory,
     and writes any missing ``[Plugin.HeadTracking]`` ini defaults
@@ -587,3 +615,202 @@ def install_package(package_path, version=None, **overrides):
         return _finish()
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+# ── Remove ──────────────────────────────────────────────────────────
+
+
+def remove_install(**overrides):
+    """Remove Head Tracking, refusing while another Head Tracking
+    file operation (install, background update, rollback) is in
+    progress — see ``_work_lock``. The refusal carries a readiness
+    snapshot so the card can render as usual."""
+    if not _work_lock.acquire(blocking=False):
+        result = {
+            "success": False,
+            "error": (
+                "Another Head Tracking operation (install, update, "
+                "or roll back) is in progress. Wait for it to "
+                "finish, then remove Head Tracking."
+            ),
+            "removed": [],
+            "failed": [],
+            "ini_disabled": False,
+            "readiness": None,
+        }
+        try:
+            result["readiness"] = check_readiness(repair=False, **overrides)
+        except Exception:
+            result["readiness"] = None
+        return result
+    try:
+        return _remove_install(**overrides)
+    finally:
+        _work_lock.release()
+
+
+def _remove_install(**overrides):
+    """Remove Head Tracking from the user's VPX install.
+
+    Deletes, in an order that leaves the readiness repair nothing to
+    act on: the kept package copy, the update backups, the setup
+    state file (which also clears any deferred ini-defaults edit),
+    and the per-user plugin folder. Finally disables Head Tracking
+    in VPinballX.ini (``[Plugin.HeadTracking] Enable = 0``, with a
+    timestamped backup first) — every other key in the section,
+    including the user's own tuning, is kept, so a reinstall picks
+    the previous setup back up. A copy of the plugin inside the VPX
+    app itself was not placed by VPX Manager and is never touched.
+
+    Refused while VPX is running (VPX would overwrite the ini change
+    when it exits and may hold the plugin files open) and while a
+    background Head Tracking update is in flight (it would reinstall
+    over the removal). If the kept package or the state file cannot
+    be deleted, the remove stops before touching anything else: a
+    surviving state file can carry a deferred ini edit that a later
+    readiness repair would apply, re-enabling the plugin. Never
+    raises for expected failures — the result dict carries
+    ``error``; partial failures are named in ``failed`` and flip
+    ``success`` off, so the card reports what actually remains.
+    """
+    result = {
+        "success": False,
+        "error": "",
+        "removed": [],
+        "failed": [],
+        "ini_disabled": False,
+        "readiness": None,
+    }
+
+    def _finish():
+        try:
+            result["readiness"] = check_readiness(repair=False, **overrides)
+        except Exception:
+            result["readiness"] = None
+        return result
+
+    try:
+        env = _resolve(overrides)
+        user_dir, app, support = env["user_dir"], env["app"], env["support_dir"]
+
+        if vpmu_setup.vpx_running():
+            result["error"] = (
+                "Visual Pinball X is running. Close it first — it would "
+                "overwrite the settings change when it exits."
+            )
+            return _finish()
+
+        try:
+            from backend.services import headtracking_update
+
+            update_thread = headtracking_update._run_thread
+        except Exception:
+            update_thread = None
+        if update_thread is not None and update_thread.is_alive():
+            result["error"] = (
+                "A Head Tracking update is in progress. Wait for it "
+                "to finish, then remove Head Tracking."
+            )
+            return _finish()
+
+        removed = result["removed"]
+        failed = result["failed"]
+
+        def _rmtree(path, label):
+            path = Path(path)
+            if not path.exists():
+                return
+            try:
+                shutil.rmtree(path)
+                removed.append(label)
+            except OSError as e:
+                logger.warning(
+                    f"Head Tracking remove: could not delete {path}: {e}"
+                )
+                failed.append(label)
+
+        def _unlink(path, label):
+            path = Path(path)
+            if not path.is_file():
+                return
+            try:
+                path.unlink()
+                removed.append(label)
+            except OSError as e:
+                logger.warning(
+                    f"Head Tracking remove: could not delete {path}: {e}"
+                )
+                failed.append(label)
+
+        # (1) The kept package and the state go first, and the remove
+        # stops the moment one of them cannot be deleted: a
+        # surviving state file can carry a deferred ini edit that a
+        # later readiness repair would apply, re-enabling the
+        # plugin. Each is checked before the next is touched, so an
+        # aborted remove has not deleted the setup record either.
+        _rmtree(_kept_dir(support), "kept_package")
+        if "kept_package" in failed:
+            result["error"] = (
+                "Remove stopped: the copy VPX Manager keeps of Head "
+                "Tracking could not be deleted, so nothing else was "
+                "removed — deleting more would let a later check "
+                "silently turn Head Tracking back on. Close anything "
+                "that might be using those files and try again."
+            )
+            return _finish()
+        _unlink(_state_path(support), "state")
+        if "state" in failed:
+            result["error"] = (
+                "Remove stopped: VPX Manager's Head Tracking setup "
+                "record could not be deleted, so the install itself "
+                "was left in place — deleting more would let a later "
+                "check silently turn Head Tracking back on. Close "
+                "anything that might be using that file and try again."
+            )
+            return _finish()
+
+        # (2) The update backups (a leftover backup would let the
+        # Roll back button reinstall Head Tracking after the remove).
+        try:
+            from backend.services import headtracking_update
+
+            _rmtree(headtracking_update._backups_dir(support), "backups")
+        except Exception as e:
+            logger.warning(f"Head Tracking remove: backups step failed: {e}")
+            failed.append("backups")
+
+        # (3) The per-user plugin folder (plugin.cfg + the library).
+        target = plugin_target(user_dir)
+        if target:
+            _rmtree(target, "plugin")
+
+        # (4) Disable in the ini, keeping the rest of the section.
+        # ini_disabled means this remove actually turned it off —
+        # an already-disabled ini is reported as it stands.
+        ini_path = (
+            vpmu_setup._find_ini(user_dir, app) if (user_dir or app) else None
+        )
+        if ini_path and Path(ini_path).is_file():
+            try:
+                if _ini_enabled(ini_path):
+                    vpmu_setup._backup_ini(ini_path)
+                    ini_set(ini_path, INI_SECTION, "Enable", "0")
+                    result["ini_disabled"] = not _ini_enabled(ini_path)
+                    if not result["ini_disabled"]:
+                        failed.append("ini")
+            except Exception as e:
+                logger.warning(f"Head Tracking remove: ini edit failed: {e}")
+                failed.append("ini")
+
+        result["success"] = not failed
+        if failed:
+            result["error"] = (
+                "Some parts of Head Tracking could not be removed: "
+                + ", ".join(failed)
+                + "."
+            )
+        return _finish()
+    except Exception as e:
+        logger.warning(f"Head Tracking remove failed: {e}")
+        result["error"] = f"Head Tracking could not be removed: {e}"
+        return _finish()

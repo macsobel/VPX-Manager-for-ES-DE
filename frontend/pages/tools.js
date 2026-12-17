@@ -236,6 +236,9 @@ const ToolsPage = {
                                 <button class="btn btn-secondary" id="btn-vpmu-rollback" style="display: none;">
                                     Roll back
                                 </button>
+                                <button class="btn btn-danger" id="btn-vpmu-remove" style="display: none;">
+                                    Remove VPMU
+                                </button>
                             </div>
                             <div id="vpmu-update-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
                             <div id="vpmu-drop-zone" style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5; cursor: pointer;">
@@ -302,6 +305,9 @@ const ToolsPage = {
                                 </button>
                                 <button class="btn btn-secondary" id="btn-ht-rollback" style="display: none;">
                                     Roll back
+                                </button>
+                                <button class="btn btn-danger" id="btn-ht-remove" style="display: none;">
+                                    Remove Head Tracking
                                 </button>
                             </div>
                             <div id="ht-update-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
@@ -628,6 +634,10 @@ const ToolsPage = {
         if (btnVpmuRollback) {
             btnVpmuRollback.onclick = () => this.rollbackVpmuUpdate();
         }
+        const btnVpmuRemove = document.getElementById('btn-vpmu-remove');
+        if (btnVpmuRemove) {
+            btnVpmuRemove.onclick = () => this.removeVpmu();
+        }
         this._bindVpmuToolsDrop();
         const btnHtUpdate = document.getElementById('btn-ht-update');
         if (btnHtUpdate) {
@@ -636,6 +646,10 @@ const ToolsPage = {
         const btnHtRollback = document.getElementById('btn-ht-rollback');
         if (btnHtRollback) {
             btnHtRollback.onclick = () => this.rollbackHeadTrackingUpdate();
+        }
+        const btnHtRemove = document.getElementById('btn-ht-remove');
+        if (btnHtRemove) {
+            btnHtRemove.onclick = () => this.removeHeadTracking();
         }
     },
 
@@ -725,6 +739,11 @@ const ToolsPage = {
                 rollbackBtn.style.display = 'none';
             }
         }
+        const removeBtn = document.getElementById('btn-vpmu-remove');
+        if (removeBtn) {
+            removeBtn.style.display = info.remnants ? '' : 'none';
+            removeBtn.disabled = !!this._vpmuPoll;
+        }
         // An update may already be running (e.g. the page was reloaded).
         if (info.task && info.task.status === 'running') {
             this._pollVpmuProgress();
@@ -749,8 +768,10 @@ const ToolsPage = {
         const text = document.getElementById('vpmu-update-progress-text');
         const outcome = document.getElementById('vpmu-update-outcome');
         const btn = document.getElementById('btn-vpmu-update');
+        const removeBtn = document.getElementById('btn-vpmu-remove');
         if (wrap) wrap.style.display = '';
         if (btn) btn.disabled = true;
+        if (removeBtn) removeBtn.disabled = true;
         let timerId = null;
         const clearIfCurrent = () => {
             if (this._vpmuPoll === timerId) this._vpmuPoll = null;
@@ -770,6 +791,7 @@ const ToolsPage = {
                     clearIfCurrent();
                     if (wrap) wrap.style.display = 'none';
                     if (btn) btn.disabled = false;
+                    if (removeBtn) removeBtn.disabled = false;
                     return;
                 }
                 const data = await res.json();
@@ -788,6 +810,7 @@ const ToolsPage = {
                 clearIfCurrent();
                 if (wrap) wrap.style.display = 'none';
                 if (btn) btn.disabled = false;
+                if (removeBtn) removeBtn.disabled = false;
                 if (outcome) {
                     if (task.status === 'completed') {
                         outcome.style.color = 'var(--accent-emerald)';
@@ -806,6 +829,7 @@ const ToolsPage = {
                 clearIfCurrent();
                 if (wrap) wrap.style.display = 'none';
                 if (btn) btn.disabled = false;
+                if (removeBtn) removeBtn.disabled = false;
             }
         };
         tick();
@@ -849,6 +873,50 @@ const ToolsPage = {
             if (btn) btn.disabled = false;
             this.loadVpmuStatus();
         }
+    },
+
+    removeVpmu() {
+        Modal.confirm(
+            'Remove VPMU',
+            'This deletes the VPMU plugin, the spike2.vbs and cgc.vbs scripts, the copy VPX Manager keeps for repairs, and any roll-back backups, and turns VPMU off in VPinballX.ini. Your other VPMU settings stay in the ini, and your tables and built game sets are not touched. To use VPMU again you would install it again.',
+            async () => {
+                const outcome = document.getElementById('vpmu-update-outcome');
+                const btn = document.getElementById('btn-vpmu-remove');
+                const updateBtn = document.getElementById('btn-vpmu-update');
+                const rollbackBtn = document.getElementById('btn-vpmu-rollback');
+                if (btn) btn.disabled = true;
+                if (updateBtn) updateBtn.disabled = true;
+                if (rollbackBtn) rollbackBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/tools/vpmu/remove', { method: 'POST' });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.success) throw new Error(data.error || data.detail || 'Remove failed');
+                    if (outcome) {
+                        outcome.style.color = 'var(--accent-emerald)';
+                        if (data.removed && data.removed.length) {
+                            outcome.textContent = 'VPMU removed. Your VPMU settings were kept in VPinballX.ini.';
+                            Toast.success('VPMU removed');
+                        } else if (data.ini_disabled) {
+                            outcome.textContent = 'The VPMU files were already gone; VPMU is now turned off in VPinballX.ini too.';
+                            Toast.info('VPMU turned off in VPinballX.ini');
+                        } else {
+                            outcome.textContent = 'VPMU was not installed.';
+                            Toast.info('VPMU was not installed');
+                        }
+                    }
+                } catch (e) {
+                    if (outcome) {
+                        outcome.style.color = '#ef4444';
+                        outcome.textContent = e.message;
+                    }
+                } finally {
+                    if (btn) btn.disabled = false;
+                    if (updateBtn) updateBtn.disabled = false;
+                    if (rollbackBtn) rollbackBtn.disabled = false;
+                    this.loadVpmuStatus();
+                }
+            }
+        );
     },
 
     _renderPinoneSdlStatus(info) {
@@ -1080,6 +1148,11 @@ const ToolsPage = {
                 rollbackBtn.style.display = 'none';
             }
         }
+        const removeBtn = document.getElementById('btn-ht-remove');
+        if (removeBtn) {
+            removeBtn.style.display = info.remnants ? '' : 'none';
+            removeBtn.disabled = !!this._htPoll;
+        }
         // An update may already be running (e.g. the page was reloaded).
         if (info.task && info.task.status === 'running') {
             this._pollHeadTrackingProgress();
@@ -1104,8 +1177,10 @@ const ToolsPage = {
         const text = document.getElementById('ht-update-progress-text');
         const outcome = document.getElementById('ht-update-outcome');
         const btn = document.getElementById('btn-ht-update');
+        const removeBtn = document.getElementById('btn-ht-remove');
         if (wrap) wrap.style.display = '';
         if (btn) btn.disabled = true;
+        if (removeBtn) removeBtn.disabled = true;
         let timerId = null;
         const clearIfCurrent = () => {
             if (this._htPoll === timerId) this._htPoll = null;
@@ -1125,6 +1200,7 @@ const ToolsPage = {
                     clearIfCurrent();
                     if (wrap) wrap.style.display = 'none';
                     if (btn) btn.disabled = false;
+                    if (removeBtn) removeBtn.disabled = false;
                     return;
                 }
                 const data = await res.json();
@@ -1143,6 +1219,7 @@ const ToolsPage = {
                 clearIfCurrent();
                 if (wrap) wrap.style.display = 'none';
                 if (btn) btn.disabled = false;
+                if (removeBtn) removeBtn.disabled = false;
                 if (outcome) {
                     if (task.status === 'completed') {
                         outcome.style.color = 'var(--accent-emerald)';
@@ -1161,6 +1238,7 @@ const ToolsPage = {
                 clearIfCurrent();
                 if (wrap) wrap.style.display = 'none';
                 if (btn) btn.disabled = false;
+                if (removeBtn) removeBtn.disabled = false;
             }
         };
         tick();
@@ -1204,6 +1282,50 @@ const ToolsPage = {
             if (btn) btn.disabled = false;
             this.loadHeadTrackingStatus();
         }
+    },
+
+    removeHeadTracking() {
+        Modal.confirm(
+            'Remove Head Tracking',
+            'This deletes the Head Tracking plugin, the copy VPX Manager keeps for repairs, and any roll-back backups, and turns Head Tracking off in VPinballX.ini. Your other Head Tracking settings, including your tuning, stay in the ini. A copy of the plugin inside VPX itself, if you have one, is not touched. To use Head Tracking again you would install it again.',
+            async () => {
+                const outcome = document.getElementById('ht-update-outcome');
+                const btn = document.getElementById('btn-ht-remove');
+                const updateBtn = document.getElementById('btn-ht-update');
+                const rollbackBtn = document.getElementById('btn-ht-rollback');
+                if (btn) btn.disabled = true;
+                if (updateBtn) updateBtn.disabled = true;
+                if (rollbackBtn) rollbackBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/tools/headtracking/remove', { method: 'POST' });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.success) throw new Error(data.error || data.detail || 'Remove failed');
+                    if (outcome) {
+                        outcome.style.color = 'var(--accent-emerald)';
+                        if (data.removed && data.removed.length) {
+                            outcome.textContent = 'Head Tracking removed. Your Head Tracking settings were kept in VPinballX.ini.';
+                            Toast.success('Head Tracking removed');
+                        } else if (data.ini_disabled) {
+                            outcome.textContent = 'The Head Tracking files were already gone; Head Tracking is now turned off in VPinballX.ini too.';
+                            Toast.info('Head Tracking turned off in VPinballX.ini');
+                        } else {
+                            outcome.textContent = 'Head Tracking was not installed.';
+                            Toast.info('Head Tracking was not installed');
+                        }
+                    }
+                } catch (e) {
+                    if (outcome) {
+                        outcome.style.color = '#ef4444';
+                        outcome.textContent = e.message;
+                    }
+                } finally {
+                    if (btn) btn.disabled = false;
+                    if (updateBtn) updateBtn.disabled = false;
+                    if (rollbackBtn) rollbackBtn.disabled = false;
+                    this.loadHeadTrackingStatus();
+                }
+            }
+        );
     },
 
     _renderSetsDbStatus(info) {

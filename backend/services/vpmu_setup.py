@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -38,6 +39,15 @@ from backend.core.config import config as _app_config
 from backend.services import spike_service
 
 logger = logging.getLogger(__name__)
+
+# One VPMU file operation at a time: install, remove, the background
+# update, and rollback all mutate the same plugin folder, scripts,
+# kept package, and ini keys. The update service holds this lock for
+# a whole update; install takes it (waiting out a quick remove);
+# remove takes it without waiting and refuses while it is held, so
+# an in-flight operation can never reinstall over a removal. RLock:
+# the update path calls install_package on the same thread.
+_work_lock = threading.RLock()
 
 SCRIPTS = ("spike2.vbs", "cgc.vbs")
 _MIN_VERSION = (10, 8, 1)
@@ -436,6 +446,57 @@ def script_locations(name, user_dir, app):
     if app:
         return Path(app) / "scripts" / name
     return Path(name)
+
+
+def _all_plugin_dirs(user_dir, app, os_name=None):
+    """Every existing VPMU plugin folder across the searched parents.
+
+    Mirrors find_plugin_target's candidate parents (the app bundle's
+    PlugIns and the user folder's plugins/), keeping folders that
+    validate as VPMU or are named ``vpmu`` with a plugin.cfg inside
+    (a broken copy the validator would miss). Used by Remove, which
+    must not leave a second copy behind.
+    """
+    parents = []
+    if app:
+        parents.append(Path(app) / "Contents" / "PlugIns")
+    if user_dir:
+        parents.append(Path(user_dir) / "plugins")
+    found = []
+    seen = set()
+    for parent in parents:
+        if not parent.is_dir():
+            continue
+        for cand in sorted(p for p in parent.iterdir() if p.is_dir()):
+            key = str(cand)
+            if key in seen:
+                continue
+            if is_vpmu_plugin_dir(cand, os_name=os_name) or (
+                cand.name.lower() == "vpmu" and (cand / "plugin.cfg").is_file()
+            ):
+                seen.add(key)
+                found.append(cand)
+    return found
+
+
+def _all_script_copies(name, user_dir, app):
+    """Every existing copy of the system script ``name`` across the
+    folders script_locations searches (it returns only the first)."""
+    folders = []
+    if app:
+        app = Path(app)
+        folders.extend([app, app / "user", app / "scripts", app / "tables"])
+    if user_dir:
+        user_dir = Path(user_dir)
+        folders.extend([user_dir, user_dir / "user", user_dir / "scripts"])
+    found = []
+    seen = set()
+    for folder in folders:
+        hit = _find_file_ci(folder, name)
+        if hit is not None and str(hit) not in seen:
+            seen.add(str(hit))
+            found.append(hit)
+    return found
 
 
 # ── State (kept package + pending ini edit) ─────────────────────────
@@ -935,6 +996,15 @@ def _find_package_root(extract_dir):
 def install_package(package_path, **overrides):
     """Install VPMU from a user-supplied official release .tar.gz.
 
+    Serialized on the module work lock (see ``_work_lock``).
+    """
+    with _work_lock:
+        return _install_package(package_path, **overrides)
+
+
+def _install_package(package_path, **overrides):
+    """Install VPMU from a user-supplied official release .tar.gz.
+
     Mirrors the package's install.sh placement rules. Never raises
     for expected failures — the result dict carries ``error``.
     """
@@ -1105,6 +1175,213 @@ def install_package(package_path, **overrides):
         return _finish()
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+# ── Remove ──────────────────────────────────────────────────────────
+
+
+def remove_install(**overrides):
+    """Remove VPMU, refusing while another VPMU file operation
+    (install, background update, rollback) is in progress — see
+    ``_work_lock``. The refusal carries a readiness snapshot so the
+    card can render as usual."""
+    if not _work_lock.acquire(blocking=False):
+        result = {
+            "success": False,
+            "error": (
+                "Another VPMU operation (install, update, or roll "
+                "back) is in progress. Wait for it to finish, then "
+                "remove VPMU."
+            ),
+            "removed": [],
+            "failed": [],
+            "ini_disabled": False,
+            "readiness": None,
+        }
+        try:
+            result["readiness"] = check_readiness(repair=False, **overrides)
+        except Exception:
+            result["readiness"] = None
+        return result
+    try:
+        return _remove_install(**overrides)
+    finally:
+        _work_lock.release()
+
+
+def _remove_install(**overrides):
+    """Remove VPMU from the user's VPX install.
+
+    Deletes, in an order that leaves the readiness repair nothing to
+    resurrect the install from: the kept package copy, the setup
+    state file, the update backups, every VPMU plugin folder (the
+    app bundle's PlugIns and the user folder's plugins/ can each
+    hold one), and every copy of the system scripts. Finally
+    disables VPMU in VPinballX.ini (``[Plugin.VPMU] Enable = 0``,
+    with a timestamped backup first) — the rest of the ini section
+    (PinMAMEPath and any other keys) is kept, so a reinstall picks
+    the previous setup back up. Tables, built game sets, and
+    per-table .nix files are never touched.
+
+    Refused while VPX is running (VPX would overwrite the ini change
+    when it exits and may hold the plugin files open) and while a
+    background VPMU update is in flight (it would reinstall over the
+    removal). If the kept package or the state file cannot be
+    deleted, the remove stops before touching anything else: with
+    either left behind, the readiness repair would silently put the
+    install back. Never raises for expected failures — the result
+    dict carries ``error``; partial failures are named in ``failed``
+    and flip ``success`` off, so the card reports what remains.
+    """
+    result = {
+        "success": False,
+        "error": "",
+        "removed": [],
+        "failed": [],
+        "ini_disabled": False,
+        "readiness": None,
+    }
+
+    def _finish():
+        try:
+            result["readiness"] = check_readiness(repair=False, **overrides)
+        except Exception:
+            result["readiness"] = None
+        return result
+
+    try:
+        env = _resolve(overrides)
+        user_dir, app, support = env["user_dir"], env["app"], env["support_dir"]
+
+        if vpx_running():
+            result["error"] = (
+                "Visual Pinball X is running. Close it first — it would "
+                "overwrite the settings change when it exits."
+            )
+            return _finish()
+
+        try:
+            from backend.services import vpmu_update
+
+            update_thread = vpmu_update._run_thread
+        except Exception:
+            update_thread = None
+        if update_thread is not None and update_thread.is_alive():
+            result["error"] = (
+                "A VPMU update is in progress. Wait for it to finish, "
+                "then remove VPMU."
+            )
+            return _finish()
+
+        removed = result["removed"]
+        failed = result["failed"]
+
+        def _rmtree(path, label):
+            path = Path(path)
+            if not path.exists():
+                return
+            try:
+                shutil.rmtree(path)
+                removed.append(label)
+            except OSError as e:
+                logger.warning(f"VPMU remove: could not delete {path}: {e}")
+                failed.append(label)
+
+        def _unlink(path, label):
+            path = Path(path)
+            if not path.is_file():
+                return
+            try:
+                path.unlink()
+                removed.append(label)
+            except OSError as e:
+                logger.warning(f"VPMU remove: could not delete {path}: {e}")
+                failed.append(label)
+
+        # (1) The kept package and the state go first, and the remove
+        # stops the moment one of them cannot be deleted: with
+        # either left behind, the readiness repair would silently
+        # resurrect the install on the next check. Each is checked
+        # before the next is touched, so an aborted remove has not
+        # deleted the setup record either.
+        _rmtree(_kept_dir(support), "kept_package")
+        if "kept_package" in failed:
+            result["error"] = (
+                "Remove stopped: the copy VPX Manager keeps of VPMU "
+                "could not be deleted, so nothing else was removed — "
+                "deleting more would let a later check silently put "
+                "VPMU back. Close anything that might be using those "
+                "files and try again."
+            )
+            return _finish()
+        _unlink(_state_path(support), "state")
+        if "state" in failed:
+            result["error"] = (
+                "Remove stopped: VPX Manager's VPMU setup record "
+                "could not be deleted, so the install itself was left "
+                "in place — deleting more would let a later check "
+                "silently put VPMU back. Close anything that might "
+                "be using that file and try again."
+            )
+            return _finish()
+
+        # (2) The update backups (a leftover backup would let the
+        # Roll back button reinstall VPMU after the remove).
+        try:
+            from backend.services import vpmu_update
+
+            _rmtree(vpmu_update._backups_dir(support), "backups")
+        except Exception as e:
+            logger.warning(f"VPMU remove: backups step failed: {e}")
+            failed.append("backups")
+
+        # (3) Every plugin folder and every script copy.
+        if user_dir or app:
+            targets = _all_plugin_dirs(user_dir, app, os_name=env["os_name"])
+            default_target = find_plugin_target(
+                user_dir, app, os_name=env["os_name"]
+            )
+            if (
+                default_target
+                and Path(default_target).is_dir()
+                and str(default_target)
+                not in {str(p) for p in targets}
+            ):
+                targets.append(Path(default_target))
+            for plugin_dir in targets:
+                _rmtree(plugin_dir, "plugin")
+            for name in SCRIPTS:
+                for loc in _all_script_copies(name, user_dir, app):
+                    _unlink(loc, f"script:{name}")
+
+        # (4) Disable in the ini, keeping the rest of the section.
+        # ini_disabled means this remove actually turned it off —
+        # an already-disabled ini is reported as it stands.
+        ini_path = _find_ini(user_dir, app) if (user_dir or app) else None
+        if ini_path and Path(ini_path).is_file():
+            try:
+                if _ini_enabled(ini_path):
+                    _backup_ini(ini_path)
+                    ini_set(ini_path, "Plugin.VPMU", "Enable", "0")
+                    result["ini_disabled"] = not _ini_enabled(ini_path)
+                    if not result["ini_disabled"]:
+                        failed.append("ini")
+            except Exception as e:
+                logger.warning(f"VPMU remove: ini edit failed: {e}")
+                failed.append("ini")
+
+        result["success"] = not failed
+        if failed:
+            result["error"] = (
+                "Some parts of VPMU could not be removed: "
+                + ", ".join(failed)
+                + "."
+            )
+        return _finish()
+    except Exception as e:
+        logger.warning(f"VPMU remove failed: {e}")
+        result["error"] = f"VPMU could not be removed: {e}"
+        return _finish()
 
 
 # ── Library audit ───────────────────────────────────────────────────

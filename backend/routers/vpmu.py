@@ -23,6 +23,7 @@ from backend.services.vpmu_setup import (
     audit_library,
     check_readiness,
     install_package,
+    remove_install,
 )
 
 logger = logging.getLogger(__name__)
@@ -101,6 +102,14 @@ def get_vpmu_update_progress():
 def rollback_vpmu_update():
     """Restore the newest pre-update VPMU backup."""
     return vpmu_update.rollback_update()
+
+
+@router.post("/remove")
+def remove_vpmu():
+    """Remove the VPMU plugin, its system scripts, its kept package
+    copy, its update backups, and its setup state, and disable it in
+    VPinballX.ini (the rest of the ini section is kept)."""
+    return remove_install()
 
 
 @router.get("/audit")
