@@ -607,41 +607,40 @@ def find_dmd_display(displays=None):
     return None
 
 
+def _display_name_part(value):
+    """'HDMI [-255, -720]' -> 'HDMI'; a bare name passes through."""
+    return (value or "").split(" [", 1)[0].strip()
+
+
 def scoreview_ini_values(dmd_display):
     """Ordered [(key, value)] for ``[ScoreView]`` from a DMD display dict.
 
     Configures ScoreView as a floating windowed output (``ScoreViewOutput = 1``,
-    ``ScoreViewFullScreen = 0``) placed on the DMD monitor using the
-    display's scaled geometry (matching ``apply_flexdmd_patch``).
+    ``ScoreViewFullScreen = 0``) with the DMD monitor's scaled geometry
+    (matching ``apply_flexdmd_patch``).
+
+    ``ScoreViewDisplay`` is deliberately NOT among the pairs. VPX stores
+    that key as "name [x, y]" — the bracketed origin is in VPX/SDL
+    coordinate space, which the macOS-space display profile cannot
+    reproduce. Writing the bare profile name never matches VPX's string,
+    so VPX fell back to the primary display on the next launch, and the
+    bare-vs-suffixed mismatch made every later sync rewrite it again.
+    VPX owns the display choice; the sync owns only the geometry.
     """
     scale_factor = float(dmd_display.get("scale_factor") or 1.0)
     width = max(1, int(round(float(dmd_display.get("width", 1280)) * scale_factor)))
     height = max(1, int(round(float(dmd_display.get("height", 720)) * scale_factor)))
-    display_name = (dmd_display.get("name") or "").strip()
 
-    # ScoreViewWndX/Y are relative to the selected display (0..16384).
-    if display_name:
-        wnd_x = 0
-        wnd_y = 0
-    else:
-        wnd_x = max(0, int(round(float(dmd_display.get("x", 0)) * scale_factor)))
-        wnd_y = max(0, int(round(float(dmd_display.get("y", 0)) * scale_factor)))
-
-    pairs = [
+    # ScoreViewWndX/Y are relative to the selected display (0..16384):
+    # the window sits at the display's top-left, as VPX itself saves it.
+    return [
         ("ScoreViewOutput", "1"),
         ("ScoreViewFullScreen", "0"),
+        ("ScoreViewWndX", "0"),
+        ("ScoreViewWndY", "0"),
+        ("ScoreViewWidth", str(width)),
+        ("ScoreViewHeight", str(height)),
     ]
-    if display_name:
-        pairs.append(("ScoreViewDisplay", display_name))
-    pairs.extend(
-        [
-            ("ScoreViewWndX", str(wnd_x)),
-            ("ScoreViewWndY", str(wnd_y)),
-            ("ScoreViewWidth", str(width)),
-            ("ScoreViewHeight", str(height)),
-        ]
-    )
-    return pairs
 
 
 def _scoreview_needs_update(ini_path, desired_pairs):
@@ -655,6 +654,9 @@ def _scoreview_needs_update(ini_path, desired_pairs):
 def sync_scoreview_ini(displays=None, **overrides):
     """Sync ``[ScoreView]`` in ``VPinballX.ini`` from the DMD display profile.
 
+    Geometry only: ``ScoreViewDisplay`` is VPX's own value and is never
+    written (see ``scoreview_ini_values``); a name mismatch with the
+    profile is reported as ``display_note`` in the result instead.
     Only edits ``VPinballX.ini`` while VPX is closed (otherwise records
     ``scoreview_pending = True`` in the setup state file so the next
     readiness check applies it once VPX exits). Creates a timestamped
@@ -685,6 +687,21 @@ def sync_scoreview_ini(displays=None, **overrides):
         result["ini_path"] = str(ini_path)
 
         desired = scoreview_ini_values(dmd)
+        # Read-only check (never a write): if the ini's ScoreView
+        # display is not the profile's DMD, say so in the result — the
+        # fix is a one-time pick inside VPX's own settings, since only
+        # VPX can write its "name [x, y]" form. See scoreview_ini_values.
+        dmd_name = (dmd.get("name") or "").strip()
+        if dmd_name:
+            current_display = ini_get(ini_path, "ScoreView", "ScoreViewDisplay")
+            if _display_name_part(current_display) != dmd_name:
+                result["display_note"] = (
+                    f"VPinballX.ini assigns ScoreView to "
+                    f"{(current_display or '').strip() or '(unset)'}, not the "
+                    f"profile DMD {dmd_name}. Left untouched; pick the "
+                    f"display once in VPX settings if it should move."
+                )
+                logger.warning(f"VPMU ScoreView sync: {result['display_note']}")
         state = _read_state(support)
         if not _scoreview_needs_update(ini_path, desired):
             if state.get("scoreview_pending"):
