@@ -1,0 +1,144 @@
+# Build the serum-concentrate helper (DMD Colorization Converter)
+# against PPUC/libserum pinned at v2.8.2 — the last libserum release
+# line that reads .cRZ files — and publish the binaries as release
+# assets with SHA256SUMS.txt. At runtime the manager downloads the
+# asset for the user's platform from that release and verifies its
+# SHA-256 (see backend/services/serum_service.py).
+#
+# Trigger manually (workflow_dispatch) or by pushing a
+# serum-concentrate-v* tag. The release tag defaults to
+# serum-concentrate-v1, which is what serum_service.py fetches.
+
+name: serum-concentrate
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish the assets under"
+        required: true
+        default: "serum-concentrate-v1"
+  push:
+    tags:
+      - "serum-concentrate-v*"
+
+permissions:
+  contents: write
+
+env:
+  LIBSERUM_REPO: PPUC/libserum
+  LIBSERUM_TAG: v2.8.2
+
+jobs:
+  build:
+    name: ${{ matrix.asset }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset: serum-concentrate-macos-arm64
+            runner: macos-14
+            platform: macos
+            arch: arm64
+            osx_arches: arm64
+          - asset: serum-concentrate-macos-x64
+            runner: macos-14
+            platform: macos
+            arch: x64
+            osx_arches: x86_64
+          - asset: serum-concentrate-linux-x64
+            runner: ubuntu-latest
+            platform: linux
+            arch: x64
+            osx_arches: ""
+    steps:
+      - name: Check out this repository (helper source)
+        uses: actions/checkout@v4
+
+      - name: Check out libserum (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.LIBSERUM_REPO }}
+          ref: ${{ env.LIBSERUM_TAG }}
+          path: libserum
+
+      - name: Fetch libserum external headers
+        working-directory: libserum
+        run: ./platforms/${{ matrix.platform }}/${{ matrix.arch }}/external.sh
+
+      - name: Build libserum (static)
+        working-directory: libserum
+        run: |
+          EXTRA=()
+          if [ -n "${{ matrix.osx_arches }}" ]; then
+            EXTRA+=(-DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arches }})
+          fi
+          cmake -DPLATFORM=${{ matrix.platform }} -DARCH=${{ matrix.arch }} \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED=OFF -DBUILD_STATIC=ON \
+            "${EXTRA[@]}" -B build
+          cmake --build build --config Release -j 4
+
+      - name: Build serum-concentrate
+        run: |
+          c++ -std=c++17 -O2 \
+            -I libserum/src -I libserum/third-party/include \
+            backend/services/serum/serum_concentrate.cpp \
+            libserum/build/libserum.a \
+            -o "${{ matrix.asset }}" -lpthread
+
+      - name: Smoke test (usage error is a clean exit 2)
+        run: |
+          set +e
+          ./"${{ matrix.asset }}"
+          code=$?
+          set -e
+          test "$code" -eq 2
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    name: Publish release assets
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          ls -la
+          sha256sum serum-concentrate-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: Serum concentrate helper (${{ steps.tag.outputs.tag }})
+          body: |
+            Native `serum-concentrate` helpers for the DMD Colorization
+            Converter, built from PPUC/libserum v2.8.2 (GPL). The
+            manager downloads the asset for the user's platform and
+            verifies it against SHA256SUMS.txt before use.
+          files: |
+            dist/serum-concentrate-*
+            dist/SHA256SUMS.txt
