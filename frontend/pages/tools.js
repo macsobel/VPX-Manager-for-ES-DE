@@ -199,126 +199,49 @@ const ToolsPage = {
                 </div>
                 <!-- Stern Spike 2 Card (VPMU plugin + Stern game database) -->
                 <div class="settings-section" data-plugin-card="stern-spike-2">
-                    <div class="settings-section-title">
+                    <div class="settings-section-title" style="display: flex; align-items: center;">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                         </svg>
                         Stern Spike 2
+                        <span id="badge-card-spike" class="badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 600;"></span>
                     </div>
                     <div class="card">
-                        <div class="card-body" id="vpmu-card-body">
+                        <div class="card-body">
                             <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Everything this app needs to run Stern Spike 2 tables: the VPMU plugin, and the database of Stern game code it can recognize.
+                                Manage the VPMU plugin and Stern game code database used to run Stern Spike 2 tables.
                             </p>
-                            <div style="background: var(--bg-surface); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
-                                <div style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.75rem;">VPMU plugin</div>
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                The plugin that lets Visual Pinball X run Stern Spike tables. VPX Manager can check for a newer VPMU release and, with your OK, download and install it from the official project.
-                            </p>
-                            <div id="vpmu-update-status" style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin-bottom: 1rem;">
-                                Checking…
-                            </div>
-                            <div id="vpmu-update-progress" style="display: none; margin-bottom: 1rem;">
-                                <div style="height: 6px; background: var(--glass-border); border-radius: 3px; overflow: hidden;">
-                                    <div id="vpmu-update-progress-bar" style="height: 100%; width: 0%; background: var(--accent-blue); transition: width 0.3s;"></div>
-                                </div>
-                                <div id="vpmu-update-progress-text" style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.35rem;"></div>
-                            </div>
-                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
-                                <button class="btn btn-primary" id="btn-vpmu-update" style="display: none;">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                        <polyline points="7 10 12 15 17 10"></polyline>
-                                        <line x1="12" y1="15" x2="12" y2="3"></line>
-                                    </svg>
-                                    <span id="btn-vpmu-update-label">Download and install</span>
-                                </button>
-                                <button class="btn btn-secondary" id="btn-vpmu-rollback" style="display: none;">
-                                    Roll back
-                                </button>
-                                <button class="btn btn-danger" id="btn-vpmu-remove" style="display: none;">
-                                    Remove VPMU
-                                </button>
-                            </div>
-                            <div id="vpmu-update-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
-                            <div id="vpmu-drop-zone" style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5; cursor: pointer;">
-                                Offline, or want a specific version? Drop a VPMU package (.tar.gz) here to install it, or choose the file.
-                                <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">Official releases</a>
-                                <input type="file" id="vpmu-file-tools" accept=".tar.gz,.tgz" style="display: none;">
-                            </div>
-                            </div>
-                            <div style="background: var(--bg-surface); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
-                                <div style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.75rem;">Game database</div>
-                                <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                    The list of Stern game code this app can recognize. It updates itself in the background; you can also check right now.
-                                </p>
-                                <div id="sets-db-status" style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin-bottom: 1rem;">
-                                    Checking…
-                                </div>
-                                <button class="btn btn-primary" id="btn-check-sets-db">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <polyline points="23 4 23 10 17 10"></polyline>
-                                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-                                    </svg>
-                                    Check now
-                                </button>
-                                <div id="sets-db-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
-                            </div>
-                            <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1rem; text-align: center;">
-                                Emulation by <a href="https://github.com/VPMUnleashed/vpmu" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">VPMU © VPMUnleashed</a> (GPLv3+)
-                            </div>
+                            <button class="btn btn-primary" onclick="ToolsPage.openSpikePanel()">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                </svg>
+                                Configure Stern Spike 2
+                            </button>
                         </div>
                     </div>
                 </div>
 
                 <!-- Head Tracking Card -->
                 <div class="settings-section" data-plugin-card="headtracking">
-                    <div class="settings-section-title">
+                    <div class="settings-section-title" style="display: flex; align-items: center;">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <circle cx="12" cy="12" r="3"></circle>
                             <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"></path>
                         </svg>
                         Head Tracking
+                        <span id="badge-card-ht" class="badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 600;"></span>
                     </div>
                     <div class="card">
-                        <div class="card-body" id="ht-card-body">
+                        <div class="card-body">
                             <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                The plugin that gives Visual Pinball X a head-tracked 3D point of view from a webcam or a Kinect. VPX Manager can check for a newer release and, with your OK, download and install it from the official project, and write the VPX settings it needs. Your own Head Tracking settings are never overwritten.
+                                Head-tracked 3D point of view for VPX using a webcam or Kinect, with automatic plugin updates.
                             </p>
-                            <div id="ht-update-status" style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin-bottom: 1rem;">
-                                Checking…
-                            </div>
-                            <div id="ht-update-progress" style="display: none; margin-bottom: 1rem;">
-                                <div style="height: 6px; background: var(--glass-border); border-radius: 3px; overflow: hidden;">
-                                    <div id="ht-update-progress-bar" style="height: 100%; width: 0%; background: var(--accent-blue); transition: width 0.3s;"></div>
-                                </div>
-                                <div id="ht-update-progress-text" style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.35rem;"></div>
-                            </div>
-                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
-                                <button class="btn btn-primary" id="btn-ht-update" style="display: none;">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                        <polyline points="7 10 12 15 17 10"></polyline>
-                                        <line x1="12" y1="15" x2="12" y2="3"></line>
-                                    </svg>
-                                    <span id="btn-ht-update-label">Download and install</span>
-                                </button>
-                                <button class="btn btn-secondary" id="btn-ht-rollback" style="display: none;">
-                                    Roll back
-                                </button>
-                                <button class="btn btn-danger" id="btn-ht-remove" style="display: none;">
-                                    Remove Head Tracking
-                                </button>
-                            </div>
-                            <div id="ht-update-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
-                            <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5;">
-                                Prefer to install by hand? Get the official package from the
-                                <a href="https://github.com/Le-Syl21/headtracking/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">official releases</a>
-                                page.
-                            </div>
-                            <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1rem; text-align: center;">
-                                Head tracking by <a href="https://github.com/Le-Syl21/headtracking" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">headtracking © Le-Syl21</a> (GPLv3+)
-                            </div>
+                            <button class="btn btn-primary" onclick="ToolsPage.openHeadTrackingPanel()">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                </svg>
+                                Configure Head Tracking
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -396,6 +319,212 @@ const ToolsPage = {
                 </div>
             </div>
 
+            <!-- Stern Spike 2 Detail Panel -->
+            <div class="detail-panel" id="spike-panel" data-plugin-panel="stern-spike-2">
+                <div class="detail-panel-header">
+                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                         <div style="width: 32px; height: 32px; background: rgba(59, 130, 246, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--accent-blue);">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                            </svg>
+                         </div>
+                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">Stern Spike 2</h3>
+                    </div>
+                    <button class="btn-icon" onclick="ToolsPage.closeSpikePanel()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                </div>
+                <div class="detail-panel-body" id="vpmu-card-body">
+                    <div style="padding: 0.5rem;">
+                        <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
+                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">VPMU plugin</div>
+                                <button class="btn btn-secondary" id="btn-vpmu-recheck" style="font-size: 0.75rem; padding: 0.25rem 0.6rem;">Check again</button>
+                            </div>
+                            <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
+                                Runs Stern Spike 2 tables in VPX.
+                            </p>
+                            <div id="vpmu-update-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <div id="vpmu-update-progress" style="display: none; margin-bottom: 1rem;">
+                                <div style="height: 6px; background: var(--glass-border); border-radius: 3px; overflow: hidden;">
+                                    <div id="vpmu-update-progress-bar" style="height: 100%; width: 0%; background: var(--accent-blue); transition: width 0.3s;"></div>
+                                </div>
+                                <div id="vpmu-update-progress-text" style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.35rem;"></div>
+                            </div>
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                <button class="btn btn-primary" id="btn-vpmu-update" style="display: none;">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="7 10 12 15 17 10"></polyline>
+                                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                                    </svg>
+                                    <span id="btn-vpmu-update-label">Download and install</span>
+                                </button>
+                                <button class="btn btn-secondary" id="btn-vpmu-rollback" style="display: none;">
+                                    Roll back
+                                </button>
+                            </div>
+                            <div id="vpmu-update-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
+                            <div id="vpmu-drop-zone" style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; padding: 0.75rem; border: 1px dashed var(--glass-border); border-radius: 10px; line-height: 1.5; cursor: pointer; transition: border-color 0.2s;">
+                                Manual install: drop a VPMU package (.tar.gz) here, or click to choose a file.
+                                <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">Official releases</a>
+                                <input type="file" id="vpmu-file-tools" accept=".tar.gz,.tgz" style="display: none;">
+                            </div>
+                        </div>
+
+                        <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
+                            <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">Game database</div>
+                            <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
+                                Stern game code definitions (updates automatically in the background).
+                            </p>
+                            <div id="sets-db-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <button class="btn btn-primary" id="btn-check-sets-db">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <polyline points="23 4 23 10 17 10"></polyline>
+                                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                                </svg>
+                                Check now
+                            </button>
+                            <div id="sets-db-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
+                        </div>
+
+                        <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1.25rem; text-align: center;">
+                            Emulation by <a href="https://github.com/VPMUnleashed/vpmu" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">VPMU © VPMUnleashed</a> (GPLv3+)
+                        </div>
+                    </div>
+                </div>
+                <div class="detail-panel-footer" id="spike-panel-footer" style="padding: 1rem; border-top: 1px solid var(--glass-border); display: none; justify-content: flex-end;">
+                    <button class="btn btn-secondary" id="btn-vpmu-remove" style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border-color: rgba(239, 68, 68, 0.2);">
+                        Remove VPMU
+                    </button>
+                </div>
+            </div>
+
+            <!-- Head Tracking Detail Panel -->
+            <div class="detail-panel" id="headtracking-panel" data-plugin-panel="headtracking">
+                <div class="detail-panel-header">
+                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                         <div style="width: 32px; height: 32px; background: rgba(168, 85, 247, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #a855f7;">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <circle cx="12" cy="12" r="3"></circle>
+                                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"></path>
+                            </svg>
+                         </div>
+                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">Head Tracking</h3>
+                    </div>
+                    <button class="btn-icon" onclick="ToolsPage.closeHeadTrackingPanel()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                </div>
+                <div class="detail-panel-body" id="ht-card-body">
+                    <div style="padding: 0.5rem;">
+                        <p style="color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.5; font-size: 0.9rem;">
+                            Head-tracked 3D view for VPX using a webcam or Kinect. Updates keep your tuning settings intact.
+                        </p>
+                        <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
+                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Head Tracking plugin</div>
+                                <button class="btn btn-secondary" id="btn-ht-recheck" style="font-size: 0.75rem; padding: 0.25rem 0.6rem;">Check again</button>
+                            </div>
+                            <div id="ht-update-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <div id="ht-update-progress" style="display: none; margin-bottom: 1rem;">
+                                <div style="height: 6px; background: var(--glass-border); border-radius: 3px; overflow: hidden;">
+                                    <div id="ht-update-progress-bar" style="height: 100%; width: 0%; background: var(--accent-blue); transition: width 0.3s;"></div>
+                                </div>
+                                <div id="ht-update-progress-text" style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.35rem;"></div>
+                            </div>
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                <button class="btn btn-primary" id="btn-ht-update" style="display: none;">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="7 10 12 15 17 10"></polyline>
+                                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                                    </svg>
+                                    <span id="btn-ht-update-label">Download and install</span>
+                                </button>
+                                <button class="btn btn-secondary" id="btn-ht-rollback" style="display: none;">
+                                    Roll back
+                                </button>
+                            </div>
+                            <div id="ht-update-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
+                            <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5;">
+                                Prefer to install by hand? Download from
+                                <a href="https://github.com/Le-Syl21/headtracking/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">official releases</a>.
+                            </div>
+                        </div>
+                        <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1.25rem; text-align: center;">
+                            Head tracking by <a href="https://github.com/Le-Syl21/headtracking" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">headtracking © Le-Syl21</a> (GPLv3+)
+                        </div>
+                    </div>
+                </div>
+                <div class="detail-panel-footer" id="ht-panel-footer" style="padding: 1rem; border-top: 1px solid var(--glass-border); display: none; justify-content: flex-end;">
+                    <button class="btn btn-secondary" id="btn-ht-remove" style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border-color: rgba(239, 68, 68, 0.2);">
+                        Remove Head Tracking
+                    </button>
+                </div>
+            </div>
+
+            <!-- PinOne SDL Patch Detail Panel -->
+            <div class="detail-panel" id="pinone-panel" data-plugin-panel="pinone-sdl">
+                <div class="detail-panel-header">
+                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                         <div style="width: 32px; height: 32px; background: rgba(16, 185, 129, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--accent-emerald);">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                                <rect x="9" y="9" width="6" height="6"></rect>
+                                <line x1="9" y1="1" x2="9" y2="4"></line>
+                                <line x1="15" y1="1" x2="15" y2="4"></line>
+                                <line x1="9" y1="20" x2="9" y2="23"></line>
+                                <line x1="15" y1="20" x2="15" y2="23"></line>
+                                <line x1="20" y1="9" x2="23" y2="9"></line>
+                                <line x1="20" y1="14" x2="23" y2="14"></line>
+                                <line x1="1" y1="9" x2="4" y2="9"></line>
+                                <line x1="1" y1="14" x2="4" y2="14"></line>
+                            </svg>
+                         </div>
+                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">PinOne SDL Patch</h3>
+                    </div>
+                    <button class="btn-icon" onclick="ToolsPage.closePinonePanel()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                </div>
+                <div class="detail-panel-body">
+                    <div style="padding: 0.5rem;">
+                        <p style="color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.5; font-size: 0.9rem;">
+                            Patches VPX's bundled macOS SDL library so PinOne Ultra, PinOne, and DragonRise USB controllers work. You can restore the stock library at any time.
+                        </p>
+                        <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
+                            <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.75rem;">SDL library status</div>
+                            <div id="pinone-sdl-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                <button class="btn btn-primary" id="btn-pinone-apply" style="display: none;">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M12 20h9"></path>
+                                        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                    </svg>
+                                    Apply patch
+                                </button>
+                                <button class="btn btn-secondary" id="btn-pinone-restore" style="display: none;">
+                                    Restore stock library
+                                </button>
+                            </div>
+                            <div id="pinone-sdl-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
+                        </div>
+                        <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1.25rem; text-align: center;">
+                            PinOne Ultra and PinOne by <a href="https://www.clevelandsoftwaredesign.com/pinball-parts/p/pinone-ultra" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">Cleveland Software Design</a> · Stopgap for <a href="https://github.com/vpinball/vpinball/issues/4658" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">VPX issue #4658</a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- Available Plugins (populated by loadPlugins) -->
             <div id="plugins-available-section" style="display: none; margin-top: 2.5rem;">
                 <div class="page-header">
@@ -451,8 +580,6 @@ const ToolsPage = {
                     if (card) card.remove();
                     const panel = panelById.get(p.id) || null;
                     if (panel) panel.remove();
-                } else if (card) {
-                    this._appendPluginRemoveButton(card, p);
                 }
             }
             // The PinOne card is built lazily by its status loader;
@@ -638,6 +765,10 @@ const ToolsPage = {
         if (btnVpmuRemove) {
             btnVpmuRemove.onclick = () => this.removeVpmu();
         }
+        const btnVpmuRecheck = document.getElementById('btn-vpmu-recheck');
+        if (btnVpmuRecheck) {
+            btnVpmuRecheck.onclick = () => this.loadVpmuStatus();
+        }
         this._bindVpmuToolsDrop();
         const btnHtUpdate = document.getElementById('btn-ht-update');
         if (btnHtUpdate) {
@@ -651,6 +782,83 @@ const ToolsPage = {
         if (btnHtRemove) {
             btnHtRemove.onclick = () => this.removeHeadTracking();
         }
+        const btnHtRecheck = document.getElementById('btn-ht-recheck');
+        if (btnHtRecheck) {
+            btnHtRecheck.onclick = () => this.loadHeadTrackingStatus();
+        }
+        const btnPinoneApply = document.getElementById('btn-pinone-apply');
+        if (btnPinoneApply) {
+            btnPinoneApply.onclick = () => this.applyPinoneSdlPatch();
+        }
+        const btnPinoneRestore = document.getElementById('btn-pinone-restore');
+        if (btnPinoneRestore) {
+            btnPinoneRestore.onclick = () => this.restorePinoneSdlBackup();
+        }
+        if (!this._escBound) {
+            this._escBound = true;
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') this._closeAllPanels();
+            });
+        }
+    },
+
+    _setToolCardBadge(id, text, tone) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (!text) {
+            el.style.display = 'none';
+            el.textContent = '';
+            return;
+        }
+        const styles = {
+            emerald: 'background: rgba(16, 185, 129, 0.15); color: var(--accent-emerald);',
+            blue: 'background: rgba(59, 130, 246, 0.15); color: var(--accent-blue);',
+            amber: 'background: rgba(245, 158, 11, 0.15); color: #f59e0b;',
+            muted: 'background: var(--glass-border); color: var(--text-tertiary);',
+        };
+        el.style.cssText = `margin-left: auto; font-size: 0.72rem; font-weight: 600; padding: 0.2rem 0.55rem; border-radius: 999px; ${styles[tone] || styles.muted}`;
+        el.textContent = text;
+    },
+
+    _closeAllPanels() {
+        document.querySelectorAll('.detail-panel.open').forEach(p => p.classList.remove('open'));
+    },
+
+    openSpikePanel() {
+        this._closeAllPanels();
+        const panel = document.getElementById('spike-panel');
+        if (panel) panel.classList.add('open');
+        this.loadVpmuStatus();
+        this.loadSetsDbStatus();
+    },
+
+    closeSpikePanel() {
+        const panel = document.getElementById('spike-panel');
+        if (panel) panel.classList.remove('open');
+    },
+
+    openHeadTrackingPanel() {
+        this._closeAllPanels();
+        const panel = document.getElementById('headtracking-panel');
+        if (panel) panel.classList.add('open');
+        this.loadHeadTrackingStatus();
+    },
+
+    closeHeadTrackingPanel() {
+        const panel = document.getElementById('headtracking-panel');
+        if (panel) panel.classList.remove('open');
+    },
+
+    openPinonePanel() {
+        this._closeAllPanels();
+        const panel = document.getElementById('pinone-panel');
+        if (panel) panel.classList.add('open');
+        this.loadPinoneSdlStatus();
+    },
+
+    closePinonePanel() {
+        const panel = document.getElementById('pinone-panel');
+        if (panel) panel.classList.remove('open');
     },
 
     _bindVpmuToolsDrop() {
@@ -676,10 +884,20 @@ const ToolsPage = {
             await install(e.target.files && e.target.files[0]);
             input.value = '';
         });
-        zone.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); });
+        zone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            zone.style.borderColor = 'var(--accent-blue)';
+        });
+        zone.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            zone.style.borderColor = 'var(--glass-border)';
+        });
         zone.addEventListener('drop', async (e) => {
             e.preventDefault();
             e.stopPropagation();
+            zone.style.borderColor = 'var(--glass-border)';
             await install(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
         });
     },
@@ -740,9 +958,22 @@ const ToolsPage = {
             }
         }
         const removeBtn = document.getElementById('btn-vpmu-remove');
+        const removeFooter = document.getElementById('spike-panel-footer');
         if (removeBtn) {
             removeBtn.style.display = info.remnants ? '' : 'none';
             removeBtn.disabled = !!this._vpmuPoll;
+        }
+        if (removeFooter) {
+            removeFooter.style.display = info.remnants ? 'flex' : 'none';
+        }
+        if (info.state === 'update_available') {
+            this._setToolCardBadge('badge-card-spike', `Update ${info.latest_version || ''}`.trim(), 'blue');
+        } else if (info.installed_version) {
+            this._setToolCardBadge('badge-card-spike', `v${info.installed_version}`, 'emerald');
+        } else if (info.state === 'not_installed') {
+            this._setToolCardBadge('badge-card-spike', 'Not installed', 'muted');
+        } else {
+            this._setToolCardBadge('badge-card-spike', '', '');
         }
         // An update may already be running (e.g. the page was reloaded).
         if (info.task && info.task.status === 'running') {
@@ -939,6 +1170,13 @@ const ToolsPage = {
             const showRestore = info.backup_available && info.library_state !== 'stock_supported' && !info.vpx_running;
             restoreBtn.style.display = showRestore ? '' : 'none';
         }
+        if (info.library_state === 'patched') {
+            this._setToolCardBadge('badge-card-pinone', 'Patched', 'emerald');
+        } else if (info.can_apply) {
+            this._setToolCardBadge('badge-card-pinone', 'Patch available', 'amber');
+        } else {
+            this._setToolCardBadge('badge-card-pinone', '', '');
+        }
     },
 
     async loadPinoneSdlStatus() {
@@ -964,7 +1202,7 @@ const ToolsPage = {
         return `
                 <!-- PinOne SDL Patch Card -->
                 <div class="settings-section">
-                    <div class="settings-section-title">
+                    <div class="settings-section-title" style="display: flex; align-items: center;">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <rect x="4" y="4" width="16" height="16" rx="2"></rect>
                             <rect x="9" y="9" width="6" height="6"></rect>
@@ -978,31 +1216,19 @@ const ToolsPage = {
                             <line x1="1" y1="14" x2="4" y2="14"></line>
                         </svg>
                         PinOne SDL Patch
+                        <span id="badge-card-pinone" class="badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 600;"></span>
                     </div>
                     <div class="card">
                         <div class="card-body">
                             <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                A temporary stopgap for macOS: the SDL library bundled with VPX rejects the PinOne Ultra and original PinOne pinball controllers and DragonRise USB encoders, so their buttons, plunger and nudge never reach VPX. This tool applies six small patches to that library so the controllers work, and can restore the stock library at any time. It is only offered when one of those controllers is plugged in, and it goes away once VPX accepts them upstream.
+                                Patches VPX's bundled macOS SDL library so PinOne Ultra, PinOne, and DragonRise USB controllers work.
                             </p>
-                            <div id="pinone-sdl-status" style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin-bottom: 1rem;">
-                                Checking…
-                            </div>
-                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
-                                <button class="btn btn-primary" id="btn-pinone-apply" style="display: none;">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <path d="M12 20h9"></path>
-                                        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-                                    </svg>
-                                    Apply patch
-                                </button>
-                                <button class="btn btn-secondary" id="btn-pinone-restore" style="display: none;">
-                                    Restore stock library
-                                </button>
-                            </div>
-                            <div id="pinone-sdl-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
-                            <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1rem; text-align: center;">
-                                PinOne Ultra and PinOne by <a href="https://www.clevelandsoftwaredesign.com/pinball-parts/p/pinone-ultra" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">Cleveland Software Design</a> · Stopgap for <a href="https://github.com/vpinball/vpinball/issues/4658" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">VPX issue #4658</a>
-                            </div>
+                            <button class="btn btn-primary" onclick="ToolsPage.openPinonePanel()">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                </svg>
+                                Configure PinOne Patch
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -1019,22 +1245,6 @@ const ToolsPage = {
         card.id = 'pinone-sdl-card';
         card.setAttribute('data-plugin-card', 'pinone-sdl');
         grid.appendChild(card);
-        // The lazily built card gets the same plugin Remove footer
-        // as the static cards (loadPlugins supplies the plugin list).
-        if (Array.isArray(this._plugins)) {
-            const pinone = this._plugins.find(p => p.id === 'pinone-sdl');
-            if (pinone && pinone.installed) {
-                this._appendPluginRemoveButton(card, pinone);
-            }
-        }
-        const btnPinoneApply = document.getElementById('btn-pinone-apply');
-        if (btnPinoneApply) {
-            btnPinoneApply.onclick = () => this.applyPinoneSdlPatch();
-        }
-        const btnPinoneRestore = document.getElementById('btn-pinone-restore');
-        if (btnPinoneRestore) {
-            btnPinoneRestore.onclick = () => this.restorePinoneSdlBackup();
-        }
     },
 
     async applyPinoneSdlPatch() {
@@ -1149,9 +1359,22 @@ const ToolsPage = {
             }
         }
         const removeBtn = document.getElementById('btn-ht-remove');
+        const removeFooter = document.getElementById('ht-panel-footer');
         if (removeBtn) {
             removeBtn.style.display = info.remnants ? '' : 'none';
             removeBtn.disabled = !!this._htPoll;
+        }
+        if (removeFooter) {
+            removeFooter.style.display = info.remnants ? 'flex' : 'none';
+        }
+        if (info.state === 'update_available') {
+            this._setToolCardBadge('badge-card-ht', `Update ${info.latest_version || ''}`.trim(), 'blue');
+        } else if (info.installed_version) {
+            this._setToolCardBadge('badge-card-ht', `v${info.installed_version}`, 'emerald');
+        } else if (info.state === 'not_installed') {
+            this._setToolCardBadge('badge-card-ht', 'Not installed', 'muted');
+        } else {
+            this._setToolCardBadge('badge-card-ht', '', '');
         }
         // An update may already be running (e.g. the page was reloaded).
         if (info.task && info.task.status === 'running') {
@@ -1394,6 +1617,7 @@ const ToolsPage = {
     nvramFiles: [],
 
     openNvramManager() {
+        this._closeAllPanels();
         const panel = document.getElementById('nvram-manager-panel');
         const body = document.getElementById('nvram-manager-body');
 
@@ -1626,6 +1850,7 @@ const ToolsPage = {
     },
 
     openPacConverter() {
+        this._closeAllPanels();
         const panel = document.getElementById('pac-converter-panel');
         const body = document.getElementById('pac-converter-body');
 
@@ -1953,6 +2178,7 @@ const ToolsPage = {
     },
 
     async openBackglassPanel() {
+        this._closeAllPanels();
         const panel = document.getElementById('backglass-panel');
         const body = document.getElementById('backglass-panel-body');
         panel.classList.add('open');
