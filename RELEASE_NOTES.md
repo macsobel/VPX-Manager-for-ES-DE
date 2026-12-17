@@ -1,5 +1,8 @@
-## What's New in v80
+## What's New in v81
 
-- **Pac2VNI Converter tool**: Convert Pin2DMD `.pac` colorizations in your table folders to `pin2dmd.pal` + `pin2dmd.vni` pairs directly from **Tools → Pac2VNI Converter** (powered by `pac2vni` by KrakenByte), with clear saved-key status and one-click key removal.
-- **Auto-Focus ES-DE**: New persistent tray menu toggle (macOS & Linux) that automatically brings ES-DE to the front on launch and after exiting a VPX table.
-- **Serum `.cromc` Colorizations**: Updated AltColor upload slots and VPS matching to list `.cromc`/`.crom` instead of `.crz`.
+- **Stern Spike 2 / VPMU Support**: Full end-to-end support for Stern Spike 2 tables — automatic game code detection, built-in ROM set builder from Stern SD-card images (images are never retained), one-click VPMU plugin install and update checks, automatic table conversion with safe zipped original backup & restore, live game database updates, and a library readiness audit.
+- **Automatic Stern DMD ScoreView Setup**: Automatically creates and updates `<table>.nix` ScoreView layouts scaled and centered for any cabinet DMD screen size, syncs `[ScoreView]` windowed geometry in `VPinballX.ini` without overwriting VPX's display assignment, and flags `[ScoreView]` renderer-priority conflicts.
+- **Head Tracking Tool**: Install, update, and remove VPX Head Tracking from **Tools → Head Tracking** with automatic, non-destructive VPX settings configuration.
+- **PinOne SDL Patch (macOS)**: Patch VPX's bundled SDL library on macOS so PinOne Ultra, original PinOne, and DragonRise USB controllers work out of the box, with one-click restore to stock.
+- **Streamlined Tools Page**: Converted **Stern Spike 2**, **Head Tracking**, and **PinOne SDL Patch** into compact cards with live status badges and slide-in drawers matching the rest of the Tools page.
+- **ES-DE & Stability Fixes**: Exact-name VPX binary matching in ES-DE launch scripts with automatic regeneration on settings changes, ROM-requirement detection fixes, and broad reliability and safety hardening.
