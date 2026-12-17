@@ -1,5 +1,5 @@
 {
-  "catalog_version": "2026-12-16",
+  "catalog_version": "2026-12-17",
   "plugins": [
     {
       "id": "vbs-manager",
@@ -54,6 +54,18 @@
       "min_manager_version": "80",
       "platforms": null,
       "order": 60
+    },
+    {
+      "id": "esde-app",
+      "name": "ES-DE App",
+      "description": "Download, install and update the ES-DE frontend application itself from the official ES-DE releases (macOS and Linux). This manages the ES-DE app \u2014 to configure ES-DE to launch VPX tables instead, use ES-DE Integration.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": [
+        "darwin",
+        "linux"
+      ],
+      "order": 65
     },
     {
       "id": "backglass-companion",
