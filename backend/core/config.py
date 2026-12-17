@@ -201,6 +201,21 @@ class AppConfig(BaseModel):
     # while ES-DE or VPX runs, the cursor hides after 15s without mouse
     # movement. See backend.services.cursor_hider_service.
     hide_cursor_enabled: bool = False
+    # Companion to hide_cursor_enabled: True once the user has explicitly
+    # saved a cursor value anywhere (the Settings PUT marks it whenever
+    # hide_cursor_enabled is written; the wizard's Displays step writes
+    # both). The setup wizard defaults its cursor switch ON only while
+    # this is False, so a choice the user already made is never silently
+    # overridden by the wizard's default.
+    hide_cursor_configured: bool = False
+    # Setup wizard state, kept server-side so every device agrees (this
+    # replaces the old per-browser localStorage flag, which re-prompted
+    # on every new phone/laptop): "pending" (auto-open the wizard),
+    # "dismissed" (user deliberately skipped; never auto-open again),
+    # "completed" (user finished). Transitions only move forward; the
+    # settings route enforces that and stamps setup_completed_at.
+    setup_state: str = "pending"
+    setup_completed_at: str = ""
     media_storage_mode: str = "standard"  # Options: "portable", "standard", "custom"
     esde_media_dir: str = "~/ES-DE/downloaded_media/vpinball"
     # New: Separate directory for ES-DE gamelists (typically ~/ES-DE/gamelists/vpinball)
