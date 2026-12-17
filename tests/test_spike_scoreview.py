@@ -218,6 +218,25 @@ def test_ensure_with_panel_creates_centered_layout(tmp_path):
     assert res2["changed"] is False and res2["action"] == "ok"
 
 
+def test_ensure_with_narrow_panel_is_valid_and_idempotent(tmp_path):
+    """A DMD panel narrower than 1360 (e.g. 1280x720) must validate cleanly
+    and stay idempotent (Fit: Contain scales the 1360x768 Screen down)."""
+    vpx = tmp_path / "Godzilla.vpx"
+    vpx.write_bytes(b"vpx")
+    narrow = (1280, 720)
+
+    res = nix_layout.ensure_spike2_nix(vpx, panel=narrow)
+    assert res["ok"] is True and res["action"] == "created"
+
+    info = nix_layout.inspect_nix(vpx.with_suffix(".nix"), panel=narrow)
+    assert info["valid"] is True
+    assert info["canvas"] == (1280, 720)
+    assert info["rect"] == (0, 0, 1360, 768)
+
+    res2 = nix_layout.ensure_spike2_nix(vpx, panel=narrow)
+    assert res2["changed"] is False and res2["action"] == "ok"
+
+
 def test_legacy_layout_is_repaired_for_the_panel(tmp_path):
     vpx = tmp_path / "Godzilla.vpx"
     vpx.write_bytes(b"vpx")

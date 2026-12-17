@@ -1474,6 +1474,7 @@ def audit_library(tables, **overrides):
     except Exception:
         known_sets = set()
 
+    ini_path = None
     try:
         env = _resolve(overrides)
         ini_path = _find_ini(env["user_dir"], env["app"]) if (env["user_dir"] or env["app"]) else None
@@ -1583,7 +1584,7 @@ def audit_library(tables, **overrides):
                 try:
                     from backend.services.spike import nix_layout
 
-                    panel = scoreview_panel_size()
+                    panel = scoreview_panel_size(ini_path=ini_path, **overrides)
                     nix_res = nix_layout.ensure_spike2_nix(vpx_path, panel=panel)
                     nix_info = nix_layout.inspect_nix(
                         vpx_path.with_suffix(".nix"), panel=panel

@@ -276,10 +276,10 @@ def inspect_nix_text(text: str, panel=None) -> dict:
     the Screen's ``Rect`` must center the LCD inside it. Without a
     panel, the historical content-sized canvas with the Rect at
     ``[0, 0]`` is what's expected. A Rect that starts outside the
-    canvas or extends past its right edge is ``rect_out_of_bounds``;
-    the bottom edge is only bounded when the panel is at least as
-    tall as the LCD (a shorter panel is the designed ``Fit: Contain``
-    case — the offset check governs there).
+    canvas is ``rect_out_of_bounds``; the right and bottom edges are
+    bounded when the panel is at least as wide/tall as the LCD (a
+    smaller panel is the designed ``Fit: Contain`` case — the offset
+    check governs there).
 
     Returns ``{"valid": bool, "reason": str, "has_scoreview": bool,
     "has_vpmu_screen": bool, "size": (w, h) | None,
@@ -340,7 +340,7 @@ def inspect_nix_text(text: str, panel=None) -> dict:
     if (
         rx < 0
         or ry < 0
-        or rx + rw > canvas_w
+        or (canvas_w >= SPIKE2_LCD_WIDTH and rx + rw > canvas_w)
         or (canvas_h >= SPIKE2_LCD_HEIGHT and ry + rh > canvas_h)
     ):
         return {**base, "reason": "rect_out_of_bounds"}
