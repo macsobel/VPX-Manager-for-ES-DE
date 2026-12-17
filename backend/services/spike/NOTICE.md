@@ -49,11 +49,17 @@ builder lives in this folder:
   date is not older than the bundled copy's, and its content differs).
   `sets_data.py` is a thin compatibility shim that re-exports the
   loaded database under the historical Python names.
-- `set_builder.py` — the Spike 2 build: identify the game and version
-  on a card image, extract the game tree and system files, verify them
-  against the database, and write the set zip. The algorithm follows
-  VPMU's set builder (`sets.cpp`, same BSD-marked folder) as verified
-  against the behavior of the VPMU 1.2.8 release package.
+- `set_builder.py` — the set build: for Spike 2, identify the game
+  and version on a card image, extract the game tree and system files,
+  verify them against the database, and write the set zip; for
+  Spike 1, collect the flat game folder from a card image or a `.spk`
+  package and write the flat set zip the same way. The algorithm
+  follows VPMU's set builder (`sets.cpp`, same BSD-marked folder) as
+  verified against the behavior of the VPMU 1.2.8 release package.
+- `spk.py` — a read-only reader for Stern `.spk` game-code packages
+  (the Spike 1 download format). Its parsing follows VPMU's
+  `read_spk` (`engine.cpp`, same BSD-marked folder); it is an
+  independent Python reimplementation, not a copy.
 - `diskimg.py` — fresh, original code written for this project: a
   read-only MBR/FAT/ext2-4 disk-image reader the builder extracts
   through. (The release package's `rom-builder/Build-RomSet.ps1` was
@@ -61,7 +67,8 @@ builder lives in this folder:
 
 License basis (checked Dec 14, 2026): VPMU's repo root LICENSE is the
 PinMAME team's mixed license, but the set-builder files —
-`src/vpmu-app/rombuild/sets.cpp`, `sets.h`, and `sets_data.cpp` — each
+`src/vpmu-app/rombuild/sets.cpp`, `sets.h`, `sets_data.cpp`, and
+`engine.cpp` / `engine.h` — each
 carry a `// license:BSD-3-Clause` first line, which under that repo's
 own licensing note places them under the 3-Clause BSD License. Only
 material from those BSD-marked files was adapted (the CRC database,

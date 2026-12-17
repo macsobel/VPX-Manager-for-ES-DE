@@ -1818,6 +1818,31 @@ const UploadPage = {
         };
     },
 
+    // Spike 1 game-code names look like "ghostbusters_le-1_17.iso",
+    // "Ghostbusters_le-1_17_0.spk" or "GOT_LE-1_37_0.spk": game words
+    // (with an edition word), a dash, then the version with
+    // underscores (two or three parts; padded to three here). Returns
+    // {folder, version} or null. Mirrors the backend's
+    // parse_spike1_filename; .sdcard names are Spike 2, never this.
+    _parseSpike1Filename(filename) {
+        if (!filename) return null;
+        let stem = String(filename).split(/[\\/]/).pop().trim().toLowerCase();
+        if (stem.includes('.sdcard')) return null;
+        stem = stem.replace(/\.(zip|iso|spk|raw|img)$/i, '').replace(/\.iso$/i, '');
+        const m = stem.match(/^([a-z0-9]+(?:_[a-z0-9]+)*)-(\d+(?:_\d+)+)$/);
+        if (!m) return null;
+        const parts = m[2].split('_');
+        while (parts.length < 3) parts.push('0');
+        return { folder: m[1], version: parts.join('.') };
+    },
+
+    _versionKey(version) {
+        if (!version) return '';
+        const parts = String(version).split('.').map(p => parseInt(p, 10) || 0);
+        while (parts.length < 3) parts.push(0);
+        return parts.slice(0, 3).join('.');
+    },
+
     // Classify one dropped ROM file against what this table expects.
     // Returns 'match' | 'incompatible' | 'unrecognized' | null (null =
     // not game code at all, no indicator). Uses the known-sets index from
@@ -1827,8 +1852,23 @@ const UploadPage = {
         const expected = this._state.spikeExpected;
         if (!expected || !expected.set || !file || !file.name) return null;
         const name = String(file.name).split(/[\\/]/).pop().trim();
-        if (!/\.(zip|raw)$/i.test(name)) return null;
+        if (!/\.(zip|raw|spk|iso)$/i.test(name)) return null;
         const index = Array.isArray(this._state.spikeIndex) ? this._state.spikeIndex : [];
+
+        // Spike 1 downloads (.spk packages and .iso card images) match
+        // by folder + version, with the index's mixed-case Spike 1
+        // folders compared case-insensitively.
+        const spike1 = this._parseSpike1Filename(name);
+        if (spike1) {
+            const sameFolder = index.filter(e => e && e.folder && String(e.folder).toLowerCase() === spike1.folder);
+            const exact = sameFolder.find(e => this._versionKey(e.version) === this._versionKey(spike1.version));
+            if (exact) return exact.set === expected.set ? 'match' : 'incompatible';
+            if (sameFolder.length > 0) return 'incompatible';
+            if (expected.folder && spike1.folder === String(expected.folder).toLowerCase()) {
+                return this._versionKey(spike1.version) === this._versionKey(expected.version) ? 'match' : 'incompatible';
+            }
+            return 'unrecognized';
+        }
 
         if (/\.sdcard\b/i.test(name)) {
             const parsed = this._parseSternSpikeFilename(name);

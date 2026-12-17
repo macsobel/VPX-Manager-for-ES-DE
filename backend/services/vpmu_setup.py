@@ -1531,7 +1531,12 @@ def audit_library(tables, **overrides):
             info = None
             if zip_path.is_file():
                 try:
-                    info = spike_service._set_zip_info(zip_path)
+                    if status.get("system") == "spike1":
+                        rec = spike_service._spike1_set_zip_info(zip_path)
+                        info = rec if rec and rec.get("state") in (
+                            "verified", "unverified") else None
+                    else:
+                        info = spike_service._set_zip_info(zip_path)
                 except Exception:
                     info = None
             set_valid = info is not None
@@ -1565,7 +1570,11 @@ def audit_library(tables, **overrides):
                     f"The ROM set {required_set}.zip still needs to be "
                     "built from the Stern SD-card image."
                 )
-        if wiring == "convertible":
+        if status.get("system") == "spike1":
+            # Spike 1 tables are never converted for VPMU; PinMAME
+            # emulates them directly.
+            pass
+        elif wiring == "convertible":
             gaps.append(
                 "This table is not yet converted for VPMU — convert it "
                 "to wire its script for the plugin."
@@ -1604,7 +1613,8 @@ def audit_library(tables, **overrides):
 
         spike_files = status.get("spike_files") or []
         has_set_zip = any(f.get("kind") == "set_zip" for f in spike_files)
-        has_sd_image = any(f.get("kind") == "sd_image" for f in spike_files)
+        has_sd_image = any(f.get("kind") in ("sd_image", "spk")
+                            for f in spike_files)
         nix_needs_fix = bool(
             status.get("is_spike2") and nix_info and not nix_info.get("valid")
         )
@@ -1626,6 +1636,7 @@ def audit_library(tables, **overrides):
                 "table_id": table.get("id"),
                 "name": table.get("name"),
                 "wiring": wiring,
+                "system": status.get("system"),
                 "required_set": required_set,
                 "set_status": set_status,
                 "set_valid": set_valid,

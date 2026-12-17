@@ -482,12 +482,14 @@ def test_sizes_not_matching_means_no_set(tmp_path):
 def test_expected_image_and_sets_index():
     db = _fake_db()
     assert sets_index(db=db) == [
-        {"set": SET_NAME, "folder": FOLDER, "version": "1.00.0"}]
+        {"set": SET_NAME, "folder": FOLDER, "version": "1.00.0",
+         "system": "spike2"}]
     info = expected_image(SET_NAME, db=db)
     assert info == {
         "set": SET_NAME,
         "folder": FOLDER,
         "version": "1.00.0",
+        "system": "spike2",
         "image_display": "test_game_le-1_00_0.Release.*G.sdcard.raw.zip",
     }
     assert expected_image("nope_000", db=db) is None

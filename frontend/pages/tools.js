@@ -225,25 +225,25 @@ const ToolsPage = {
                         </div>
                     </div>
                 </div>
-                <!-- Stern Spike 2 Card (VPMU plugin + Stern game database) -->
+                <!-- Spike (VPMU) Card (VPMU plugin + Stern game database) -->
                 <div class="settings-section" data-plugin-card="stern-spike-2">
                     <div class="settings-section-title" style="display: flex; align-items: center;">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                         </svg>
-                        Stern Spike 2
+                        Spike (VPMU)
                         <span id="badge-card-spike" class="badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 600;"></span>
                     </div>
                     <div class="card">
                         <div class="card-body">
                             <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Manage the VPMU plugin and Stern game code database used to run Stern Spike 2 tables.
+                                Manage the VPMU plugin and Stern game code database used to run Stern Spike tables.
                             </p>
                             <button class="btn btn-primary" onclick="ToolsPage.openSpikePanel()">
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
                                 </svg>
-                                Configure Stern Spike 2
+                                Configure Spike
                             </button>
                         </div>
                     </div>
@@ -375,7 +375,7 @@ const ToolsPage = {
                 </div>
             </div>
 
-            <!-- Stern Spike 2 Detail Panel -->
+            <!-- Spike (VPMU) Detail Panel -->
             <div class="detail-panel" id="spike-panel" data-plugin-panel="stern-spike-2">
                 <div class="detail-panel-header">
                     <div style="display: flex; align-items: center; gap: 0.75rem;">
@@ -384,7 +384,7 @@ const ToolsPage = {
                                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                             </svg>
                          </div>
-                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">Stern Spike 2</h3>
+                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">Spike (VPMU)</h3>
                     </div>
                     <button class="btn-icon" onclick="ToolsPage.closeSpikePanel()">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -427,6 +427,16 @@ const ToolsPage = {
                                 Manual install: drop a VPMU package (.tar.gz) here, or click to choose a file.
                                 <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">Official releases</a>
                                 <input type="file" id="vpmu-file-tools" accept=".tar.gz,.tgz" style="display: none;">
+                            </div>
+                        </div>
+
+                        <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
+                            <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">Spike 1 (PinMAME)</div>
+                            <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
+                                Spike 1 tables run on PinMAME, built into VPX — no plugin needed. They need VPX 10.9 or newer and the spike1.vbs script. VPX currently supports Spike 1 and Spike 2 tables; Spike 3 is not supported.
+                            </p>
+                            <div id="spike1-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5;">
+                                Checking…
                             </div>
                         </div>
 
@@ -834,6 +844,7 @@ const ToolsPage = {
         if (active('stern-spike-2')) {
             this.loadSetsDbStatus();
             this.loadVpmuStatus();
+            this.loadSpike1Status();
         }
         if (active('pinone-sdl')) {
             this.loadPinoneSdlStatus();
@@ -1107,6 +1118,7 @@ const ToolsPage = {
         const panel = document.getElementById('spike-panel');
         if (panel) panel.classList.add('open');
         this.loadVpmuStatus();
+        this.loadSpike1Status();
         this.loadSetsDbStatus();
     },
 
@@ -1291,6 +1303,31 @@ const ToolsPage = {
             this._renderVpmuStatus(data);
         } catch (e) {
             if (el) el.textContent = 'Could not load VPMU status.';
+        }
+    },
+
+    _renderSpike1Status(readiness) {
+        const el = document.getElementById('spike1-status');
+        if (!el) return;
+        if (!readiness) {
+            el.textContent = 'Visual Pinball X was not found, so Spike 1 readiness could not be checked.';
+            return;
+        }
+        if (readiness.ready) {
+            el.textContent = `Ready — VPX ${readiness.vpx_version || ''} with spike1.vbs present.`.replace('  ', ' ');
+            return;
+        }
+        el.textContent = readiness.message || 'Spike 1 is not ready yet.';
+    },
+
+    async loadSpike1Status() {
+        const el = document.getElementById('spike1-status');
+        try {
+            const res = await fetch('/api/tools/spike/spike1-readiness');
+            const data = await res.json();
+            this._renderSpike1Status(data.readiness);
+        } catch (e) {
+            if (el) el.textContent = 'Could not load Spike 1 status.';
         }
     },
 

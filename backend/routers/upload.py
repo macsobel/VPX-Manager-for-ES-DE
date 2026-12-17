@@ -166,7 +166,7 @@ async def _run_spike_pipeline_if_game_code(
         has_game_code = any(
             Path(p).is_file()
             and spike_service.inspect_spike_file(p)["kind"]
-            in ("set_zip", "sd_image")
+            in ("set_zip", "sd_image", "spk")
             for p in list(candidate_paths) + staged_paths
         )
         if not has_game_code:
@@ -985,7 +985,7 @@ async def _execute_import(
                     kind = spike_service.inspect_spike_file(staged)["kind"]
                 except Exception:
                     kind = None
-                if kind == "sd_image":
+                if kind in ("sd_image", "spk"):
                     staged_images.append(staged)
                     results.append(
                         {
@@ -1301,7 +1301,8 @@ async def _upload_file_to_table_impl(
             from backend.services import spike_service
 
             is_image = (
-                spike_service.inspect_spike_file(staged)["kind"] == "sd_image"
+                spike_service.inspect_spike_file(staged)["kind"]
+                in ("sd_image", "spk")
             )
         except Exception:
             is_image = False
@@ -1321,7 +1322,7 @@ async def _upload_file_to_table_impl(
                 "destination": None,
                 "spike_pipeline": spike_pipeline,
                 "note": (
-                    "SD-card image processed from staging; it was "
+                    "Game code processed from staging; it was "
                     "not saved to the library. Only the built set "
                     "was kept."
                 ),

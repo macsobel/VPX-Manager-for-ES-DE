@@ -1,0 +1,354 @@
+"""Tests for Spike 1 service behaviour (spike_service + friends).
+
+Synthetic fixtures only: sidecar scripts, small hand-made zips, and
+fake VPX user folders. The one exception is a skip-if-absent check
+against the Phase 1 reference set in ~/workspace/spike1-test, which
+verifies real-world recognition when the corpus is on this machine.
+"""
+
+import json
+import sys
+import zipfile
+import zlib
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from test_spike1_spk import build_spk  # noqa: E402
+
+from backend.services import spike_service  # noqa: E402
+from backend.services.spike import set_builder  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[1]
+CORPUS_ZIP = Path.home() / "workspace" / "spike1-test" / "gbust_117h.zip"
+
+
+# ── Filename parsing ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("name,game,edition,version", [
+    ("ghostbusters_le-1_17.iso", "ghostbusters", "le", "1.17.0"),
+    ("ghostbusters_le-1_17.iso.zip", "ghostbusters", "le", "1.17.0"),
+    ("Ghostbusters_le-1_17_0.spk", "ghostbusters", "le", "1.17.0"),
+    ("GOT_LE-1_37_0.spk", "got", "le", "1.37.0"),
+    ("WN-1_55_0.spk", "wn", None, "1.55.0"),
+    ("KISS_LE-1_41_0.spk", "kiss", "le", "1.41.0"),
+    ("ghostbusters_pro-1_17.raw", "ghostbusters", "pro", "1.17.0"),
+])
+def test_parse_spike1_filename(name, game, edition, version):
+    parsed = spike_service.parse_spike1_filename(name)
+    assert parsed == {"game": game, "edition": edition, "version": version}
+
+
+@pytest.mark.parametrize("name", [
+    "star_wars_le-1_31_0.Release.8G.sdcard.raw.zip",  # Spike 2
+    "gbust_117h.zip",                                  # a built set
+    "readme.txt",
+    "game-1.zip",                                      # no minor version
+])
+def test_parse_spike1_filename_rejects(name):
+    assert spike_service.parse_spike1_filename(name) is None
+
+
+# ── Wiring ──────────────────────────────────────────────────────────
+
+
+def test_wiring_spike1_vbs_loader_forms():
+    for loader in (
+        'ExecuteGlobal GetTextFile("spike1.vbs")',
+        "LoadVPM 'spike1.vbs'",
+        'Controller.Load("spike1.vbs")',
+    ):
+        script = f'Const cGameName = "gbust_117h"\n{loader}\n'
+        check = spike_service.check_wiring(script)
+        assert check["wiring"] == "spike1", loader
+        assert check["system"] == "spike1"
+        assert spike_service._required_set_from_check(check) == "gbust_117h"
+
+
+def test_wiring_spike1_by_set_name_alone():
+    check = spike_service.check_wiring('Const cGameName = "wnbjm_155"\n')
+    assert check["wiring"] == "spike1"
+
+
+def test_wiring_commented_cgame_name_never_wins():
+    # Spike 1 scripts in the wild carry the other edition's cGameName
+    # commented out; the first COMMENTED line must not win.
+    script = (
+        "' Const cGameName = \"gbust_117\"  ' Pro\n"
+        'Const cGameName = "gbust_117h"\n'
+        'ExecuteGlobal GetTextFile("spike1.vbs")\n'
+    )
+    check = spike_service.check_wiring(script)
+    assert check["c_game_name"] == "gbust_117h"
+    assert check["wiring"] == "spike1"
+
+
+def test_is_spike2_table_filters_by_system():
+    assert spike_service._is_spike2_table("gbust_117h", "spike1") is False
+    assert spike_service._is_spike2_table("gbust_117h", "wired") is False
+    assert spike_service._is_spike2_table("swars_131h", "wired") is True
+    assert spike_service._is_spike1_table("gbust_117h", "wired") is True
+    assert spike_service._is_spike1_table("swars_131h", "wired") is False
+
+
+# ── Classification ──────────────────────────────────────────────────
+
+
+def _write_zip(path, entries, compression=zipfile.ZIP_STORED):
+    with zipfile.ZipFile(path, "w", compression=compression) as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return path
+
+
+def test_classify_spike3_refusal(tmp_path):
+    path = tmp_path / "pokemon_le-0_87_0_spike3.Release.zip"
+    path.write_bytes(b"")
+    result = spike_service.classify_game_code_file(path, "gbust_117h")
+    assert result["state"] == "incompatible"
+    assert "Spike 3" in result["detail"]
+    assert "PinMAME doesn't emulate" in result["detail"]
+
+
+def test_classify_7z_explains(tmp_path):
+    path = tmp_path / "ghostbusters_le-1_17.7z"
+    path.write_bytes(b"7z fake")
+    result = spike_service.classify_game_code_file(path, "gbust_117h")
+    assert result["state"] == "not_game_code"
+    assert ".7z" in result["detail"]
+
+
+def test_classify_prebuilt_unverified_set_by_stem(tmp_path):
+    # A pre-built set PinMAME accepts (e.g. gbust_112.zip) whose exact
+    # contents the database can't verify: structural recognition by
+    # shape, identity by file name.
+    path = _write_zip(tmp_path / "gbust_112.zip",
+                      {"game": b"g" * 10, "image.bin": b"i" * 20})
+    match = spike_service.classify_game_code_file(path, "gbust_112")
+    assert match["state"] == "match"
+    assert match["set"] == "gbust_112"
+    other = spike_service.classify_game_code_file(path, "gbust_117h")
+    assert other["state"] == "incompatible"
+    assert other["set"] == "gbust_112"
+
+
+def _smallest_real_set():
+    return min(set_builder.spike1_sets(),
+               key=lambda s: sum(sz for _n, sz, _c in s["files"]))
+
+
+def test_classify_modified_set_is_never_trusted(tmp_path):
+    entry = _smallest_real_set()
+    entries = {name: b"\x00" * size for name, size, _c in entry["files"]}
+    path = _write_zip(tmp_path / "some_name.zip", entries,
+                      compression=zipfile.ZIP_DEFLATED)
+    rec = spike_service._spike1_set_zip_info(path)
+    assert rec is not None and rec["state"] == "modified"
+    assert rec["set"] == entry["set"]
+    result = spike_service.classify_game_code_file(path, entry["set"])
+    assert result["state"] == "unrecognized"
+    assert "modified or mismatched" in result["detail"]
+
+
+def test_recognition_tolerates_junk_and_dot_slash(tmp_path):
+    path = _write_zip(tmp_path / "gbust_112.zip", {
+        "./game": b"g" * 10,
+        "./image.bin": b"i" * 20,
+        "__MACOSX/._game": b"junk",
+        ".DS_Store": b"junk",
+    })
+    rec = spike_service._spike1_set_zip_info(path)
+    assert rec is not None and rec["state"] == "unverified"
+
+
+def test_nested_zip_is_not_a_spike1_set(tmp_path):
+    path = _write_zip(tmp_path / "wrapped.zip", {
+        "gbust_112/game": b"g" * 10,
+        "gbust_112/image.bin": b"i" * 20,
+    })
+    assert spike_service._spike1_set_zip_info(path) is None
+
+
+def test_classify_spk_named_but_contents_differ(tmp_path):
+    groups = [("ghostbusters_le", [
+        ("ghostbusters_le/game", b"g" * 10, None),
+        ("ghostbusters_le/image.bin", b"i" * 10, None),
+    ])]
+    path = build_spk(tmp_path / "Ghostbusters_le-1_17_0.spk", groups)
+    result = spike_service.classify_game_code_file(path, "gbust_117h")
+    assert result["state"] == "unrecognized"
+    assert "named for gbust_117h" in result["detail"]
+
+
+def test_classify_delta_spk(tmp_path):
+    groups = [("ghostbusters_le", [
+        ("ghostbusters_le/game", b"g" * 10, None),
+    ])]
+    path = build_spk(tmp_path / "Ghostbusters_le-1_17_1.spk", groups)
+    result = spike_service.classify_game_code_file(path, "gbust_117h")
+    assert result["state"] == "unrecognized"
+    assert "update-only (delta)" in result["detail"]
+
+
+@pytest.mark.skipif(not CORPUS_ZIP.is_file(),
+                    reason="Phase 1 reference corpus not on this machine")
+def test_reference_set_zip_verifies():
+    rec = spike_service._spike1_set_zip_info(CORPUS_ZIP)
+    assert rec is not None
+    assert rec["state"] == "verified"
+    assert rec["set"] == "gbust_117h"
+    result = spike_service.classify_game_code_file(CORPUS_ZIP, "gbust_117h")
+    assert result["state"] == "match"
+
+
+# ── Spike 1 readiness ───────────────────────────────────────────────
+
+
+def _fake_vpx(tmp_path, version, with_script=True):
+    user_dir = tmp_path / version
+    (user_dir / "scripts").mkdir(parents=True)
+    if with_script:
+        (user_dir / "scripts" / "spike1.vbs").write_text("' spike1\n")
+    return user_dir
+
+
+def test_spike1_readiness_ready_on_109(tmp_path):
+    user_dir = _fake_vpx(tmp_path, "10.9")
+    r = spike_service.check_spike1_readiness(
+        user_dir=str(user_dir), app=None, home=str(tmp_path),
+        os_name="Linux")
+    assert r is not None and r["ready"] is True
+    assert r["vpx_version"] == "10.9"
+
+
+def test_spike1_readiness_never_ready_on_108(tmp_path):
+    user_dir = _fake_vpx(tmp_path, "10.8")
+    r = spike_service.check_spike1_readiness(
+        user_dir=str(user_dir), app=None, home=str(tmp_path),
+        os_name="Linux")
+    assert r is not None and r["ready"] is False
+    assert "vpx_version" in r["missing"]
+    assert "10.9" in r["message"]
+
+
+def test_spike1_readiness_missing_script(tmp_path):
+    user_dir = _fake_vpx(tmp_path, "10.9", with_script=False)
+    r = spike_service.check_spike1_readiness(
+        user_dir=str(user_dir), app=None, home=str(tmp_path),
+        os_name="Linux")
+    assert r is not None and r["ready"] is False
+    assert "script:spike1.vbs" in r["missing"]
+
+
+def test_spike1_readiness_none_without_vpx(tmp_path):
+    r = spike_service.check_spike1_readiness(
+        home=str(tmp_path), os_name="Linux")
+    assert r is None
+
+
+# ── Table status + pipeline ─────────────────────────────────────────
+
+
+def _spike1_table(tmp_path, cgame="gbust_117h", name="Ghostbusters"):
+    folder = tmp_path / name
+    folder.mkdir()
+    (folder / f"{name}.vpx").write_bytes(b"")
+    (folder / f"{name}.vbs").write_text(
+        f'Const cGameName = "{cgame}"\n'
+        'ExecuteGlobal GetTextFile("spike1.vbs")\n')
+    return folder
+
+
+def test_status_spike1_table(monkeypatch, tmp_path):
+    monkeypatch.setattr(spike_service, "check_spike1_readiness",
+                        lambda **kw: None)
+    folder = _spike1_table(tmp_path)
+    status = spike_service.table_spike_status(folder)
+    assert status["relevant"] is True
+    assert status["system"] == "spike1"
+    assert status["required_set"] == "gbust_117h"
+    assert status["set_status"] == "missing"
+    assert status["is_spike2"] is False
+    assert status["nix"] is None
+    assert status["expected"]["system"] == "spike1"
+
+
+def test_status_video_key_set(monkeypatch, tmp_path):
+    monkeypatch.setattr(spike_service, "check_spike1_readiness",
+                        lambda **kw: None)
+    folder = _spike1_table(tmp_path, cgame="wwe_135h", name="WWE")
+    roms = folder / "pinmame" / "roms"
+    roms.mkdir(parents=True)
+    _write_zip(roms / "wwe_135h.zip",
+               {"game": b"g" * 10, "image.bin": b"i" * 20})
+    status = spike_service.table_spike_status(folder)
+    assert status["set_status"] == "present"
+    assert status["video_key"] is True
+    assert "wwe_135h.txt" in status["message"]
+
+
+def test_pipeline_places_prebuilt_spike1_set(monkeypatch, tmp_path):
+    monkeypatch.setattr(spike_service, "check_spike1_readiness",
+                        lambda **kw: None)
+    folder = _spike1_table(tmp_path)
+    _write_zip(folder / "gbust_117h.zip",
+               {"game": b"g" * 10, "image.bin": b"i" * 20})
+    result = spike_service.run_spike_pipeline(folder)
+    assert result["ran"] is True
+    assert result["success"], result
+    assert (folder / "pinmame" / "roms" / "gbust_117h.zip").is_file()
+    stage_names = [s["name"] for s in result["stages"]]
+    assert "ROM set" in stage_names
+    # No VPMU stages of any kind for a Spike 1 table.
+    assert not any("VPMU" in n or ".nix" in n for n in stage_names)
+    assert result["status"]["system"] == "spike1"
+
+
+def test_place_set_spike1_unverified_and_modified(monkeypatch, tmp_path):
+    folder = tmp_path / "T"
+    folder.mkdir()
+    _write_zip(folder / "gbust_112.zip",
+               {"game": b"g" * 10, "image.bin": b"i" * 20})
+    placed = spike_service.place_set(folder, "gbust_112.zip")
+    assert placed["success"], placed
+    assert (folder / "pinmame" / "roms" / "gbust_112.zip").is_file()
+
+    entry = _smallest_real_set()
+    entries = {name: b"\x00" * size for name, size, _c in entry["files"]}
+    _write_zip(folder / "mystery.zip", entries,
+               compression=zipfile.ZIP_DEFLATED)
+    refused = spike_service.place_set(folder, "mystery.zip")
+    assert not refused["success"]
+    assert "modified or mismatched" in refused["error"]
+
+
+# ── Rename / support copy ───────────────────────────────────────────
+
+
+def test_tool_display_name_is_spike_vpmu():
+    manifest = json.loads(
+        (REPO / "backend/plugins/bundled/stern-spike-2/plugin.json")
+        .read_text())
+    assert manifest["id"] == "stern-spike-2"  # id unchanged
+    assert manifest["name"] == "Spike (VPMU)"
+    assert "Spike 1 and Spike 2" in manifest["description"]
+    catalog = json.loads(
+        (REPO / "backend/plugins/plugins_catalog.json").read_text())
+    entry = next(p for p in catalog["plugins"] if p["id"] == "stern-spike-2")
+    assert entry["name"] == "Spike (VPMU)"
+
+    tools_js = (REPO / "frontend/pages/tools.js").read_text()
+    assert "Spike (VPMU)" in tools_js
+    assert "Spike 1 (PinMAME)" in tools_js
+    assert "VPX currently supports Spike 1 and Spike 2" in tools_js
+    # The old tool titles are gone (the VPMU section's own "Runs Stern
+    # Spike 2 tables" copy is legitimately Spike 2-specific and stays).
+    assert "Configure Stern Spike 2" not in tools_js
+    assert ">Stern Spike 2<" not in tools_js
+
+    tables_js = (REPO / "frontend/pages/tables.js").read_text()
+    assert "Wired for PinMAME (Spike 1)" in tables_js
+    assert "Spike 1 (PinMAME)" in tables_js

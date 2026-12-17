@@ -1,11 +1,17 @@
 """Stern Spike / VPMU service.
 
-Recognizes the files a Stern Spike 2 table needs to run on the VPMU
-plugin — built ROM sets and Stern SD-card images — checks whether a
-table's script is wired for VPMU (or can be converted with one of the
-vendored maps), places built sets into ``pinmame/roms``, and runs
-conversions with the vendored vpmu-patcher (MIT, by stenou and
-contributors — see backend/services/spike/NOTICE.md).
+Recognizes the files a Stern Spike table needs to run — for Spike 2,
+the VPMU plugin (built ROM sets and Stern SD-card images); for
+Spike 1, PinMAME's built-in emulation (flat built sets, SD-card
+images and Stern ``.spk`` packages) — checks whether a table's script
+is wired for its system (or, for Spike 2, can be converted with one
+of the vendored maps), places built sets into ``pinmame/roms``, and
+runs conversions with the vendored vpmu-patcher (MIT, by stenou and
+contributors — see backend/services/spike/NOTICE.md). Spike 1 has no
+plugin, no conversion and no .nix layout: its readiness is VPX 10.9
+plus ``spike1.vbs``, checked separately so a Spike 1 table never
+reports a VPMU problem. Spike 3 is refused plainly — PinMAME does
+not emulate it.
 
 Safety rules:
 - Building a ROM set from a Stern SD-card image is done by the in-repo
@@ -37,7 +43,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from .spike import nix_layout, set_builder
+from .spike import nix_layout, set_builder, spk
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +60,14 @@ _CGAME_RE = re.compile(r'^\s*(?:Const\s+)?cGameName\s*=\s*"([^"]*)"', re.I | re.
 _LOAD_ALT_RE = re.compile(r"\bLoadVPMALT\b", re.I)
 _SYSTEM_VBS_RE = re.compile(r"""["'](?:spike2|cgc)\.vbs["']""", re.I)
 _SPIKE2_VBS_RE = re.compile(r"""["']spike2\.vbs["']""", re.I)
+_SPIKE1_VBS_RE = re.compile(r"""["']spike1\.vbs["']""", re.I)
+# A VBScript comment runs from ' to end of line. Stripping is naive
+# (an apostrophe inside a string literal also truncates the line),
+# which is acceptable for cGameName / loader detection and strictly
+# better than matching commented-out assignments — Spike 1 scripts in
+# the wild carry commented Pro/LE cGameName variants.
+_VBS_COMMENT_RE = re.compile(r"'[^\n]*")
+_SPIKE3_NAME_RE = re.compile(r"spike\s*3", re.I)
 
 
 # ── Stern SD-image filenames ────────────────────────────────────────
@@ -101,6 +115,67 @@ def parse_stern_filename(name):
         "game": "_".join(words),
         "edition": edition,
         "version": version_token.replace("_", "."),
+    }
+
+
+_SPIKE1_NAME_RE = re.compile(
+    r"^(?P<game>[a-z0-9]+(?:_[a-z0-9]+)*?)-(?P<version>\d+(?:_\d+)+)$")
+
+
+def _pad_version(version):
+    """Pad a dotted version to three parts ("1.17" -> "1.17.0")."""
+    parts = version.split(".")
+    while len(parts) < 3:
+        parts.append("0")
+    return ".".join(parts)
+
+
+def _version_key(version):
+    """A version as a tuple of ints padded to 3 parts, or None.
+
+    Compares "1.01" and "1.1.0" as equal, which plain string compare
+    (and zero-padding) does not."""
+    if not version:
+        return None
+    try:
+        parts = tuple(int(p) for p in str(version).split("."))
+    except ValueError:
+        return None
+    return (parts + (0, 0, 0))[:3]
+
+
+def parse_spike1_filename(name):
+    """Parse a Spike 1 game-code download name.
+
+    ``ghostbusters_le-1_17.iso`` / ``Ghostbusters_le-1_17_0.spk`` /
+    ``GOT_LE-1_37_0.spk`` -> ``{"game": "ghostbusters", "edition":
+    "le", "version": "1.17.0"}`` (the filename's two-part version is
+    padded to the database's three parts). Returns None for names
+    that are not Spike 1 downloads — including every ``.sdcard``
+    name, which is Spike 2.
+    """
+    base = Path(str(name)).name.lower()
+    if ".sdcard" in base:
+        return None
+    stem = base
+    for suffix in (".zip", ".iso", ".spk", ".raw", ".img"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    if stem.endswith(".iso"):
+        stem = stem[: -len(".iso")]
+    m = _SPIKE1_NAME_RE.match(stem)
+    if not m:
+        return None
+    words = m.group("game").split("_")
+    edition = None
+    if len(words) > 1 and words[-1] in _EDITIONS:
+        edition = words[-1]
+        words = words[:-1]
+    return {
+        "game": "_".join(words),
+        "edition": edition,
+        "version": _pad_version(m.group("version").replace("_", ".")),
     }
 
 
@@ -159,35 +234,168 @@ def _set_zip_info(path: Path):
         return None
 
 
+_JUNK_ZIP_BASENAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
+
+
+def _spike1_set_zip_info(path: Path):
+    """Recognize a Spike 1 set zip from its central directory only.
+
+    A Spike 1 set is a flat zip: the set's files under bare names, no
+    directories. Recognition reads only ZipInfo records (name, size,
+    stored CRC) — never payloads — so a ~1 GB set classifies without
+    a CRC pass. Returns ``{"state", "set", "video_key"}`` or None:
+
+    - ``verified`` — names, sizes and CRCs all match a database set.
+    - ``modified`` — names and sizes match a set but a CRC differs:
+      a modified or mismatched set, shown but never trusted.
+    - ``unverified`` — no database match, but the flat shape with
+      ``game`` + ``image.bin`` and no Spike 2 markers is a Spike 1
+      set (e.g. a pre-built ``gbust_112.zip``); the set is then
+      identified by the zip's file name.
+    """
+    try:
+        with zipfile.ZipFile(path) as zf:
+            infos = zf.infolist()
+    except (zipfile.BadZipFile, OSError):
+        return None
+    entries = {}  # bare name -> ZipInfo
+    for zi in infos:
+        if zi.filename.endswith("/"):
+            continue
+        parts = [p for p in zi.filename.replace("\\", "/").split("/") if p]
+        if parts and parts[0] == ".":
+            parts = parts[1:]
+        if not parts or parts[0] == "__MACOSX":
+            continue
+        if len(parts) != 1:
+            return None  # nested layout: not a flat Spike 1 set
+        bare = parts[0]
+        if bare in _JUNK_ZIP_BASENAMES:
+            continue
+        if bare in entries:
+            return None  # duplicate bare name: ambiguous
+        entries[bare] = zi
+    if not entries:
+        return None
+    names = set(entries)
+    if "conagent" in names or "VERSION.txt" in names:
+        return None  # Spike 2 markers
+    for entry in set_builder.spike1_sets():
+        want = {n: (s, c) for n, s, c in entry.get("files", [])}
+        if set(want) != names:
+            continue
+        if all(entries[n].file_size == want[n][0]
+               and entries[n].CRC == want[n][1] for n in want):
+            return {"state": "verified", "set": entry["set"],
+                    "video_key": bool(entry.get("video_key"))}
+        if all(entries[n].file_size == want[n][0] for n in want):
+            return {"state": "modified", "set": entry["set"],
+                    "video_key": bool(entry.get("video_key"))}
+    if "game" in names and "image.bin" in names:
+        return {"state": "unverified", "set": None, "video_key": False}
+    return None
+
+
+def _sniff_card_image(path):
+    """Header sniff for a card image whose name says nothing.
+
+    Returns ``("sd_image", None)`` for an MBR-partitioned raw image,
+    ``("iso9660", detail)`` for a real ISO 9660 disc image, else None.
+    """
+    try:
+        with open(path, "rb") as f:
+            head = f.read(0x8006)
+    except OSError:
+        return None
+    if len(head) > 0x8005 and head[0x8001:0x8006] == b"CD001":
+        return ("iso9660", (
+            "This is an ISO 9660 disc image (a real .iso), not a Stern "
+            "SD-card image — Stern's '.iso' downloads are raw card "
+            "images, not disc images."))
+    if len(head) >= 512 and head[510:512] == b"\x55\xaa":
+        return ("sd_image", None)
+    return None
+
+
 def inspect_spike_file(path):
-    """Classify one file as a Spike set, SD image, plain ROM zip, or other.
+    """Classify one file as a Spike set, SD image, .spk package, plain
+    ROM zip, or other.
 
     Returns a dict with ``filename``, ``kind`` (``set_zip`` /
-    ``sd_image`` / ``rom_zip`` / ``other``) and, per kind, the parsed
-    details. Plain ROM zips always classify as ``rom_zip``, never Spike.
+    ``sd_image`` / ``spk`` / ``spike3`` / ``rom_zip`` / ``other``),
+    ``system`` (``spike1`` / ``spike2`` / ``spike3`` / None — a hint
+    from the name and layout; classification by folder + version is
+    authoritative), and, per kind, the parsed details. For a Spike 1
+    set zip, ``spike1`` holds the central-directory recognition (see
+    :func:`_spike1_set_zip_info`). Plain ROM zips always classify as
+    ``rom_zip``, never Spike.
     """
     path = Path(path)
     info = {
         "filename": path.name,
         "kind": "other",
+        "system": None,
+        "detail": None,
         "game_id": None,
         "version_text": None,
         "game": None,
         "edition": None,
         "version": None,
         "contains_raw": False,
+        "spike1": None,
     }
+    name_lower = path.name.lower()
+
+    # Spike 3 downloads are refused by name, whatever the container.
+    if _SPIKE3_NAME_RE.search(name_lower):
+        info["kind"] = "spike3"
+        info["system"] = "spike3"
+        info["detail"] = (
+            "a Spike 3 download — Spike 3 isn't supported, because "
+            "PinMAME doesn't emulate Spike 3")
+        return info
+
+    if path.suffix.lower() == ".7z":
+        info["detail"] = (
+            "This is a .7z archive. Stern's raw SD-card dumps are "
+            "sometimes distributed as .7z, but this app can't open "
+            ".7z files — extract it and use the .raw or .iso image "
+            "inside.")
+        return info
+
+    if path.suffix.lower() == ".spk":
+        if spk.is_spk(path):
+            info["kind"] = "spk"
+            info["system"] = "spike1"
+            parsed = parse_spike1_filename(path.name)
+            if parsed is not None:
+                info.update(parsed)
+            return info
+        info["detail"] = (
+            "This .spk file has no SPKS package header — it may be "
+            "corrupt, or not a Stern game-code package.")
+        return info
+
     stern = parse_stern_filename(path.name)
+    spike1_name = parse_spike1_filename(path.name)
 
     if path.suffix.lower() == ".zip":
         if zipfile.is_zipfile(path):
             set_info = _set_zip_info(path)
             if set_info is not None:
                 info["kind"] = "set_zip"
+                info["system"] = "spike2"
                 info["game_id"], info["version_text"] = set_info
+                return info
+            s1_info = _spike1_set_zip_info(path)
+            if s1_info is not None:
+                info["kind"] = "set_zip"
+                info["system"] = "spike1"
+                info["spike1"] = s1_info
                 return info
             if stern is not None:
                 info["kind"] = "sd_image"
+                info["system"] = "spike2"
                 info.update(stern)
                 try:
                     with zipfile.ZipFile(path) as zf:
@@ -197,13 +405,61 @@ def inspect_spike_file(path):
                 except (zipfile.BadZipFile, OSError):
                     pass
                 return info
+            if spike1_name is not None:
+                info["kind"] = "sd_image"
+                info["system"] = "spike1"
+                info.update(spike1_name)
+                try:
+                    with zipfile.ZipFile(path) as zf:
+                        info["contains_raw"] = any(
+                            n.lower().endswith((".raw", ".iso"))
+                            for n in zf.namelist()
+                        )
+                except (zipfile.BadZipFile, OSError):
+                    pass
+                return info
+            # A renamed download: a zip holding a single card image.
+            try:
+                with zipfile.ZipFile(path) as zf:
+                    entries = [i for i in zf.infolist() if not i.is_dir()]
+            except (zipfile.BadZipFile, OSError):
+                entries = []
+            if len(entries) == 1 and entries[0].filename.lower().endswith(
+                    (".raw", ".iso", ".img")):
+                info["kind"] = "sd_image"
+                info["contains_raw"] = entries[0].filename.lower().endswith(
+                    ".raw")
+                info["detail"] = (
+                    "This zip holds a raw SD-card image, but its game "
+                    "and version can't be told from the file name.")
+                return info
         # Any other zip (readable or not) is just a ROM zip.
         info["kind"] = "rom_zip"
         return info
 
     if stern is not None:
         info["kind"] = "sd_image"
+        info["system"] = "spike2"
         info.update(stern)
+        return info
+    if spike1_name is not None:
+        info["kind"] = "sd_image"
+        info["system"] = "spike1"
+        info.update(spike1_name)
+        return info
+    # Header sniffing: an MBR signature means a raw card image even
+    # under a meaningless name; CD001 means a real disc image, which
+    # is never a Stern card image.
+    sniff = _sniff_card_image(path)
+    if sniff is not None:
+        sniff_kind, sniff_detail = sniff
+        if sniff_kind == "sd_image":
+            info["kind"] = "sd_image"
+            info["detail"] = (
+                "This looks like a raw SD-card image, but its game "
+                "and version can't be told from the file name.")
+            return info
+        info["detail"] = sniff_detail
         return info
     return info
 
@@ -328,38 +584,74 @@ def extract_script(vpx_path):
     return vpmu_table.Table(str(vpx_path)).script
 
 
-def check_wiring(script_text):
-    """Classify a script: {wiring, c_game_name, map}.
+def _strip_vbs_comments(text):
+    """Remove VBScript ``'`` comments (see _VBS_COMMENT_RE)."""
+    return _VBS_COMMENT_RE.sub("", text)
 
-    ``wiring`` is ``wired`` when the script already loads VPMU's way
-    (LoadVPMALT, or spike2.vbs / cgc.vbs), ``convertible`` when a
-    vendored map matches its detect words, else ``unsupported``.
-    ``map`` is the matched map dict for convertible scripts, else None.
+
+def _system_for_set(set_name):
+    """``spike1`` / ``spike2`` / None for a set name, from the index."""
+    if not set_name:
+        return None
+    name = str(set_name).lower()
+    if name in set_builder.spike1_set_names():
+        return "spike1"
+    for row in _sets_db_index():
+        if row.get("set") == name:
+            return row.get("system")
+    return None
+
+
+def check_wiring(script_text):
+    """Classify a script: {wiring, c_game_name, map, system}.
+
+    ``wiring`` is ``spike1`` when the script loads PinMAME's Spike 1
+    way (a ``spike1.vbs`` reference, in any loader form) or its
+    ``cGameName`` is a Spike 1 set; ``wired`` when it already loads
+    VPMU's way (LoadVPMALT, or spike2.vbs / cgc.vbs); ``convertible``
+    when a vendored map matches its detect words; else
+    ``unsupported``. ``map`` is the matched map dict for convertible
+    scripts, else None. Comments are stripped before the cGameName
+    and loader matching, so a commented-out ``cGameName`` (Spike 1
+    scripts often carry Pro/LE variants that way) never wins over
+    the live one; map matching still sees the raw text, because the
+    maps' detect words legitimately live in header comments.
     """
-    result = {"wiring": "unsupported", "c_game_name": None, "map": None}
+    result = {"wiring": "unsupported", "c_game_name": None, "map": None,
+              "system": None}
     if not script_text:
         return result
-    found = _CGAME_RE.search(script_text)
+    code = _strip_vbs_comments(script_text)
+    found = _CGAME_RE.search(code)
     if found:
         result["c_game_name"] = found.group(1)
-    if _LOAD_ALT_RE.search(script_text) or _SYSTEM_VBS_RE.search(script_text):
+    cg = (result["c_game_name"] or "").lower()
+    if _SPIKE1_VBS_RE.search(code) or cg in set_builder.spike1_set_names():
+        result["wiring"] = "spike1"
+        result["system"] = "spike1"
+        return result
+    if _LOAD_ALT_RE.search(code) or _SYSTEM_VBS_RE.search(code):
         result["wiring"] = "wired"
+        result["system"] = _system_for_set(cg) or (
+            "spike2" if (_SPIKE2_VBS_RE.search(code)
+                         or _LOAD_ALT_RE.search(code)) else None)
         return result
     matched = _match_map(script_text)
     if matched is not None:
         result["wiring"] = "convertible"
         result["map"] = matched
+        result["system"] = _system_for_set(matched.get("set"))
     return result
 
 
 def _required_set_from_check(check):
-    """The VPMU set a checked script needs, or None.
+    """The set a checked script needs, or None.
 
-    A wired script needs the set named by its own ``cGameName``; a
-    convertible script needs its matched map's set. Anything else
-    needs no set.
+    A wired or Spike 1 script needs the set named by its own
+    ``cGameName``; a convertible script needs its matched map's set.
+    Anything else needs no set.
     """
-    if check["wiring"] == "wired" and check["c_game_name"]:
+    if check["wiring"] in ("wired", "spike1") and check["c_game_name"]:
         return check["c_game_name"].lower()
     if check["wiring"] == "convertible" and check["map"]:
         return check["map"]["set"]
@@ -421,16 +713,91 @@ def _nix_panel_size():
 
 
 def _is_spike2_table(required_set, wiring, script_text=None):
-    """True when a table is a Stern Spike 2 table (uses the 1360x768 LCD)."""
+    """True when a table is a Stern Spike 2 table (uses the 1360x768 LCD).
+
+    The set check is filtered to Spike 2 rows: the index also carries
+    Spike 1 sets, which must never make a table "Spike 2" (that would
+    pull in the .nix layout, ScoreView and VPMU readiness)."""
     if wiring == "convertible":
         return True
+    if wiring == "spike1":
+        return False
     if required_set:
-        spike2_sets = {row["set"] for row in _sets_db_index() if row.get("set")}
+        spike2_sets = {row["set"] for row in _sets_db_index()
+                       if row.get("system") == "spike2"}
         if str(required_set).lower() in spike2_sets:
             return True
     if script_text and _SPIKE2_VBS_RE.search(script_text):
         return True
     return False
+
+
+def _is_spike1_table(required_set, wiring, script_text=None):
+    """True when a table is a Stern Spike 1 table (PinMAME emulation)."""
+    if wiring == "spike1":
+        return True
+    if required_set and str(required_set).lower() in \
+            set_builder.spike1_set_names():
+        return True
+    return False
+
+
+def check_spike1_readiness(**overrides):
+    """Spike 1 (PinMAME) readiness for the user's VPX install.
+
+    Spike 1 needs no plugin: VPX 10.9 or newer (PinMAME's Spike 1
+    support and ``spike1.vbs`` ship with 10.9) and the ``spike1.vbs``
+    script present. Returns None when no VPX install can be located
+    at all, so callers skip the stage instead of alarming the user;
+    otherwise ``{"ready", "vpx_version", "vpx_version_ok",
+    "script_present", "missing", "message"}``. Kept separate from
+    the VPMU readiness on purpose: a Spike 1-only user must never see
+    a "VPMU not installed" problem.
+    """
+    try:
+        from backend.services import vpmu_setup
+
+        env = vpmu_setup._resolve(overrides)
+    except Exception as e:
+        logger.debug(f"Spike: spike1 readiness unavailable: {e}")
+        return None
+    user_dir, app = env["user_dir"], env["app"]
+    if not user_dir and not app:
+        return None
+    version = vpmu_setup.vpx_version(user_dir, app)
+    v_ok = False
+    if version:
+        m = re.match(r"\s*(\d+(?:\.\d+)*)", str(version))
+        if m:
+            parts = tuple(int(p) for p in m.group(1).split("."))
+            v_ok = (parts + (0, 0, 0))[:3] >= (10, 9, 0)
+    loc = vpmu_setup.script_locations("spike1.vbs", user_dir, app)
+    script_present = bool(loc and Path(loc).is_file())
+    missing = []
+    if not v_ok:
+        missing.append("vpx_version")
+    if not script_present:
+        missing.append("script:spike1.vbs")
+    message = ""
+    if missing:
+        parts = []
+        if "vpx_version" in missing:
+            parts.append(
+                "Spike 1 tables need Visual Pinball X 10.9 or newer "
+                "(PinMAME's Spike 1 support ships with 10.9)")
+        if "script:spike1.vbs" in missing:
+            parts.append(
+                "the spike1.vbs script is missing from the VPX "
+                "scripts folder")
+        message = "Spike 1 is not ready yet: " + "; ".join(parts) + "."
+    return {
+        "ready": not missing,
+        "vpx_version": version,
+        "vpx_version_ok": v_ok,
+        "script_present": script_present,
+        "missing": missing,
+        "message": message,
+    }
 
 
 def _sets_db_info():
@@ -449,10 +816,145 @@ def _sets_db_info():
 
 
 def _set_for_folder_version(index, folder, version):
+    """The set for a (folder, version), or None.
+
+    Folder compare is case-insensitive (Spike 1 database folders are
+    mixed-case — ``WN``, ``GOT_LE`` — while download names and VERSION
+    strings are not) and versions compare numerically (``1.01`` ==
+    ``1.1.0``)."""
+    if not folder or not version:
+        return None
+    want_key = _version_key(version)
     for row in index:
-        if row["folder"] == folder and row["version"] == version:
+        if (row.get("folder") or "").lower() != folder.lower():
+            continue
+        if row.get("version") == version or \
+                _version_key(row.get("version")) == want_key:
             return row["set"]
     return None
+
+
+def _classify_spk(path, info, index, required_set):
+    """Classify a .spk package: identify by content, explain plainly
+    when the version can't be built."""
+    try:
+        ident = set_builder.identify_source(path)
+    except Exception:
+        ident = None
+    if ident and ident.get("delta_update"):
+        return {
+            "state": "unrecognized",
+            "set": None,
+            "detail": (
+                f"{path.name} is an update-only (delta) .spk package: "
+                "it has no image.bin, so it can't make a complete ROM "
+                "set on its own."),
+        }
+    matched = ident.get("matched_set") if ident else None
+    if matched:
+        if required_set and matched == required_set:
+            return {
+                "state": "match",
+                "set": matched,
+                "detail": f"{path.name} is the game code for {matched}.",
+            }
+        return {
+            "state": "incompatible",
+            "set": matched,
+            "detail": f"{path.name} is the game code for {matched}.",
+        }
+    # Content didn't identify it; fall back to the file name.
+    folder = info.get("game") or ""
+    if info.get("edition"):
+        folder = f"{folder}_{info['edition']}"
+    version = info.get("version")
+    exact = _set_for_folder_version(index, folder, version) if version else None
+    if exact is not None:
+        if exact in set_builder.PINMAME_SPIKE1_EXTRA:
+            return {
+                "state": "incompatible",
+                "set": exact,
+                "detail": (
+                    f"PinMAME supports {exact}, but this builder's "
+                    "database doesn't carry its file list yet, so the "
+                    "set can't be built."),
+            }
+        return {
+            "state": "unrecognized",
+            "set": None,
+            "detail": (
+                f"{path.name} is named for {exact}, but its contents "
+                "don't match that set."),
+        }
+    if folder and any((row.get("folder") or "").lower() == folder.lower()
+                      for row in index):
+        return {
+            "state": "incompatible",
+            "set": None,
+            "detail": (
+                f"{path.name} is a recognized game ({folder}), but "
+                f"version {version} isn't a set this builder knows — "
+                "it may be a version PinMAME doesn't support, or one "
+                "the builder database hasn't caught up with yet."),
+        }
+    return {
+        "state": "unrecognized",
+        "set": None,
+        "detail": f"{path.name} could not be matched to a known game.",
+    }
+
+
+def _classify_spike1_set_zip(path, info, required_set, known_sets):
+    """Classify a Spike 1 set zip by its central-directory recognition.
+
+    Verified contents win over the file name; a modified set is never
+    trusted; an unverified (structurally Spike 1) zip is identified
+    by its file-name stem, which keeps pre-built sets placeable."""
+    rec = info.get("spike1") or {}
+    stem = path.stem.lower()
+    state = rec.get("state")
+    rec_set = rec.get("set")
+    if state == "verified" and rec_set:
+        if required_set and rec_set == required_set:
+            return {
+                "state": "match",
+                "set": rec_set,
+                "detail": f"{path.name} is the {rec_set} set.",
+            }
+        return {
+            "state": "incompatible",
+            "set": rec_set,
+            "detail": f"{path.name} is the {rec_set} set.",
+        }
+    if state == "modified" and rec_set:
+        return {
+            "state": "unrecognized",
+            "set": None,
+            "detail": (
+                f"{path.name} has the right file names and sizes for "
+                f"the {rec_set} set, but some contents differ "
+                "(modified or mismatched Spike 1 set), so it can't "
+                "be trusted."),
+        }
+    if stem in known_sets and stem in set_builder.spike1_set_names():
+        if required_set and stem == required_set:
+            return {
+                "state": "match",
+                "set": stem,
+                "detail": f"{path.name} is the {stem} set.",
+            }
+        return {
+            "state": "incompatible",
+            "set": stem,
+            "detail": f"{path.name} is the {stem} set.",
+        }
+    return {
+        "state": "unrecognized",
+        "set": None,
+        "detail": (
+            f"{path.name} looks like a Spike 1 set (a flat game + "
+            "image.bin zip) but could not be matched to a known set."),
+    }
 
 
 def classify_game_code_file(path, required_set):
@@ -479,15 +981,28 @@ def classify_game_code_file(path, required_set):
     info = inspect_spike_file(path)
     kind = info["kind"]
 
+    if kind == "spike3":
+        return {
+            "state": "incompatible",
+            "set": None,
+            "detail": f"{path.name} is {info['detail']}.",
+        }
+
     if kind in ("rom_zip", "other"):
         return {
             "state": "not_game_code",
             "set": None,
-            "detail": "Not Stern game code.",
+            "detail": info.get("detail") or "Not Stern game code.",
         }
 
     index = _sets_db_index()
     known_sets = {row["set"] for row in index}
+
+    if kind == "spk":
+        return _classify_spk(path, info, index, required_set)
+
+    if kind == "set_zip" and info.get("system") == "spike1":
+        return _classify_spike1_set_zip(path, info, required_set, known_sets)
 
     if kind == "set_zip":
         stem = path.stem.lower()
@@ -568,15 +1083,27 @@ def classify_game_code_file(path, required_set):
             "set": exact,
             "detail": f"{path.name} is the image for {exact}.",
         }
-    if any(row["folder"] == folder for row in index):
-        return {
-            "state": "incompatible",
-            "set": None,
-            "detail": (
+    folder_rows = [row for row in index
+                   if (row.get("folder") or "").lower() == folder.lower()
+                   and folder]
+    if folder_rows:
+        if any(row.get("system") == "spike1" for row in folder_rows):
+            detail = (
+                f"{path.name} is a recognized game ({folder}), but "
+                f"version {version} isn't a set this builder knows — "
+                "it may be a version PinMAME doesn't support, or one "
+                "the builder database hasn't caught up with yet."
+            )
+        else:
+            detail = (
                 f"{path.name} is a recognized game ({folder}), but "
                 f"version {version} is not one this table is known to "
                 "work with."
-            ),
+            )
+        return {
+            "state": "incompatible",
+            "set": None,
+            "detail": detail,
         }
     return {
         "state": "unrecognized",
@@ -640,19 +1167,22 @@ def _scan_spike_files(table_folder: Path):
         if not folder.is_dir():
             continue
         for entry in sorted(folder.iterdir()):
-            if not entry.is_file() or entry.suffix.lower() not in (".zip", ".raw"):
+            if not entry.is_file() or entry.suffix.lower() not in (
+                    ".zip", ".raw", ".iso", ".spk"):
                 continue
             info = inspect_spike_file(entry)
             matched_set = None
-            if info["kind"] == "sd_image":
+            if info["kind"] in ("sd_image", "spk"):
                 matched_set = _matched_set_for_image(info)
             elif info["kind"] == "set_zip":
-                matched_set = info["game_id"]
+                matched_set = info["game_id"] or (
+                    info.get("spike1") or {}).get("set")
             rows.append(
                 {
                     "filename": entry.name,
                     "kind": info["kind"],
-                    "game": info["game"] or info["game_id"],
+                    "system": info.get("system"),
+                    "game": info["game"] or info["game_id"] or matched_set,
                     "edition": info["edition"],
                     "version": info["version"] or info["version_text"],
                     "matched_set": matched_set,
@@ -699,6 +1229,14 @@ def table_spike_status(table_folder):
         "is_spike2": False,
         "nix": None,
         "scoreview_priority": None,
+        # The table's system: "spike1" / "spike2" / None. Spike 1
+        # tables also get "spike1_readiness" (VPX >= 10.9 + spike1.vbs;
+        # None when no VPX install can be located) and "video_key"
+        # (True when the required set needs its <set>.txt key file
+        # beside the zip).
+        "system": None,
+        "spike1_readiness": None,
+        "video_key": False,
     }
     if not table_folder.is_dir():
         status["message"] = "Table folder not found."
@@ -709,6 +1247,7 @@ def table_spike_status(table_folder):
     wiring = None
     matched_map = None
     script_text = None
+    system = None
     vpx_path = _find_vpx(table_folder)
     if vpx_path is not None:
         status["vpx_file"] = vpx_path.name
@@ -721,6 +1260,7 @@ def table_spike_status(table_folder):
             check = check_wiring(script_text)
             wiring = check["wiring"]
             matched_map = check["map"]
+            system = check.get("system")
             status["script"] = {
                 "c_game_name": check["c_game_name"],
                 "wiring": wiring,
@@ -729,9 +1269,16 @@ def table_spike_status(table_folder):
             status["required_set"] = _required_set_from_check(check)
 
     spike_files = status["spike_files"]
+    if system is None and status["required_set"]:
+        system = _system_for_set(status["required_set"])
+    if system is None and any(
+            f.get("system") == "spike1" for f in spike_files):
+        system = "spike1"
+    status["system"] = system
     status["relevant"] = bool(
-        wiring in ("wired", "convertible")
-        or any(f["kind"] in ("set_zip", "sd_image") for f in spike_files)
+        wiring in ("wired", "convertible", "spike1")
+        or any(f["kind"] in ("set_zip", "sd_image", "spk", "spike3")
+               for f in spike_files)
     )
 
     required = status["required_set"]
@@ -741,20 +1288,50 @@ def table_spike_status(table_folder):
         present = roms_dir.is_dir() and any(
             f.name.lower() == f"{required}.zip" for f in roms_dir.glob("*.zip")
         )
+        if system == "spike1":
+            for entry in set_builder.spike1_sets():
+                if entry.get("set") == required:
+                    status["video_key"] = bool(entry.get("video_key"))
+                    break
         if present:
-            status["set_status"] = "present"
-            messages.append(f"{required}.zip is in pinmame/roms.")
+            invalid = False
+            if system == "spike1":
+                rec = _spike1_set_zip_info(roms_dir / f"{required}.zip")
+                invalid = bool(rec and rec.get("state") == "modified")
+            if invalid:
+                status["set_status"] = "invalid"
+                messages.append(
+                    f"{required}.zip is in pinmame/roms, but its "
+                    "contents don't match the known set (modified or "
+                    "mismatched Spike 1 set), so it can't be trusted."
+                )
+            else:
+                status["set_status"] = "present"
+                messages.append(f"{required}.zip is in pinmame/roms.")
+                if status["video_key"] and not (
+                        roms_dir / f"{required}.txt").is_file():
+                    messages.append(
+                        f"This set also needs its video key file: "
+                        f"{required}.txt goes beside {required}.zip in "
+                        "pinmame/roms.")
         else:
             image_match = any(
-                f["kind"] == "sd_image" and f["matched_set"] == required
+                f["kind"] in ("sd_image", "spk")
+                and f["matched_set"] == required
                 for f in spike_files
             )
             if image_match:
                 status["set_status"] = "needs_build"
-                messages.append(
-                    f"The set {required}.zip still needs to be built from "
-                    "the Stern SD-card image in this folder."
-                )
+                if system == "spike1":
+                    messages.append(
+                        f"The set {required}.zip still needs to be built "
+                        "from the Spike 1 game code in this folder."
+                    )
+                else:
+                    messages.append(
+                        f"The set {required}.zip still needs to be built from "
+                        "the Stern SD-card image in this folder."
+                    )
             else:
                 status["set_status"] = "missing"
                 messages.append(
@@ -772,11 +1349,18 @@ def table_spike_status(table_folder):
     if required:
         status["expected"] = set_builder.expected_image(required)
     for f in spike_files:
-        if f["kind"] not in ("set_zip", "sd_image"):
+        if f["kind"] not in ("set_zip", "sd_image", "spk", "spike3"):
             continue
         base = table_folder if f["location"] == "table" else roms_dir
         classified = classify_game_code_file(base / f["filename"], required)
         status["game_code"].append({"file": f["filename"], **classified})
+    if system == "spike1":
+        status["spike1_readiness"] = check_spike1_readiness()
+        readiness1 = status["spike1_readiness"]
+        if readiness1 is not None and not readiness1.get("ready"):
+            status["message"] = " ".join(
+                part for part in (status["message"],
+                                  readiness1.get("message") or "") if part)
     status["conversion"] = conversion_state(table_folder)
     if vpx_path is not None and _is_spike2_table(required, wiring, script_text):
         status["is_spike2"] = True
@@ -850,15 +1434,32 @@ def place_set(table_folder, filename, expected_set=None):
 
     info = inspect_spike_file(source)
     if info["kind"] != "set_zip":
-        result["error"] = "That file is not a built VPMU ROM set."
+        result["error"] = "That file is not a built ROM set."
         return result
 
-    set_name = _set_name_for_zip(
-        source,
-        info["game_id"],
-        version_text=info.get("version_text"),
-        expected_set=expected_set,
-    )
+    set_name = None
+    if info.get("system") == "spike1":
+        rec = info.get("spike1") or {}
+        if rec.get("state") == "modified":
+            result["error"] = (
+                "That zip has the right file names and sizes for the "
+                f"{rec.get('set')} set, but some contents differ "
+                "(modified or mismatched Spike 1 set), so it can't "
+                "be trusted.")
+            return result
+        set_name = rec.get("set")
+        if not set_name:
+            stem = source.stem.lower()
+            if _SET_NAME_RE.match(stem) and \
+                    stem in set_builder.spike1_set_names():
+                set_name = stem
+    if not set_name:
+        set_name = _set_name_for_zip(
+            source,
+            info["game_id"],
+            version_text=info.get("version_text"),
+            expected_set=expected_set,
+        )
     if not set_name:
         result["error"] = (
             "Could not tell which ROM set this is; rename it to its set "
@@ -1361,7 +1962,7 @@ def _ensure_set_placed(table_folder, status, classified):
             return steps, placed["error"] or "Could not place the set."
 
     for c in matches:
-        if c["kind"] == "sd_image":
+        if c["kind"] in ("sd_image", "spk"):
             built = set_builder.build_set(
                 c["path"], out_dir=roms_dir, expected_set=required
             )
@@ -1375,6 +1976,154 @@ def _ensure_set_placed(table_folder, status, classified):
             )
 
     return steps, None
+
+
+def _run_spike1_pipeline(table_folder, status, result, staged_files):
+    """The Spike 1 pipeline: place/build the required set from the
+    folder's (or staging's) game code, then report the video key and
+    the Spike 1 readiness. No VPMU readiness gate, no conversion, no
+    .nix — PinMAME emulates Spike 1 itself."""
+    steps = result["steps"]
+    stages = result["stages"]
+    required = status["required_set"]
+    roms_dir = table_folder / "pinmame" / "roms"
+
+    classified = []
+    for row in status["spike_files"]:
+        if row["kind"] not in ("set_zip", "sd_image", "spk", "spike3"):
+            continue
+        base = (
+            table_folder
+            if row["location"] == "table"
+            else table_folder / "pinmame" / "roms"
+        )
+        entry = classify_game_code_file(base / row["filename"], required)
+        entry.update(
+            {
+                "file": row["filename"],
+                "kind": row["kind"],
+                "location": row["location"],
+                "path": base / row["filename"],
+            }
+        )
+        classified.append(entry)
+    for extra in staged_files:
+        entry = classify_game_code_file(extra, required)
+        entry.update(
+            {
+                "file": extra.name,
+                "kind": inspect_spike_file(extra)["kind"],
+                "location": "staging",
+                "path": extra,
+            }
+        )
+        classified.append(entry)
+
+    states = [c["state"] for c in classified]
+    if "incompatible" in states:
+        result["match_state"] = "incompatible"
+    elif "unrecognized" in states:
+        result["match_state"] = "unrecognized"
+    elif "match" in states:
+        result["match_state"] = "match"
+
+    error = ""
+    blockers = [c for c in classified
+                if c["state"] in ("incompatible", "unrecognized")]
+    if blockers:
+        blocker = next(
+            (c for c in blockers if c["state"] == "incompatible"),
+            blockers[0])
+        if blocker["state"] == "incompatible":
+            if required:
+                other = blocker["set"] or blocker["detail"]
+                error = (
+                    f"The game code file {blocker['file']} is for {other}, "
+                    f"not the {required} this table needs."
+                )
+            else:
+                error = (
+                    f"The game code file {blocker['file']} is Stern game "
+                    "code, but this table does not use a Stern ROM set."
+                )
+        else:
+            error = (
+                f"The game code file {blocker['file']} could not be "
+                "recognized as a known Stern set, so it was not used."
+            )
+    elif required:
+        place_steps, place_error = _ensure_set_placed(
+            table_folder, status, classified)
+        steps.extend(place_steps)
+        if place_error:
+            error = place_error
+
+    final = table_spike_status(table_folder)
+    result["status"] = final
+
+    if not error and required and final["set_status"] != "present":
+        error = final["message"] or (
+            f"The ROM set {required}.zip is not in pinmame/roms."
+        )
+
+    if required:
+        if final["set_status"] == "present":
+            stages.append(
+                {
+                    "name": "ROM set",
+                    "status": "ok",
+                    "detail": f"{required}.zip is in pinmame/roms.",
+                }
+            )
+        else:
+            stages.append(
+                {
+                    "name": "ROM set",
+                    "status": "error",
+                    "detail": error or f"{required}.zip is missing.",
+                }
+            )
+    elif error:
+        stages.append(
+            {"name": "Game code", "status": "error", "detail": error})
+
+    if required and final.get("video_key") and \
+            final["set_status"] == "present" and \
+            not (roms_dir / f"{required}.txt").is_file():
+        stages.append(
+            {
+                "name": "Video key",
+                "status": "error",
+                "detail": (
+                    f"This set needs its video key file: "
+                    f"{required}.txt goes beside {required}.zip in "
+                    "pinmame/roms (it is not inside the zip)."),
+            }
+        )
+
+    readiness1 = check_spike1_readiness()
+    result["spike1_readiness"] = readiness1
+    if readiness1 is not None:
+        if readiness1.get("ready"):
+            stages.append(
+                {
+                    "name": "Spike 1 readiness",
+                    "status": "ok",
+                    "detail": "VPX 10.9 or newer with spike1.vbs is ready.",
+                }
+            )
+        else:
+            r_msg = readiness1.get("message") or "Spike 1 is not ready yet."
+            stages.append(
+                {"name": "Spike 1 readiness", "status": "error",
+                 "detail": r_msg}
+            )
+            if not error:
+                error = r_msg
+
+    result["error"] = error
+    result["success"] = not error
+    return result
 
 
 def run_spike_pipeline(table_folder, extra_files=None):
@@ -1414,7 +2163,7 @@ def run_spike_pipeline(table_folder, extra_files=None):
         extra_path = Path(extra)
         if not extra_path.is_file():
             continue
-        if inspect_spike_file(extra_path)["kind"] == "sd_image":
+        if inspect_spike_file(extra_path)["kind"] in ("sd_image", "spk"):
             staged_sd_files.append(extra_path)
     if not status["relevant"] and not staged_sd_files:
         if _stored_original(table_folder) is not None:
@@ -1425,6 +2174,13 @@ def run_spike_pipeline(table_folder, extra_files=None):
     result["ran"] = True
     steps = result["steps"]
     required = status["required_set"]
+
+    # Spike 1 tables run their own pipeline: no VPMU readiness gate,
+    # no conversion, no .nix — just the set, the video key, and the
+    # separate Spike 1 readiness (VPX >= 10.9 + spike1.vbs).
+    if status.get("system") == "spike1":
+        return _run_spike1_pipeline(
+            table_folder, status, result, staged_sd_files)
 
     readiness = _check_readiness()
     result["readiness"] = readiness
@@ -1438,7 +2194,7 @@ def run_spike_pipeline(table_folder, extra_files=None):
     # Classify the game code on disk against the required set.
     classified = []
     for row in status["spike_files"]:
-        if row["kind"] not in ("set_zip", "sd_image"):
+        if row["kind"] not in ("set_zip", "sd_image", "spk", "spike3"):
             continue
         base = (
             table_folder
@@ -1464,7 +2220,7 @@ def run_spike_pipeline(table_folder, extra_files=None):
         entry.update(
             {
                 "file": extra.name,
-                "kind": "sd_image",
+                "kind": inspect_spike_file(extra)["kind"],
                 "location": "staging",
                 "path": extra,
             }
