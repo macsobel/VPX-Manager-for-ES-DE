@@ -39,6 +39,11 @@ __all__ = [
 _HEADER_SCAN_BYTES = 16 << 20  # SPKS may sit past an installer stub
 _MAX_GROUPS = 64
 _CHUNK = 1 << 20
+# A group's SIDX index is small in every real package (a few hundred
+# file entries at most). The cap keeps a crafted size field from
+# forcing a giant single read; anything past it is refused, as is an
+# index that runs past the end of the file.
+_MAX_SIDX_BYTES = 64 << 20
 
 
 class SpkError(Exception):
@@ -178,27 +183,56 @@ class SpkPackage:
             start = pos + 8
             next_pos = start + _u32(head, 4)
             sidx_size = _u32(head, 12)
-            if sidx_size < 0x38 or start + 8 + sidx_size > length:
-                break
+            # The header magic matched, so a bad index from here is a
+            # corrupt or truncated package, not the end of the group
+            # list: refuse cleanly instead of silently stopping.
+            if sidx_size < 0x38 or sidx_size > _MAX_SIDX_BYTES:
+                raise SpkError(
+                    "a game-code group's index has an implausible "
+                    f"size ({sidx_size} bytes); the package is "
+                    "corrupt or truncated.")
+            if start + 8 + sidx_size > length:
+                raise SpkError(
+                    "a game-code group's index runs past the end of "
+                    "the package; the package is truncated.")
             self._f.seek(start + 8)
             sidx = self._f.read(sidx_size)
-            if len(sidx) < sidx_size or sidx[0x30:0x34] != b"STRS":
-                break
+            if len(sidx) < sidx_size:
+                raise SpkError(
+                    "a game-code group's index could not be read in "
+                    "full; the package is truncated.")
+            if sidx[0x30:0x34] != b"STRS":
+                raise SpkError(
+                    "a game-code group's index is malformed "
+                    "(no string table); the package is corrupt.")
             folder = sidx[:16].split(b"\0")[0].decode("ascii", "replace")
             count = _u32(sidx, 0x28)
             strs_at = 0x38
             strs_size = _u32(sidx, 0x34)
+            if strs_at + strs_size > len(sidx):
+                raise SpkError(
+                    "a game-code group's string table runs past its "
+                    "index; the package is corrupt.")
             data_offset = start + 8 + sidx_size + 8
             entries = []
             fo = strs_at + strs_size
             for _ in range(count):
                 if fo + 24 > len(sidx) or sidx[fo:fo + 4] != b"FINF":
-                    break
+                    raise SpkError(
+                        "a game-code group's file index ends before "
+                        "all its files are listed; the package is "
+                        "corrupt or truncated.")
                 p = fo + 8
                 name_at = strs_at + _u32(sidx, p)
+                if name_at >= len(sidx):
+                    raise SpkError(
+                        "a game-code file name points outside the "
+                        "group's index; the package is corrupt.")
                 end = sidx.find(b"\0", name_at)
-                if end < 0 or name_at >= len(sidx):
-                    break
+                if end < 0:
+                    raise SpkError(
+                        "a game-code file name is not terminated in "
+                        "the group's index; the package is corrupt.")
                 name = sidx[name_at:end].decode("utf-8", "replace")
                 entries.append(SpkEntry(
                     name=name,
@@ -206,7 +240,15 @@ class SpkPackage:
                     offset=_u32(sidx, p + 8),
                     stored_size=_u32(sidx, p + 12),
                 ))
-                fo += 8 + _u32(sidx, fo + 4)
+                step = 8 + _u32(sidx, fo + 4)
+                if step < 24:
+                    # The walk must advance by at least one full
+                    # record per entry, or a crafted length field
+                    # could keep it re-reading the same record.
+                    raise SpkError(
+                        "a game-code file record has an implausible "
+                        "length; the package is corrupt.")
+                fo += step
             groups.append(SpkGroup(folder, data_offset, entries))
             if next_pos <= pos:
                 break

@@ -135,6 +135,151 @@ def test_run_in_thread_completes_job():
     assert job.to_dict()["result"] == {"ok": True}
 
 
+# ── Mega-pass fixes: stale jobs, leaked locks, shared table locks ───
+
+
+def test_worker_returning_without_result_fails_job_and_frees_lock():
+    # Mega-pass Medium: a target that returns normally without a
+    # terminal transition used to strand the job RUNNING (and its
+    # table lock held) forever.
+    store = JobStore()
+    job = store.create("import", "table:11", "Game", _stages())
+
+    thread = store.run_in_thread(job, lambda j: None)
+    thread.join(timeout=5)
+    assert job.state == "error"
+    assert "without reporting a result" in job.to_dict()["error"]["technical"]
+    # The lock is free again.
+    store.create("import", "table:11", "Game", _stages())
+
+
+def test_worker_may_leave_job_awaiting_client():
+    # The update flow's worker returns with the job still running on
+    # purpose (the client drives the send phase); the finally guard
+    # must not fail it.
+    store = JobStore()
+    job = store.create("update", "table:12", "Game", _stages())
+
+    def work(j):
+        with j._store.lock:
+            j.awaiting_client = True
+
+    thread = store.run_in_thread(job, work)
+    thread.join(timeout=5)
+    assert job.state == "running"
+    assert job.awaiting_client is True
+
+
+def test_abandoned_awaiting_client_job_expires_and_unlocks_table():
+    # Mega-pass High: begin an update, walk away (browser refresh) —
+    # the job sits awaiting_client forever and every later job for
+    # the table 409s until the app restarts. After the TTL the job
+    # is reaped to a cancelled state and the table unlocks.
+    store = JobStore()
+    store.awaiting_client_ttl_seconds = 60
+    job = store.create("update", "table:13", "Game", _stages())
+    job.awaiting_client = True
+    # The browser was here a moment ago, then vanished.
+    job.updated_at = time.time() - 61
+
+    store.reap_stale()
+    assert job.state == "cancelled"
+    assert "browser went away" in job.to_dict()["result"]["note"]
+
+    # A fresh job for the same table can start immediately.
+    store.create("update", "table:13", "Game", _stages())
+
+
+def test_fresh_awaiting_client_job_still_blocks():
+    # Expiry must not eat a live client session: a recently touched
+    # awaiting job keeps its lock.
+    store = JobStore()
+    store.awaiting_client_ttl_seconds = 60
+    job = store.create("update", "table:14", "Game", _stages())
+    job.awaiting_client = True
+    with pytest.raises(JobConflictError):
+        store.create("update", "table:14", "Game", _stages())
+    assert job.state == "running"
+
+
+def test_worker_driven_job_never_expires():
+    # Only client-driven jobs expire; a long worker-driven job owns
+    # its lifecycle however quiet it gets.
+    store = JobStore()
+    store.awaiting_client_ttl_seconds = 60
+    job = store.create("import", "table:15", "Game", _stages())
+    job.updated_at = time.time() - 3600
+    store.reap_stale()
+    assert job.state == "running"
+
+
+def test_reaping_is_lazy_on_create_and_get():
+    store = JobStore()
+    store.awaiting_client_ttl_seconds = 60
+    job = store.create("update", "table:16", "Game", _stages())
+    job.awaiting_client = True
+    job.updated_at = time.time() - 61
+    # get() reaps: a polling client sees the terminal state, not a
+    # zombie "running".
+    assert store.get(job.id).state == "cancelled"
+
+
+def test_external_lock_blocks_job_and_job_blocks_external():
+    # Mega-pass High (cross-system): the tool-side lock and job
+    # creation consult the same registry, in both directions.
+    store = JobStore()
+    assert store.acquire_table_lock("table:17", "tool:spike-build") is True
+    with pytest.raises(JobConflictError):
+        store.create("update", "table:17", "Game", _stages())
+    store.release_table_lock("table:17", "tool:spike-build")
+    job = store.create("update", "table:17", "Game", _stages())
+
+    assert store.acquire_table_lock("table:17", "tool:spike-build") is False
+    job.complete(result={})
+    assert store.acquire_table_lock("table:17", "tool:spike-build") is True
+    store.release_table_lock("table:17", "tool:spike-build")
+
+
+def test_external_lock_release_requires_the_owner():
+    store = JobStore()
+    assert store.acquire_table_lock("table:18", "tool:a") is True
+    store.release_table_lock("table:18", "tool:someone-else")
+    assert store.table_lock_owner("table:18") == "tool:a"
+    store.release_table_lock("table:18", "tool:a")
+    assert store.table_lock_owner("table:18") is None
+
+
+def test_table_write_lock_context_manager():
+    store = JobStore()
+    with store.table_write_lock("table:19", "tool:test"):
+        assert store.table_lock_owner("table:19") == "tool:test"
+        with pytest.raises(JobConflictError):
+            with store.table_write_lock("table:19", "tool:other"):
+                pass
+    assert store.table_lock_owner("table:19") is None
+
+
+def test_job_folder_extra_key_locks_both_names():
+    # Update/scrape jobs hold their folder key alongside the id key,
+    # so folder-keyed writers (imports, DMD conversion) are excluded
+    # too — and vice versa.
+    store = JobStore()
+    job = store.create(
+        "update", "table:20", "Game", _stages(),
+        extra_keys=["folder:Game (Williams 1997)"],
+    )
+    assert store.acquire_table_lock(
+        "folder:Game (Williams 1997)", "tool:pac-convert") is False
+    with pytest.raises(JobConflictError):
+        store.create(
+            "import", "folder:Game (Williams 1997)", "Game", _stages())
+    job.complete(result={})
+    assert store.acquire_table_lock(
+        "folder:Game (Williams 1997)", "tool:pac-convert") is True
+    store.release_table_lock(
+        "folder:Game (Williams 1997)", "tool:pac-convert")
+
+
 # ── Scraper progress plumbing ───────────────────────────────────────
 
 
@@ -629,3 +774,97 @@ def test_begin_update_cancel_while_waiting(app_client, import_env):
         time.sleep(0.1)
     resp = app_client.post(f"/api/jobs/{job_id}/cancel")
     assert resp.json()["state"] == "cancelled"
+
+
+def _wait_for_send_phase(client, job_id, timeout=10.0):
+    deadline = time.time() + timeout
+    state = None
+    while time.time() < deadline:
+        state = client.get(f"/api/jobs/{job_id}").json()
+        if state["phase"] == "send":
+            return state
+        time.sleep(0.1)
+    raise AssertionError(f"job {job_id} never reached the send phase: {state}")
+
+
+def test_begin_update_after_browser_refresh_abandonment(app_client, import_env, monkeypatch):
+    # The mega-pass High scenario end to end: the user begins an
+    # update, the browser refreshes mid-send (stranding the job in
+    # awaiting_client), and later begins the update again. Before the
+    # fix the second begin 409'd until the app restarted.
+    from backend.services.job_store import job_store
+
+    monkeypatch.setattr(job_store, "awaiting_client_ttl_seconds", 60)
+    resp = app_client.post(
+        "/api/upload/begin-update/21",
+        json={"backup": False, "delete_paths": [], "file_count": 1},
+    )
+    assert resp.status_code == 202
+    job_id = resp.json()["job_id"]
+    _wait_for_send_phase(app_client, job_id)
+
+    # Still fresh: a second begin is a genuine conflict.
+    resp = app_client.post(
+        "/api/upload/begin-update/21",
+        json={"backup": False, "delete_paths": [], "file_count": 1},
+    )
+    assert resp.status_code == 409
+
+    # The browser went away; time passes with no word from it.
+    job = job_store.get(job_id)
+    job.updated_at = time.time() - 61
+
+    resp = app_client.post(
+        "/api/upload/begin-update/21",
+        json={"backup": False, "delete_paths": [], "file_count": 1},
+    )
+    assert resp.status_code == 202, resp.text
+    # And the abandoned job reads as cancelled, with the explanation.
+    old = app_client.get(f"/api/jobs/{job_id}").json()
+    assert old["state"] == "cancelled"
+    assert "browser went away" in old["result"]["note"]
+    app_client.post(f"/api/jobs/{resp.json()['job_id']}/cancel")
+
+
+def test_spike_tool_refused_while_job_runs_for_table(app_client, import_env, monkeypatch):
+    # Cross-system mutual exclusion at the HTTP seam: a Spike tool
+    # operation and a job for the same table can never write at once.
+    import backend.core.database as db
+    import backend.routers.tools as tools_router
+    from backend.services.job_store import job_store
+
+    table_dir = import_env / "tables" / "Test Table (Williams 1997)"
+
+    async def fake_get_table(table_id):
+        return {"id": table_id, "folder_path": str(table_dir)}
+
+    monkeypatch.setattr(db, "get_table", fake_get_table)
+    placed = []
+    monkeypatch.setattr(
+        tools_router, "place_set",
+        lambda folder, filename: placed.append(filename) or {"success": True},
+    )
+
+    blocker = job_store.create(
+        "update", "table:31", "Test Table",
+        [{"key": "send", "label": "Send updated files"}],
+    )
+    try:
+        resp = app_client.post(
+            "/api/tools/spike/place-set",
+            json={"table_id": 31, "filename": "set.zip"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is False
+        assert "already running" in body["error"]
+        assert placed == []
+    finally:
+        blocker.fail("cleanup")
+
+    resp = app_client.post(
+        "/api/tools/spike/place-set",
+        json={"table_id": 31, "filename": "set.zip"},
+    )
+    assert resp.json()["success"] is True
+    assert placed == ["set.zip"]

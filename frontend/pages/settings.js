@@ -370,6 +370,10 @@ const SettingsPage = {
         try {
             const res = await fetch('/api/settings');
             const data = await res.json();
+            // Remember the cursor switch's rendered value: a save
+            // marks the setting "configured" only when the user
+            // actually changed this switch (see saveSettings).
+            this._hideCursorInitial = !!data.hide_cursor_enabled;
 
             document.getElementById('settings-form').innerHTML = `
                 ${this._renderDirInput('setting-tables-dir', 'Tables Directory', data.tables_dir, 'Folder containing your VPX tables', false, data.is_local)}
@@ -602,8 +606,18 @@ const SettingsPage = {
                 screenscraper_password: getVal('setting-ss-pass'),
                 // Only sent when the toggle was rendered (macOS hosts),
                 // so saving from elsewhere can never clear the setting.
+                // The hide_cursor_configured marker goes along ONLY
+                // when the switch's value changed in this form: an
+                // unrelated save must not mark the setting configured
+                // (that would defeat the setup wizard's default-ON
+                // for users who never touched the switch).
                 ...(document.getElementById('setting-hide-cursor')
-                    ? { hide_cursor_enabled: document.getElementById('setting-hide-cursor').checked }
+                    ? {
+                        hide_cursor_enabled: document.getElementById('setting-hide-cursor').checked,
+                        ...(document.getElementById('setting-hide-cursor').checked !== !!this._hideCursorInitial
+                            ? { hide_cursor_configured: true }
+                            : {}),
+                    }
                     : {}),
 
             };
@@ -613,6 +627,10 @@ const SettingsPage = {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
             });
+            // The saved value is the new baseline for change detection.
+            if ('hide_cursor_enabled' in body) {
+                this._hideCursorInitial = body.hide_cursor_enabled;
+            }
             if (showToast) Toast.success('Settings saved');
             this.loadSystemStatus();
         } catch (e) {

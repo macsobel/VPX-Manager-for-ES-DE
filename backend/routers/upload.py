@@ -424,6 +424,19 @@ def _collect_shims(payload: dict) -> list:
     return shims
 
 
+def _folder_lock_keys(table: dict) -> list:
+    """The ``folder:<name>`` lock key for a table row's folder.
+
+    Update/scrape jobs key their lock by table id, but imports and
+    the DMD converter key by folder name; holding both keys keeps
+    every writer of the same folder mutually exclusive.
+    """
+    folder_path = (table or {}).get("folder_path") or ""
+    if not folder_path:
+        return []
+    return [f"folder:{Path(folder_path).name}"]
+
+
 def _standardize_from_vps(table_name: str, manufacturer: str, year: str, vps_id: str):
     """Apply the authoritative VPS metadata override (same rules the
     import worker applies) so the endpoint can compute the folder name
@@ -595,6 +608,7 @@ async def start_scrape_job(table_id: int, vps_id: str = Form("")):
                 {"key": "lookup", "label": "Look up artwork and details"},
                 {"key": "download", "label": "Download artwork and videos"},
             ],
+            extra_keys=_folder_lock_keys(table),
         )
     except JobConflictError:
         return JSONResponse(
@@ -711,6 +725,7 @@ async def begin_update(table_id: int, payload: dict = Body(...)):
                 {"key": "send", "label": "Send updated files"},
                 {"key": "finish", "label": "Save files and update library"},
             ],
+            extra_keys=_folder_lock_keys(table),
         )
     except JobConflictError:
         return JSONResponse(

@@ -121,7 +121,7 @@ def test_classify_7z_explains(tmp_path):
     assert ".7z" in result["detail"]
 
 
-def test_classify_prebuilt_unverified_set_by_stem(tmp_path):
+def test_classify_prebuilt_shape_only_set_by_stem(tmp_path):
     # A pre-built set PinMAME accepts (e.g. gbust_112.zip) whose exact
     # contents the database can't verify: structural recognition by
     # shape, identity by file name.
@@ -161,7 +161,29 @@ def test_recognition_tolerates_junk_and_dot_slash(tmp_path):
         ".DS_Store": b"junk",
     })
     rec = spike_service._spike1_set_zip_info(path)
-    assert rec is not None and rec["state"] == "unverified"
+    assert rec is not None and rec["state"] == "shape_only"
+
+
+def test_directory_match_wording_says_what_was_checked(tmp_path, monkeypatch):
+    # Mega-pass Medium: recognition reads only the zip directory, so
+    # the state is "directory_match" (not "verified") and the user-
+    # facing detail says exactly what was checked.
+    files = {"game": b"g" * 10, "image.bin": b"i" * 20}
+    fake_sets = [{
+        "set": "fake_100h", "folder": "fake", "video_key": False,
+        "files": [(n, len(d), zlib.crc32(d) & 0xFFFFFFFF)
+                  for n, d in files.items()],
+    }]
+    monkeypatch.setattr(set_builder, "spike1_sets",
+                        lambda db=None: fake_sets)
+    path = _write_zip(tmp_path / "whatever.zip", files)
+    rec = spike_service._spike1_set_zip_info(path)
+    assert rec is not None and rec["state"] == "directory_match"
+    result = spike_service.classify_game_code_file(path, "fake_100h")
+    assert result["state"] == "match"
+    assert "matches the fake_100h set definition" in result["detail"]
+    assert "zip directory" in result["detail"]
+    assert "contents were not read" in result["detail"]
 
 
 def test_nested_zip_is_not_a_spike1_set(tmp_path):
@@ -195,10 +217,10 @@ def test_classify_delta_spk(tmp_path):
 
 @pytest.mark.skipif(not CORPUS_ZIP.is_file(),
                     reason="Phase 1 reference corpus not on this machine")
-def test_reference_set_zip_verifies():
+def test_reference_set_zip_directory_matches():
     rec = spike_service._spike1_set_zip_info(CORPUS_ZIP)
     assert rec is not None
-    assert rec["state"] == "verified"
+    assert rec["state"] == "directory_match"
     assert rec["set"] == "gbust_117h"
     result = spike_service.classify_game_code_file(CORPUS_ZIP, "gbust_117h")
     assert result["state"] == "match"
@@ -307,7 +329,7 @@ def test_pipeline_places_prebuilt_spike1_set(monkeypatch, tmp_path):
     assert result["status"]["system"] == "spike1"
 
 
-def test_place_set_spike1_unverified_and_modified(monkeypatch, tmp_path):
+def test_place_set_spike1_shape_only_and_modified(monkeypatch, tmp_path):
     folder = tmp_path / "T"
     folder.mkdir()
     _write_zip(folder / "gbust_112.zip",

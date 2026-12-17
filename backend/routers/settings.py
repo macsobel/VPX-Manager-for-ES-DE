@@ -119,11 +119,17 @@ async def update_settings(update: SettingsUpdate):
                 timezone.utc
             ).isoformat()
 
-    # Any explicit save of the cursor value (Settings page or the
-    # wizard's Displays step) marks the setting as configured, so the
-    # wizard's default-ON only ever applies to users who never chose.
-    if "hide_cursor_enabled" in update_dict:
-        update_dict["hide_cursor_configured"] = True
+    # hide_cursor_configured is marked only by an explicit marker in
+    # the payload (hide_cursor_configured: true), sent by a client
+    # when the user actually toggled the cursor switch — the wizard's
+    # Displays step, or the Settings page when the switch changed.
+    # Merely carrying hide_cursor_enabled must NOT mark it: the
+    # Settings form sends the field on every save, and doing so used
+    # to silently defeat the wizard's default-ON for anyone who saved
+    # any setting first. The flag is forward-only: a payload can set
+    # it, never clear it.
+    if update_dict.get("hide_cursor_configured") is not True:
+        update_dict.pop("hide_cursor_configured", None)
 
     current = config.model_dump()
     current.update(update_dict)

@@ -245,10 +245,13 @@ def _spike1_set_zip_info(path: Path):
     stored CRC) — never payloads — so a ~1 GB set classifies without
     a CRC pass. Returns ``{"state", "set", "video_key"}`` or None:
 
-    - ``verified`` — names, sizes and CRCs all match a database set.
+    - ``directory_match`` — the zip directory's names, sizes and
+      CRCs all match a database set. (Directory only: the file
+      contents themselves were not read, so this is a match against
+      the set definition, not a verification of the payloads.)
     - ``modified`` — names and sizes match a set but a CRC differs:
       a modified or mismatched set, shown but never trusted.
-    - ``unverified`` — no database match, but the flat shape with
+    - ``shape_only`` — no database match, but the flat shape with
       ``game`` + ``image.bin`` and no Spike 2 markers is a Spike 1
       set (e.g. a pre-built ``gbust_112.zip``); the set is then
       identified by the zip's file name.
@@ -286,13 +289,13 @@ def _spike1_set_zip_info(path: Path):
             continue
         if all(entries[n].file_size == want[n][0]
                and entries[n].CRC == want[n][1] for n in want):
-            return {"state": "verified", "set": entry["set"],
+            return {"state": "directory_match", "set": entry["set"],
                     "video_key": bool(entry.get("video_key"))}
         if all(entries[n].file_size == want[n][0] for n in want):
             return {"state": "modified", "set": entry["set"],
                     "video_key": bool(entry.get("video_key"))}
     if "game" in names and "image.bin" in names:
-        return {"state": "unverified", "set": None, "video_key": False}
+        return {"state": "shape_only", "set": None, "video_key": False}
     return None
 
 
@@ -907,24 +910,33 @@ def _classify_spk(path, info, index, required_set):
 def _classify_spike1_set_zip(path, info, required_set, known_sets):
     """Classify a Spike 1 set zip by its central-directory recognition.
 
-    Verified contents win over the file name; a modified set is never
-    trusted; an unverified (structurally Spike 1) zip is identified
-    by its file-name stem, which keeps pre-built sets placeable."""
+    A directory match wins over the file name; a modified set is
+    never trusted; a shape-only (structurally Spike 1) zip is
+    identified by its file-name stem, which keeps pre-built sets
+    placeable."""
     rec = info.get("spike1") or {}
     stem = path.stem.lower()
     state = rec.get("state")
     rec_set = rec.get("set")
-    if state == "verified" and rec_set:
+    if state == "directory_match" and rec_set:
+        # Say what was actually checked: the zip directory's names,
+        # sizes and CRCs against the set definition — the file
+        # contents were not read.
+        detail = (
+            f"{path.name} matches the {rec_set} set definition "
+            "(file names, sizes and CRCs from the zip directory; "
+            "the file contents were not read)."
+        )
         if required_set and rec_set == required_set:
             return {
                 "state": "match",
                 "set": rec_set,
-                "detail": f"{path.name} is the {rec_set} set.",
+                "detail": detail,
             }
         return {
             "state": "incompatible",
             "set": rec_set,
-            "detail": f"{path.name} is the {rec_set} set.",
+            "detail": detail,
         }
     if state == "modified" and rec_set:
         return {

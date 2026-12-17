@@ -16,6 +16,21 @@ library.
 A job may hold a per-table lock (``table_key``) so two jobs cannot
 edit the same table at once. The lock is released when the job reaches
 a terminal state (complete / error / cancelled).
+
+The same per-table lock map doubles as the shared registry for
+writers that are not jobs (the Spike tool's build/place/convert and
+the DMD converter): they take the lock through
+:meth:`JobStore.acquire_table_lock` / :meth:`JobStore.table_write_lock`
+under the same key a job for that table would use, so a job and a
+tool operation can never write the same table folder at once.
+
+A job waiting on the client (``awaiting_client`` — the update flow's
+file-sending phase) has no worker left to finish it: if the browser
+goes away, nothing would ever release its lock. Such jobs expire
+after :data:`AWAITING_CLIENT_TTL_SECONDS` without an update and are
+reaped lazily (on job creation, lookup, and lock acquisition), which
+moves them to a cancelled state with an explanation instead of
+locking the table until the app restarts.
 """
 
 from __future__ import annotations
@@ -23,7 +38,8 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 # Job states
 RUNNING = "running"
@@ -31,6 +47,12 @@ COMPLETE = "complete"
 ERROR = "error"
 CANCELLED = "cancelled"
 TERMINAL_STATES = (COMPLETE, ERROR, CANCELLED)
+
+# How long a client-driven job may sit untouched in its
+# awaiting_client phase before it counts as abandoned. Actively
+# sending clients keep the job fresh (every saved file touches it),
+# so this only fires when the browser really went away.
+AWAITING_CLIENT_TTL_SECONDS = 30 * 60
 
 # Stage states
 STAGE_PENDING = "pending"
@@ -60,11 +82,18 @@ class Job:
         table_key: Optional[str],
         table_label: str,
         stages: List[Dict[str, str]],
+        extra_keys: Optional[List[str]] = None,
     ):
         self._store = store
         self.id = uuid.uuid4().hex[:12]
         self.kind = kind
         self.table_key = table_key
+        # Additional lock keys held for the job's lifetime, so the
+        # same table can be locked under each name it is known by
+        # (e.g. "table:<id>" for update/scrape jobs and
+        # "folder:<name>" — the key imports and the DMD converter
+        # use — for the same physical folder).
+        self.extra_keys = list(extra_keys or [])
         self.table_label = table_label
         self.state = RUNNING
         self.phase: Optional[str] = None
@@ -386,6 +415,11 @@ class JobStore:
         self.lock = threading.RLock()
         self._jobs: Dict[str, Job] = {}
         self._table_locks: Dict[str, str] = {}  # table_key -> job_id
+        # table_key -> owner label, for writers that are not jobs
+        # (tool operations; see acquire_table_lock).
+        self._external_locks: Dict[str, str] = {}
+        # Instance attribute so tests can shrink it.
+        self.awaiting_client_ttl_seconds = AWAITING_CLIENT_TTL_SECONDS
 
     def create(
         self,
@@ -393,26 +427,122 @@ class JobStore:
         table_key: Optional[str],
         table_label: str,
         stages: List[Dict[str, str]],
+        extra_keys: Optional[List[str]] = None,
     ) -> Job:
         with self.lock:
-            if table_key:
-                holder = self._table_locks.get(table_key)
+            self._reap_stale_locked()
+            keys: List[str] = []
+            for key in [table_key, *(extra_keys or [])]:
+                if key and key not in keys:
+                    keys.append(key)
+            for key in keys:
+                holder = self._table_locks.get(key)
                 if holder and holder in self._jobs and self._jobs[holder].state == RUNNING:
-                    raise JobConflictError(table_key)
-            job = Job(self, kind, table_key, table_label, stages)
+                    raise JobConflictError(key)
+                if key in self._external_locks:
+                    raise JobConflictError(key)
+            job = Job(self, kind, table_key, table_label, stages,
+                      extra_keys=[k for k in keys if k != table_key])
             self._jobs[job.id] = job
-            if table_key:
-                self._table_locks[table_key] = job.id
+            for key in keys:
+                self._table_locks[key] = job.id
             self._prune()
             return job
 
     def get(self, job_id: str) -> Optional[Job]:
         with self.lock:
+            self._reap_stale_locked()
             return self._jobs.get(job_id)
 
     def _release_lock(self, job: Job) -> None:
-        if job.table_key and self._table_locks.get(job.table_key) == job.id:
-            del self._table_locks[job.table_key]
+        # Every key this job holds (primary + extras) maps to its id.
+        for key in [k for k, v in self._table_locks.items() if v == job.id]:
+            del self._table_locks[key]
+
+    # ── stale client-driven jobs ────────────────────────────────────
+
+    def _reap_stale_locked(self) -> None:
+        """Expire abandoned awaiting_client jobs (store lock held).
+
+        Only client-driven jobs expire: a worker-driven job's worker
+        owns its lifecycle (and run_in_thread guarantees it reaches a
+        terminal state when the worker returns), while an
+        awaiting_client job has no worker — if the browser closed or
+        refreshed mid-update, expiring the job is the only thing that
+        ever releases its table lock.
+        """
+        now = time.time()
+        for job in list(self._jobs.values()):
+            if (
+                job.state == RUNNING
+                and job.awaiting_client
+                and now - job.updated_at > self.awaiting_client_ttl_seconds
+            ):
+                job.mark_cancelled(
+                    {
+                        "note": "Stopped because the browser went away "
+                        "before the update finished, so this table is "
+                        "unlocked again. Files that were already sent "
+                        "stay in place."
+                    }
+                )
+
+    def reap_stale(self) -> None:
+        """Expire abandoned awaiting_client jobs now."""
+        with self.lock:
+            self._reap_stale_locked()
+
+    # ── shared per-table locks for non-job writers ──────────────────
+
+    def table_lock_owner(self, table_key: str) -> Optional[str]:
+        """Who holds ``table_key``: a job id, an external owner label,
+        or None when the table is free."""
+        with self.lock:
+            self._reap_stale_locked()
+            holder = self._table_locks.get(table_key)
+            if (
+                holder
+                and holder in self._jobs
+                and self._jobs[holder].state == RUNNING
+            ):
+                return holder
+            return self._external_locks.get(table_key)
+
+    def acquire_table_lock(self, table_key: str, owner: str) -> bool:
+        """Take the per-table write lock for a non-job writer.
+
+        Returns False (taking nothing) when a running job or another
+        external writer already holds the table. ``owner`` is a short
+        label identifying the writer; the same label must be passed
+        to :meth:`release_table_lock`.
+        """
+        with self.lock:
+            if self.table_lock_owner(table_key) is not None:
+                return False
+            self._external_locks[table_key] = owner
+            return True
+
+    def release_table_lock(self, table_key: str, owner: str) -> None:
+        """Release an external lock, only by the owner that took it."""
+        with self.lock:
+            if self._external_locks.get(table_key) == owner:
+                del self._external_locks[table_key]
+
+    @contextmanager
+    def table_write_lock(
+        self, table_key: str, owner: str
+    ) -> Iterator[None]:
+        """Hold a table's write lock for the block's duration.
+
+        Raises :class:`JobConflictError` — the same "already running"
+        refusal a second job gets — when the table is busy.
+        """
+        if not self.acquire_table_lock(table_key, owner):
+            raise JobConflictError(table_key)
+        try:
+            yield
+        finally:
+            self.release_table_lock(table_key, owner)
 
     def _prune(self) -> None:
         finished = [j for j in self._jobs.values() if j.state in TERMINAL_STATES]
@@ -430,6 +560,19 @@ class JobStore:
                 target(job)
             except Exception as e:  # Last-resort guard: never strand a job.
                 job.fail("Something went wrong while working on this table.", technical=str(e))
+            finally:
+                # A worker that returns without a terminal transition
+                # would strand the job RUNNING and its table lock held
+                # forever. The one legitimate exception is a job left
+                # awaiting_client: its worker is done on purpose and
+                # the client drives the rest (such jobs expire via the
+                # TTL reaper instead).
+                with job._store.lock:
+                    if job.state == RUNNING and not job.awaiting_client:
+                        job.fail(
+                            "Something went wrong while working on this table.",
+                            technical="The worker finished without reporting a result.",
+                        )
 
         thread = threading.Thread(target=_main, name=f"job-{job.kind}-{job.id}", daemon=True)
         thread.start()

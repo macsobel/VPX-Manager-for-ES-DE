@@ -146,6 +146,9 @@ def _make_watcher(monkeypatch, enabled=True):
         apps_running_provider=lambda: state["apps"],
         backend=backend,
         clock=lambda: state["now"],
+        # The state machine is a macOS feature; the fake backend
+        # stands in for CoreGraphics, so the platform does too.
+        os_name="Darwin",
     )
     return watcher, backend, state
 
@@ -268,6 +271,67 @@ def test_unknown_pointer_location_never_hides(monkeypatch):
     _idle(watcher, state, 60.0)
     assert not watcher.cursor_hidden
     assert backend.hide_calls == []
+
+
+# ── Polling gates (mega-pass Medium) ──────────────────────────────────
+# The watcher used to call the `ps`-backed provider before checking
+# anything, forking ps ~4-5x/sec forever — on Linux, and on macOS
+# with the feature off. Both gates now sit in front of the provider.
+
+
+def test_no_process_polling_when_setting_disabled(monkeypatch):
+    monkeypatch.setattr(
+        cursor_service, "config", SimpleNamespace(hide_cursor_enabled=False)
+    )
+    calls = []
+    watcher = CursorHiderWatcher(
+        apps_running_provider=lambda: calls.append(1) or True,
+        backend=FakeBackend(),
+        clock=lambda: 0.0,
+        os_name="Darwin",
+    )
+    for _ in range(5):
+        watcher._poll_once()
+    assert calls == []
+
+
+def test_no_process_polling_off_darwin(monkeypatch):
+    monkeypatch.setattr(
+        cursor_service, "config", SimpleNamespace(hide_cursor_enabled=True)
+    )
+    calls = []
+    watcher = CursorHiderWatcher(
+        apps_running_provider=lambda: calls.append(1) or True,
+        backend=FakeBackend(),
+        clock=lambda: 0.0,
+        os_name="Linux",
+    )
+    watcher._poll_once()
+    assert calls == []
+    assert watcher.cursor_hidden is False
+
+
+def test_start_does_not_spawn_off_darwin(monkeypatch):
+    watcher = CursorHiderWatcher(
+        apps_running_provider=lambda: True,
+        backend=FakeBackend(),
+        os_name="Linux",
+    )
+    watcher.start()
+    assert watcher._thread is None
+    assert watcher._is_watching is False
+    watcher.stop()  # still safe when never started
+
+
+def test_start_spawns_on_darwin(monkeypatch):
+    watcher, _backend, _state = _make_watcher(monkeypatch)
+    watcher.start()
+    try:
+        assert watcher._is_watching is True
+        assert watcher._thread is not None and watcher._thread.is_alive()
+    finally:
+        watcher.stop()
+    assert watcher._is_watching is False
 
 
 # ── CoreGraphics backend off Darwin ───────────────────────────────────

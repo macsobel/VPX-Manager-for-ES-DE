@@ -339,12 +339,34 @@ def convert_colorizations(tables_dir, key: str, ids: list,
                 }
             )
             continue
-        if row["kind"] == "pac":
-            results.append(_convert_pac_row(row, key))
-        else:
+        # The shared per-table write lock (the JobStore's registry,
+        # keyed the way import jobs key it): a conversion must not
+        # write a table folder while an import/update job or another
+        # tool operation is writing it. A busy table fails just its
+        # own row; the batch carries on.
+        from backend.services.job_store import job_store
+
+        lock_key = f"folder:{row['table']}"
+        if not job_store.acquire_table_lock(lock_key, "tool:pac-convert"):
             results.append(
-                _convert_serum_row(row, support_dir=support_dir, opener=opener)
+                {
+                    "id": row_id,
+                    "kind": row["kind"],
+                    "success": False,
+                    "error": "Another import or update is already "
+                    "running for this table.",
+                }
             )
+            continue
+        try:
+            if row["kind"] == "pac":
+                results.append(_convert_pac_row(row, key))
+            else:
+                results.append(
+                    _convert_serum_row(row, support_dir=support_dir, opener=opener)
+                )
+        finally:
+            job_store.release_table_lock(lock_key, "tool:pac-convert")
     return results
 
 
