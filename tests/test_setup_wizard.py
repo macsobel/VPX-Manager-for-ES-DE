@@ -304,3 +304,28 @@ def test_hide_cursor_wizard_default_logic():
 def test_spike_section_copy_states_spike_1_and_2_only():
     assert "Spike 1 and Spike 2" in WIZARD_JS
     assert "wiz-spike-enabled" in WIZARD_JS
+
+
+def test_spike_section_has_no_folder_picker_or_table_check():
+    # The wizard only turns Spike support on and installs VPMU; set
+    # building lives in the Spike tool, so the game-code folder field
+    # and the per-table check were removed (Aaron, Dec 17, 2026).
+    assert "Game Code Folder" not in WIZARD_JS
+    assert "wiz-spike-folder" not in WIZARD_JS
+    assert "wiz-spike-browse" not in WIZARD_JS
+    assert "wiz-spike-check-btn" not in WIZARD_JS
+    assert "Check my tables" not in WIZARD_JS
+    assert "wiz-spike-tables" not in WIZARD_JS
+    assert "_checkSpikeTables" not in WIZARD_JS
+    assert "_buildSpikeSet" not in WIZARD_JS
+    assert "The folder where you keep your Stern game code downloads" not in WIZARD_JS
+    # The VPMU install/update flow and the trimmed copy remain.
+    assert "wiz-vpmu-status" in WIZARD_JS
+    assert "wiz-vpmu-install" in WIZARD_JS
+    assert "Install VPMU for me" in WIZARD_JS
+    assert "_startToolInstall('vpmu')" in WIZARD_JS
+    assert (
+        "Turning this on installs VPMU so VPX is ready for Spike tables. "
+        "You build game sets later in the Spike tool on the Tools page."
+        in WIZARD_JS
+    )

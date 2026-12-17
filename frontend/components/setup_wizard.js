@@ -1218,7 +1218,7 @@ class SetupWizard {
                     </div>
                     <div id="wiz-spike-body" style="display: none; margin-top: 1.25rem;">
                         <p style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin: 0 0 1rem;">
-                            Spike tables run through VPMU, a plugin for VPX. Set that up first, then check your tables for game sets that still need building.
+                            Spike tables run through VPMU, a plugin for VPX. Turning this on installs VPMU so VPX is ready for Spike tables. You build game sets later in the Spike tool on the Tools page.
                         </p>
                         <div id="wiz-vpmu-status" style="color: var(--text-secondary); font-size: 0.95rem; line-height: 1.5; margin-bottom: 1rem;">Checking…</div>
                         ${this._progressHtml('vpmu')}
@@ -1230,21 +1230,6 @@ class SetupWizard {
                         </div>
                         <div id="wiz-vpmu-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
 
-                        <div class="input-group" style="margin-top: 1.5rem; margin-bottom: 1rem;">
-                            <label class="input-label">Game Code Folder</label>
-                            <div style="display:flex; gap: 8px;">
-                                <input type="text" id="wiz-spike-folder" class="input-field" value="" placeholder="${isLinux ? '/home/user/Downloads' : '/Users/you/Downloads'}" style="flex:1;">
-                                <button class="btn btn-secondary" id="wiz-spike-browse" style="height: 42px; display: flex; align-items: center; gap: 6px;">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-                                    Browse
-                                </button>
-                            </div>
-                            <p style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 6px; line-height: 1.5;">
-                                The folder where you keep your Stern game code downloads. When you add a Spike table, VPX Manager matches the game code for it and builds its set. Sets are also built from an SD-card image placed in a table's own folder.
-                            </p>
-                        </div>
-                        <button class="btn btn-secondary" id="wiz-spike-check-btn" style="font-size: 0.85rem;">Check my tables</button>
-                        <div id="wiz-spike-tables" style="margin-top: 1rem; font-size: 0.9rem; color: var(--text-secondary); line-height: 1.5;"></div>
                     </div>
                 </div>
             </div>
@@ -1326,8 +1311,7 @@ class SetupWizard {
             };
         }
 
-        // Spike opt-in (default No): reveals the VPMU setup card and
-        // the per-table set check.
+        // Spike opt-in (default No): reveals the VPMU setup card.
         const spikeToggle = document.getElementById('wiz-spike-enabled');
         const spikeBody = document.getElementById('wiz-spike-body');
         if (spikeToggle && spikeBody) {
@@ -1338,10 +1322,6 @@ class SetupWizard {
                     if (vpmuInstall) vpmuInstall.onclick = () => this._startToolInstall('vpmu');
                     const vpmuRetry = document.getElementById('wiz-vpmu-retry');
                     if (vpmuRetry) vpmuRetry.onclick = () => this._startToolInstall('vpmu');
-                    const spikeCheck = document.getElementById('wiz-spike-check-btn');
-                    if (spikeCheck) spikeCheck.onclick = () => this._checkSpikeTables();
-                    const spikeBrowse = document.getElementById('wiz-spike-browse');
-                    if (spikeBrowse) spikeBrowse.onclick = () => this.pickPath('wiz-spike-folder');
                     this._enterTool('vpmu');
                 }
             });
@@ -1349,64 +1329,6 @@ class SetupWizard {
 
         this._enterTool('vpx');
         this._watchVisibility('vpx');
-    }
-
-    static async _checkSpikeTables() {
-        const box = document.getElementById('wiz-spike-tables');
-        if (!box) return;
-        box.textContent = 'Checking…';
-        try {
-            const data = await apiFetch('/api/tables?limit=1000');
-            const tables = Array.isArray(data) ? data : (data.tables || []);
-            if (!tables.length) {
-                box.textContent = 'No tables in your library yet. Sets are built per table once tables are added; the Spike tool on the Tools page does the same job later.';
-                return;
-            }
-            const rows = [];
-            for (const t of tables) {
-                let st = null;
-                try {
-                    st = await apiFetch(`/api/tools/spike/status/${t.id}`);
-                } catch (e) { /* not a Spike table or not readable */ }
-                if (st && st.relevant) rows.push({ table: t, status: st });
-            }
-            if (!rows.length) {
-                box.textContent = 'No Spike tables found in your library.';
-                return;
-            }
-            box.innerHTML = rows.map((r) => {
-                const name = this._esc(r.table.display_name || r.table.filename || 'Table');
-                const msg = this._esc(r.status.message || '');
-                const build = r.status.set_status === 'needs_build'
-                    ? ` <button class="btn btn-primary" style="font-size: 0.8rem; padding: 4px 10px; margin-left: 0.5rem;" onclick="SetupWizard._buildSpikeSet(${r.table.id}, this)">Build set</button>`
-                    : '';
-                return `<div style="padding: 0.5rem 0; border-bottom: 1px solid var(--glass-border);"><strong style="color: var(--text-primary);">${name}</strong> ${msg}${build}</div>`;
-            }).join('');
-        } catch (e) {
-            box.textContent = 'Could not check your tables.';
-        }
-    }
-
-    static async _buildSpikeSet(tableId, btn) {
-        if (btn) {
-            btn.disabled = true;
-            btn.textContent = 'Building…';
-        }
-        try {
-            const res = await apiFetch('/api/tools/spike/build', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ table_id: tableId })
-            });
-            if (res && res.success) {
-                Toast.success('Spike set built');
-            } else {
-                Toast.error((res && res.error) || 'Build failed');
-            }
-        } catch (e) {
-            Toast.error('Build failed: ' + e.message);
-        }
-        this._checkSpikeTables();
     }
 
     static _stepEsdeApp(body, btnNext) {
