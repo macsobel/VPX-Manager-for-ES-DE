@@ -34,6 +34,7 @@ from backend.services.pac_service import (
 )
 from backend.services.serum_service import helper_status as serum_helper_status
 from backend.services.spike_service import (
+    check_spike1_readiness,
     convert_table,
     place_set,
     run_spike_pipeline,
@@ -697,12 +698,12 @@ async def drop_color_file(file: UploadFile = File(...), table_id: int = Form(...
 
 
 # ── Spike / VPMU Logic ──────────────────────────────────────────────
-# Recognizes Stern Spike 2 ROM sets and SD-card images in a table's
-# folders, reports whether the table is wired for the VPMU plugin (or
-# convertible with a vendored vpmu-patcher map), places built sets into
-# pinmame/roms, and runs conversions. POST /spike/build runs the full
-# pipeline (VPMU readiness check/repair, set build from an SD image via
-# the in-repo set builder, placement, and conversion) — see
+# Recognizes Stern Spike ROM sets and SD-card images in a table's
+# folders (Spike 2 via the VPMU plugin; Spike 1 via PinMAME, including
+# .spk packages), reports whether the table is wired for its system
+# (or, for Spike 2, convertible with a vendored vpmu-patcher map),
+# places built sets into pinmame/roms, and runs conversions.
+# POST /spike/build runs the full pipeline — see
 # spike_service.run_spike_pipeline.
 
 
@@ -727,6 +728,16 @@ async def _spike_table_folder(table_id: int):
     if not table or not table.get("folder_path"):
         return None
     return Path(table["folder_path"])
+
+
+@router.get("/spike/spike1-readiness")
+def get_spike1_readiness():
+    """Spike 1 (PinMAME) readiness: VPX >= 10.9 + spike1.vbs.
+
+    ``readiness`` is None when no VPX install can be located. Kept
+    separate from the VPMU status on purpose (see
+    spike_service.check_spike1_readiness)."""
+    return {"success": True, "readiness": check_spike1_readiness()}
 
 
 @router.get("/spike/status/{table_id}")
@@ -766,7 +777,7 @@ async def build_spike_table(req: SpikeBuildRequest):
 
 
 # ── Spike set-database updates ──────────────────────────────────────
-# The game database section of the Tools page's "Stern Spike 2" card:
+# The game database section of the Tools page's "Spike (VPMU)" card:
 # which database version (a YYYY-MM-DD date) is in use, whether it is
 # the bundled copy or a downloaded update, when it was last checked,
 # and a "Check now" button. Both endpoints are plain ``def`` so

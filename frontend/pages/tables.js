@@ -1123,6 +1123,7 @@ const TablesPage = {
 
     _spikeWiringText(status) {
         const script = (status && status.script) || {};
+        if (script.wiring === 'spike1') return 'Wired for PinMAME (Spike 1)';
         if (script.wiring === 'wired') return 'Already wired for VPMU';
         if (script.wiring === 'convertible') return `Conversion available${script.map_title ? ` (${script.map_title})` : ''}`;
         if (script.wiring === 'unsupported') return 'Not supported for VPMU conversion';
@@ -1133,6 +1134,7 @@ const TablesPage = {
         if (!status) return '';
         const setName = status.required_set || 'set';
         if (status.set_status === 'present') return `Set ${setName} in place`;
+        if (status.set_status === 'invalid') return status.message || `Set ${setName} does not match the known set`;
         if (status.set_status === 'needs_build') return status.message || `Set ${setName} still needs to be built from the Stern SD-card image`;
         if (status.set_status === 'missing') return `Set ${setName} missing`;
         return status.message || status.set_status || '';
@@ -1176,6 +1178,7 @@ const TablesPage = {
         return `
             <div style="display: grid; gap: var(--space-xs); margin-bottom: var(--space-md);">
                 ${gameLabel ? row('Game', `<strong>${this.escHtml(gameLabel)}</strong>${version ? ` <span style="color: var(--text-muted);">· game code ${this.escHtml(version)}</span>` : ''}`) : ''}
+                ${status.system ? row('System', status.system === 'spike1' ? 'Spike 1 (PinMAME)' : 'Spike 2 (VPMU)') : ''}
                 ${script.c_game_name ? row('Script', `<code>${this.escHtml(script.c_game_name)}</code>`) : ''}
                 ${status.required_set ? row('Required set', `<code>${this.escHtml(status.required_set)}</code>`) : ''}
                 ${status.set_status ? row('Set status', this.escHtml(this._spikeSetText(status))) : ''}
@@ -1187,6 +1190,8 @@ const TablesPage = {
             ${(status.game_code || []).filter(g => g && (g.state === 'incompatible' || g.state === 'unrecognized')).map(g => `
                 <div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: ${g.state === 'incompatible' ? '#f87171' : 'var(--text-muted)'};">${this.escHtml(g.detail || (g.state === 'incompatible' ? 'This file is Stern game code for a different game or version than this table needs.' : 'This file could not be recognized as the game code this table needs.'))}</div>
             `).join('')}
+            ${status.system === 'spike1' && status.spike1_readiness && !status.spike1_readiness.ready ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171;">${this.escHtml(status.spike1_readiness.message || 'Spike 1 is not ready yet.')}</div>` : ''}
+            ${status.system === 'spike1' && status.video_key && status.set_status === 'present' ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b;">This set needs its video key file: ${this.escHtml(status.required_set || '')}.txt goes beside the set zip in pinmame/roms.</div>` : ''}
             ${status.is_spike2 && status.nix && !status.nix.valid ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b;">ScoreView layout (.nix) for the Stern LCD is missing or incomplete — click Fix automatically to set it up for your DMD screen.</div>` : ''}
             ${status.is_spike2 && status.scoreview_priority && !status.scoreview_priority.ok && status.scoreview_priority.message ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171;">${this.escHtml(status.scoreview_priority.message)}</div>` : ''}
             ${action && action.type === 'convert' ? `<p style="margin-bottom: var(--space-md); color: var(--text-secondary); line-height: 1.5; font-size: 0.88rem;">Conversion replaces this file with a VPMU-wired copy under the same name. Your original is kept in this folder as a stored <strong>(Original).zip</strong> and comes back automatically if the converted file is removed.</p>` : ''}
@@ -1203,7 +1208,7 @@ const TablesPage = {
         if (status.is_spike2 && status.nix && !status.nix.valid) return true;
         if (status.set_status === 'needs_build' || status.set_status === 'missing') {
             const fromGameCode = Array.isArray(status.game_code) && status.game_code.length > 0;
-            const fromFiles = (status.spike_files || []).some(f => f && (f.kind === 'sd_image' || f.kind === 'set_zip'));
+            const fromFiles = (status.spike_files || []).some(f => f && (f.kind === 'sd_image' || f.kind === 'set_zip' || f.kind === 'spk'));
             return fromGameCode || fromFiles;
         }
         return false;
@@ -1303,12 +1308,14 @@ const TablesPage = {
             return;
         }
         const readiness = readinessOverride !== undefined ? readinessOverride : await this._fetchVpmuReadiness();
-        const showReadiness = readiness && !readiness.ready;
+        // Spike 1 tables never get the VPMU readiness drop card: they
+        // run on PinMAME and have their own readiness in the status.
+        const showReadiness = status.system !== 'spike1' && readiness && !readiness.ready;
         const action = this._spikeActionFor(status);
         const autoFix = this._spikeAutoFixFor(status);
         slot.innerHTML = `
             <div style="margin-top: var(--space-md); padding-top: var(--space-md); border-top: 1px solid var(--glass-border);">
-                <div class="input-label" style="margin-bottom: var(--space-sm);">Stern Spike / VPMU</div>
+                <div class="input-label" style="margin-bottom: var(--space-sm);">Stern Spike</div>
                 <div class="card" style="padding: var(--space-md);">
                     ${this._spikeStatusHtml(status)}
                     ${autoFix ? `<button class="btn btn-primary" id="btn-spike-autofix" style="width: 100%; margin-bottom: ${action ? 'var(--space-sm)' : '0'};">Fix automatically</button>` : ''}
