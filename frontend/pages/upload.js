@@ -1169,14 +1169,14 @@ const UploadPage = {
         const staged = this._state.altcolorFile;
         if (!staged) return false;
         const list = Array.isArray(staged) ? staged : [staged];
-        return list.some(f => f && f.name && f.name.toLowerCase().endsWith('.pac'));
+        return list.some(f => f && f.name && /\.(pac|crz)$/i.test(f.name));
     },
 
     _showPacPrompt(tableName, fromEdit = false) {
         Modal.show(`
-            <h3 class="modal-title">Convert PAC Colorization?</h3>
-            <p style="margin-bottom: 1.5rem; color: var(--text-secondary); line-height: 1.5;">You uploaded a Pin2DMD <strong>.pac</strong> colorization for <strong>${this._esc(tableName)}</strong>.</p>
-            <p style="margin-bottom: 2rem; color: var(--text-secondary); line-height: 1.5;">VPX can't use .pac files directly. The Pac2VNI Converter in Tools turns them into the pin2dmd.pal + pin2dmd.vni pair VPX loads. Open it now?</p>
+            <h3 class="modal-title">Convert Colorization?</h3>
+            <p style="margin-bottom: 1.5rem; color: var(--text-secondary); line-height: 1.5;">You uploaded a DMD colorization for <strong>${this._esc(tableName)}</strong> in a format VPX 10.9 can't load directly.</p>
+            <p style="margin-bottom: 2rem; color: var(--text-secondary); line-height: 1.5;">The DMD Colorization Converter in Tools turns it into the format VPX loads. Open it now?</p>
             <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end;">
                 <button class="btn btn-secondary" onclick="Modal.hide(); window.location.hash='#tables';">No, Thanks</button>
                 <button class="btn btn-primary" onclick="UploadPage._openPacConverter();">Yes, Open Converter</button>
