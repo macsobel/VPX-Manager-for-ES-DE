@@ -188,7 +188,9 @@ def test_sync_scoreview_ini_writes_windowed_dmd_geometry_and_is_idempotent(
     assert res["changed"] is True
     assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewOutput") == "1"
     assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewFullScreen") == "0"
-    assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewDisplay") == "DMD Monitor"
+    # ScoreViewDisplay belongs to VPX and is never written by the sync
+    # (the fixture ini leaves it blank, and blank it stays).
+    assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewDisplay") == ""
     assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewWndX") == "0"
     assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewWndY") == "0"
     assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewWidth") == "1280"
@@ -231,7 +233,99 @@ def test_sync_scoreview_ini_defers_while_vpx_running_and_repairs_when_closed(
     assert "scoreview" in readiness_after["repaired"]
     assert readiness_after["scoreview_pending"] is False
     assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewOutput") == "1"
-    assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewDisplay") == "FullDMD"
+    # Geometry was applied; the display key was not (VPX owns it).
+    assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewDisplay") == ""
+
+
+def test_sync_scoreview_ini_preserves_vpx_suffixed_display(tmp_path, monkeypatch):
+    """Regression (Dec 16, 2026): the sync wrote ScoreViewDisplay as the
+    bare profile name ("HDMI"); VPX only matches its own "name [x, y]"
+    form, fell back to the primary display, and the bare-vs-suffixed
+    mismatch made every later sync rewrite it again. The sync must
+    leave VPX's value byte-identical and sync geometry only."""
+    _user_dir, ini_path, _support, overrides = _make_home(tmp_path)
+    monkeypatch.setattr(vpmu_setup, "vpx_running", lambda: False)
+    vpmu_setup.ini_set(
+        ini_path, "ScoreView", "ScoreViewDisplay", "HDMI [-255, -720]"
+    )
+    displays = [
+        {"role": "DMD", "name": "HDMI", "x": 3360, "y": 0,
+         "width": 1920, "height": 720, "scale_factor": 1.0},
+    ]
+
+    res = vpmu_setup.sync_scoreview_ini(displays=displays, **overrides)
+    assert res["changed"] is True  # geometry was blank, now synced
+    assert "display_note" not in res
+    assert (
+        vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewDisplay")
+        == "HDMI [-255, -720]"
+    )
+    assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewWidth") == "1920"
+    assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewHeight") == "720"
+
+    # The rewrite loop is over: a second sync changes nothing and
+    # makes no further backup.
+    assert len(list(ini_path.parent.glob("VPinballX.ini.before-vpmu-*"))) == 1
+    res2 = vpmu_setup.sync_scoreview_ini(displays=displays, **overrides)
+    assert res2["status"] == "unchanged"
+    assert len(list(ini_path.parent.glob("VPinballX.ini.before-vpmu-*"))) == 1
+
+
+def test_sync_scoreview_ini_display_only_difference_is_not_a_rewrite(
+    tmp_path, monkeypatch
+):
+    """Geometry already correct + VPX's suffixed display in place:
+    the sync must be a complete no-op (this was the endless-rewrite
+    case — bare 'HDMI' never equals 'HDMI [-255, -720]')."""
+    _user_dir, ini_path, _support, overrides = _make_home(tmp_path)
+    monkeypatch.setattr(vpmu_setup, "vpx_running", lambda: False)
+    for key, val in (
+        ("ScoreViewOutput", "1"),
+        ("ScoreViewFullScreen", "0"),
+        ("ScoreViewDisplay", "HDMI [-255, -720]"),
+        ("ScoreViewWndX", "0"),
+        ("ScoreViewWndY", "0"),
+        ("ScoreViewWidth", "1920"),
+        ("ScoreViewHeight", "720"),
+    ):
+        vpmu_setup.ini_set(ini_path, "ScoreView", key, val)
+    displays = [
+        {"role": "DMD", "name": "HDMI", "x": 3360, "y": 0,
+         "width": 1920, "height": 720, "scale_factor": 1.0},
+    ]
+    before = ini_path.read_bytes()
+
+    res = vpmu_setup.sync_scoreview_ini(displays=displays, **overrides)
+    assert res["status"] == "unchanged"
+    assert ini_path.read_bytes() == before
+    assert not list(ini_path.parent.glob("VPinballX.ini.before-vpmu-*"))
+
+
+def test_sync_scoreview_ini_mismatched_display_left_alone_and_noted(
+    tmp_path, monkeypatch
+):
+    """The ini points ScoreView at a different monitor than the
+    profile's DMD: per the agreed fix, the sync still does NOT write
+    the display key (a bare name would not move it anyway) — it syncs
+    geometry and surfaces a display_note instead."""
+    _user_dir, ini_path, _support, overrides = _make_home(tmp_path)
+    monkeypatch.setattr(vpmu_setup, "vpx_running", lambda: False)
+    vpmu_setup.ini_set(
+        ini_path, "ScoreView", "ScoreViewDisplay", "OTHER [-1, -2]"
+    )
+    displays = [
+        {"role": "DMD", "name": "HDMI", "x": 3360, "y": 0,
+         "width": 1920, "height": 720, "scale_factor": 1.0},
+    ]
+
+    res = vpmu_setup.sync_scoreview_ini(displays=displays, **overrides)
+    assert res["changed"] is True
+    assert "OTHER" in res["display_note"] and "HDMI" in res["display_note"]
+    assert (
+        vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewDisplay")
+        == "OTHER [-1, -2]"
+    )
+    assert vpmu_setup.ini_get(ini_path, "ScoreView", "ScoreViewWidth") == "1920"
 
 
 def test_sync_scoreview_ini_skips_when_no_dmd_role(tmp_path, monkeypatch):
