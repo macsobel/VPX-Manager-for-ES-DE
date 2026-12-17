@@ -31,6 +31,12 @@ from dataclasses import dataclass, field
 SECTOR_SIZE = 512
 _IMAGE_EXTS = (".raw", ".iso", ".img", ".bin")
 
+# Upper bound on one inode's extent count. A real file's extents are
+# block runs; even a maximally fragmented multi-GB file stays far
+# below this. The cap (with the visited-block set in _extent_list)
+# keeps a crafted extent tree from fanning out without limit.
+_MAX_EXTENTS = 1_000_000
+
 
 class DiskImageError(Exception):
     """The image (or a filesystem on it) could not be parsed."""
@@ -597,6 +603,12 @@ class ExtVolume:
     def _extent_list(self, inode):
         """Sorted [(logical, physical, length)] for an extents inode."""
         result = []
+        # Index/leaf blocks already visited, like the `seen` sets the
+        # EBR and FAT chain walkers keep: a crafted tree whose index
+        # block references itself (or repeats a block) would
+        # otherwise fan out toward (entries per node) ** depth leaf
+        # appends and exhaust memory.
+        seen_blocks = set()
 
         def walk(node_bytes, depth, is_block):
             if len(node_bytes) < 12:
@@ -615,11 +627,17 @@ class ExtVolume:
                         result.append((ee_block, 0, ee_len - 32768))
                     else:
                         result.append((ee_block, phys, ee_len))
+                    if len(result) > _MAX_EXTENTS:
+                        raise DiskImageError("extent tree has too many extents")
             else:
                 for i in range(count):
                     _ei_block, leaf_lo, leaf_hi = struct.unpack_from(
                         "<IIH", node_bytes, 12 + i * 12)
                     leaf = leaf_lo | (leaf_hi << 32)
+                    if leaf in seen_blocks:
+                        raise DiskImageError(
+                            "extent tree revisits a block (cycle in the tree)")
+                    seen_blocks.add(leaf)
                     walk(self._read_block(leaf), depth - 1, True)
 
         _magic, _count, _max, depth = struct.unpack_from(
@@ -635,7 +653,15 @@ class ExtVolume:
         ptrs_per_block = self.block_size // 4
 
         def ptr(block_no, idx):
+            # Validate before unpacking: a crafted inode size can
+            # drive the indirect index past the block (the
+            # triple-indirect index especially), and unpacking there
+            # would raise struct.error instead of DiskImageError.
+            if idx < 0 or idx >= ptrs_per_block:
+                raise DiskImageError("indirect block index out of range")
             data = self._read_block(block_no)
+            if (idx + 1) * 4 > len(data):
+                raise DiskImageError("short indirect block")
             (val,) = struct.unpack_from("<I", data, idx * 4)
             return val
 

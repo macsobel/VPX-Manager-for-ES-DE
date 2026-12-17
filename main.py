@@ -479,6 +479,9 @@ if __name__ == "__main__":
                 def toggle_hide_cursor(self, sender):
                     from backend.core.config import config, save_config
                     config.hide_cursor_enabled = not config.hide_cursor_enabled
+                    # A deliberate toggle is an explicit choice: mark
+                    # it configured so the wizard never re-defaults it.
+                    config.hide_cursor_configured = True
                     save_config(config)
                     sender.state = 1 if config.hide_cursor_enabled else 0
                     logger.info(

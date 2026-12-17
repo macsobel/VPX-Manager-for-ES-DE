@@ -155,6 +155,52 @@ def test_reader_rejects_non_spk(tmp_path):
         spk.SpkPackage(path)
 
 
+# ── Index bounds (mega-pass Medium) ─────────────────────────────────
+# A group header whose SIDX size is implausible or runs past the end
+# of the file is a corrupt/truncated package: a clean SpkError, not a
+# giant read or a silently empty group list.
+
+
+def _package_with_sidx_size(tmp_path, name, sidx_size, sidx_bytes=b""):
+    """One SPK0 group whose header claims ``sidx_size`` index bytes."""
+    head = struct.pack("<4sI4sI", b"SPK0", 16 + sidx_size, b"SIDX",
+                       sidx_size)
+    path = tmp_path / name
+    path.write_bytes(b"SPKS" + b"\x00" * 8 + head + sidx_bytes)
+    return path
+
+
+def test_reader_refuses_oversized_sidx(tmp_path):
+    path = _package_with_sidx_size(tmp_path, "huge.spk", 0x7FFFFFFF)
+    with pytest.raises(spk.SpkError, match="implausible"):
+        spk.SpkPackage(path)
+
+
+def test_reader_refuses_sidx_running_past_eof(tmp_path):
+    # The claimed index fits the cap but not the actual file.
+    path = _package_with_sidx_size(tmp_path, "truncated.spk", 4096,
+                                   sidx_bytes=b"\x00" * 64)
+    with pytest.raises(spk.SpkError, match="truncated"):
+        spk.SpkPackage(path)
+
+
+def test_reader_refuses_truncated_finf_chain(tmp_path):
+    # A valid group, except the FINF record's length field is shrunk
+    # so the walk cannot advance past the first record.
+    folder, entries = _game_group()
+    group = bytearray(_spk_group(folder, entries))
+    # First FINF sits after the 16-byte group head, the 0x38-byte
+    # fixed index part and the string table.
+    strs_len = sum(len(name) + 1 for name, _d, _s in entries)
+    finf_at = 16 + 0x38 + strs_len
+    assert group[finf_at:finf_at + 4] == b"FINF"
+    struct.pack_into("<I", group, finf_at + 4, 0)  # length 0: no advance
+    path = tmp_path / "stuck.spk"
+    path.write_bytes(b"SPKS" + b"\x00" * 8 + bytes(group))
+    with pytest.raises(spk.SpkError, match="implausible"):
+        spk.SpkPackage(path)
+
+
 # ── Build-from-.spk tests (through the real builder) ────────────────
 
 
@@ -189,6 +235,23 @@ def test_build_set_from_spk_identify(tmp_path):
     assert info["source"] == "spk"
     assert info["matched_set"] == "tgame_100h"
     assert info["delta_update"] is False
+
+
+def test_folder_matching_is_case_insensitive(tmp_path):
+    # Mega-pass Low: the builder compared folder names
+    # case-sensitively while spike_service compares them
+    # case-insensitively (database folders are mixed-case). A
+    # package whose group folder differs only in case must still
+    # identify against the database folder.
+    upper = FOLDER.upper()
+    group = (upper, [
+        (f"{upper}/{name}", data, None) for name, data in GAME_FILES.items()
+    ])
+    path = build_spk(tmp_path / "TESTGAME_LE-1_00_0.spk",
+                     [_system_group(), group])
+    info = set_builder.identify_source(path, db=_fake_db())
+    assert info["system"] == "spike1"
+    assert info["matched_set"] == "tgame_100h"
 
 
 def test_delta_spk_gets_its_own_refusal(tmp_path):

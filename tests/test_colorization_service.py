@@ -214,6 +214,36 @@ def test_convert_batch_refused_while_vpx_running(tables_dir, monkeypatch, fake_s
     assert not (d / "pin2dmd.pal").exists()
 
 
+def test_convert_batch_row_refused_while_table_lock_held(tables_dir, fake_serum):
+    # Mega-pass cross-system fix: conversions take the shared
+    # per-table write lock (the JobStore registry, folder key). A
+    # table with a writer already running fails just its own row
+    # with the "already running" error; once free, it converts.
+    from backend.services.job_store import job_store
+
+    d = rom_dir(tables_dir, "Busy Table (Bally 1990)", "busy_10")
+    make_pac(d / "busy_10.pac")
+    rows = colorization_service.scan_colorizations(tables_dir)
+    key = "folder:Busy Table (Bally 1990)"
+
+    assert job_store.acquire_table_lock(key, "test:other-writer")
+    try:
+        results = colorization_service.convert_colorizations(
+            tables_dir, DUMMY_KEY_HEX, [rows[0]["id"]]
+        )
+        assert results[0]["success"] is False
+        assert "already running" in results[0]["error"]
+        assert not (d / "pin2dmd.pal").exists()
+    finally:
+        job_store.release_table_lock(key, "test:other-writer")
+
+    results = colorization_service.convert_colorizations(
+        tables_dir, DUMMY_KEY_HEX, [rows[0]["id"]]
+    )
+    assert results[0]["success"] is True
+    assert (d / "pin2dmd.pal").read_bytes() == FAKE_PAL
+
+
 def test_convert_zipped_crz(tables_dir, fake_serum):
     d = rom_dir(tables_dir, "Table C (Sega 1992)", "romc_30")
     with zipfile.ZipFile(d / "pack.zip", "w") as zf:

@@ -231,12 +231,16 @@ class CursorHiderWatcher:
         clock=None,
         idle_timeout: float = IDLE_TIMEOUT_SECONDS,
         poll_interval: float = POLL_INTERVAL_SECONDS,
+        os_name: str | None = None,
     ):
         self._apps_running_provider = apps_running_provider or _default_apps_running
         self._backend = backend if backend is not None else CoreGraphicsCursor()
         self._clock = clock or time.monotonic
         self._idle_timeout = float(idle_timeout)
         self._poll_interval = float(poll_interval)
+        # The feature only exists on macOS (CoreGraphics); the watcher
+        # is fully inert elsewhere and start() will not even spawn.
+        self._os_name = os_name if os_name is not None else platform.system()
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._is_watching = False
@@ -272,13 +276,22 @@ class CursorHiderWatcher:
 
     def _poll_once(self) -> None:
         """One detection pass."""
+        # Gate on the setting BEFORE the process lookup: the provider
+        # forks `ps`, and polling for a feature that is off (the
+        # default) or can never activate off macOS is pure waste.
+        if self._os_name != "Darwin" or not config.hide_cursor_enabled:
+            self._show_cursor()
+            self._last_position = None
+            self._idle_since = None
+            return
+
         try:
             apps_running = bool(self._apps_running_provider())
         except Exception as e:
             logger.debug(f"Target app lookup failed: {e}")
             apps_running = False
 
-        if not config.hide_cursor_enabled or not apps_running:
+        if not apps_running:
             # Never hide outside a game; restore a cursor we hid when
             # the last app quit or the setting was turned off.
             self._show_cursor()
@@ -315,6 +328,11 @@ class CursorHiderWatcher:
 
     def start(self) -> None:
         if self._is_watching:
+            return
+        if self._os_name != "Darwin":
+            # macOS-only feature: never spawn the polling thread on
+            # other platforms (it could only ever fork `ps` in vain).
+            logger.debug("Cursor hider watcher not started: not macOS.")
             return
         self._stop_event.clear()
         self._last_position = None

@@ -532,6 +532,92 @@ def test_ext4_extent_index_unpacks_32bit_leaf_block():
     assert extents == [(0, data_block, 1)]
 
 
+def _stub_ext_volume(block_size=4096):
+    """An ExtVolume with no disk behind it (tests stub _read_block)."""
+    from backend.services.spike import diskimg
+
+    vol = object.__new__(diskimg.ExtVolume)
+    vol.block_size = block_size
+    return vol
+
+
+def test_extent_tree_self_reference_is_a_clean_error():
+    """Mega-pass High: an extent index block that references itself
+    must terminate with DiskImageError (visited-block set), not fan
+    out toward (entries per node) ** depth appends."""
+    from backend.services.spike import diskimg
+
+    vol = _stub_ext_volume()
+    self_block = 77
+
+    # Index node (used at depth 1): every entry points back at itself.
+    index_node = bytearray(vol.block_size)
+    struct.pack_into("<HHHH", index_node, 0, 0xF30A, 4, 340, 1)
+    for i in range(4):
+        struct.pack_into("<IIH", index_node, 12 + i * 12, 0, self_block, 0)
+
+    # Root (depth 2): one index entry pointing at the index node.
+    root_node = bytearray(60)
+    struct.pack_into("<HHHH", root_node, 0, 0xF30A, 1, 4, 2)
+    struct.pack_into("<IIH", root_node, 12, 0, self_block, 0)
+
+    vol._read_block = lambda block_no: bytes(index_node)
+    inode = diskimg.Inode(
+        number=12, mode=0o100644, size=4096,
+        flags=diskimg._EXT4_EXTENTS_FL, block=bytes(root_node),
+    )
+    with pytest.raises(diskimg.DiskImageError, match="revisits"):
+        vol._extent_list(inode)
+
+
+def test_extent_tree_total_count_is_capped(monkeypatch):
+    """The total-extent cap fires even when every block is distinct."""
+    from backend.services.spike import diskimg
+
+    monkeypatch.setattr(diskimg, "_MAX_EXTENTS", 10)
+    vol = _stub_ext_volume(block_size=1024)
+
+    # Leaf node: 20 extents — over the (test-shrunk) cap of 10.
+    leaf_node = bytearray(vol.block_size)
+    struct.pack_into("<HHHH", leaf_node, 0, 0xF30A, 20, 84, 0)
+    for i in range(20):
+        struct.pack_into("<IHHI", leaf_node, 12 + i * 12, i, 1, 0, 500 + i)
+
+    root_node = bytearray(60)
+    struct.pack_into("<HHHH", root_node, 0, 0xF30A, 1, 4, 1)
+    struct.pack_into("<IIH", root_node, 12, 0, 42, 0)
+
+    vol._read_block = lambda block_no: bytes(leaf_node)
+    inode = diskimg.Inode(
+        number=12, mode=0o100644, size=4096,
+        flags=diskimg._EXT4_EXTENTS_FL, block=bytes(root_node),
+    )
+    with pytest.raises(diskimg.DiskImageError, match="too many extents"):
+        vol._extent_list(inode)
+
+
+def test_triple_indirect_index_out_of_range_is_a_clean_error():
+    """Mega-pass Low: an inode size driving the triple-indirect index
+    past the block must raise DiskImageError, not struct.error."""
+    from backend.services.spike import diskimg
+
+    vol = _stub_ext_volume(block_size=1024)  # 256 pointers per block
+    vol._read_block = lambda block_no: b"\x00" * vol.block_size
+
+    block = bytearray(60)
+    struct.pack_into("<I", block, 14 * 4, 9)  # triple-indirect root
+    inode = diskimg.Inode(
+        number=12, mode=0o100644, size=1 << 30,
+        flags=0, block=bytes(block),
+    )
+    ptrs = vol.block_size // 4
+    # First logical block whose triple-indirect index == ptrs (one
+    # past the last valid index).
+    logical = 12 + ptrs + ptrs * ptrs + ptrs * ptrs * ptrs
+    with pytest.raises(diskimg.DiskImageError, match="out of range"):
+        vol._classic_block(inode, logical)
+
+
 def test_ext_resolve_relative_symlink_with_parent_traversal(tmp_path):
     """Relative symlinks containing '..' (e.g. ../lib/libc.so.6) must climb up."""
     from backend.services.spike import diskimg

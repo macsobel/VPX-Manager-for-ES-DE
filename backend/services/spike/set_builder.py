@@ -270,7 +270,7 @@ def _identify(scan, db):
     if scan.game_folder is None:
         return [], None
     candidates = [s for s in _set_entries(db)
-                  if s.get("folder") == scan.game_folder]
+                  if _folder_eq(s.get("folder"), scan.game_folder)]
     top_level = {}
     for tree_file in scan.game_tree:
         if "/" not in tree_file.relpath:
@@ -352,10 +352,22 @@ def _collect_spike1_folder(vol, dir_inode, folder, flatten):
     return coll
 
 
+def _folder_eq(a, b):
+    """Folder-name equality, case-insensitive.
+
+    Database folders are mixed-case (``WN``, ``GOT_LE``) while card
+    folders, .spk group names and download names are not reliably
+    cased the same way; spike_service's folder matching has always
+    compared case-insensitively, and the builder now matches it.
+    """
+    return (a or "").lower() == (b or "").lower()
+
+
 def _scan_spike1_image(image, db):
     """Collect Spike 1 game folders from every ext partition."""
     collections = []
-    known_folders = {s.get("folder") for s in spike1_sets(db)}
+    known_folders = {(s.get("folder") or "").lower()
+                     for s in spike1_sets(db)}
     parts = sorted(diskimg.partitions(image), key=lambda p: p.start_sector)
     for part in parts:
         try:
@@ -383,7 +395,7 @@ def _scan_spike1_image(image, db):
                         continue
                     if not inode.is_dir:
                         continue
-                    if entry.name in known_folders or \
+                    if entry.name.lower() in known_folders or \
                             entry.name.endswith("-elg"):
                         collections.append(_collect_spike1_folder(
                             vol, entry.inode, entry.name, ("sounds",)))
@@ -401,7 +413,7 @@ def _scan_spike1_image(image, db):
                 continue
             if ({"game", "image.bin"} <= sub_names
                     or "gamer" in sub_names
-                    or entry.name in known_folders):
+                    or entry.name.lower() in known_folders):
                 collections.append(_collect_spike1_folder(
                     vol, entry.inode, entry.name, ("video",)))
     return collections
@@ -484,7 +496,7 @@ def _identify_spike1(collections, db):
     best = None  # (collection, candidates) with candidates but no match
     for coll in collections:
         candidates = [s for s in spike1_sets(db)
-                      if s.get("folder") == coll.folder]
+                      if _folder_eq(s.get("folder"), coll.folder)]
         size_matches = []
         for entry in candidates:
             ok = True
@@ -517,7 +529,8 @@ def _delta_collection(collections, db):
     for coll in collections:
         if "game" not in coll.files or "image.bin" in coll.files:
             continue
-        sets = [s for s in spike1_sets(db) if s.get("folder") == coll.folder]
+        sets = [s for s in spike1_sets(db)
+                if _folder_eq(s.get("folder"), coll.folder)]
         if sets and all(
                 any(n == "image.bin" for n, _s, _c in s.get("files", []))
                 for s in sets):

@@ -11,9 +11,11 @@ Covers:
     completed (which stamps setup_completed_at), forward-only
     enforcement (dismissed/completed can never move backwards), and
     invalid values rejected at the model level (FastAPI 422)
-  * hide_cursor_configured: an explicit save of hide_cursor_enabled
-    through the Settings PUT marks it configured, so the wizard's
-    default-ON can never override a choice the user already made
+  * hide_cursor_configured: only a Settings PUT carrying the
+    explicit marker (sent when the user actually toggled the switch)
+    marks it configured — a bare hide_cursor_enabled value, which the
+    Settings form sends on every save, must not, so an unrelated save
+    can never silently defeat the wizard's default-ON
   * GET /api/settings exposes the new fields (the wizard's init reads
     them from there)
   * Frontend source-level checks (the repo has no JS test harness;
@@ -156,19 +158,41 @@ def test_completed_at_not_client_settable(fresh_config):
 # ── Settings PUT: hide_cursor_configured ────────────────────────────
 
 
-def test_explicit_cursor_save_marks_configured(fresh_config):
+def test_cursor_value_only_put_does_not_mark_configured(fresh_config):
+    # The Settings form sends hide_cursor_enabled on EVERY save; a
+    # bare value (no marker) saves the value but must not mark the
+    # setting configured, or any unrelated save would silently
+    # defeat the wizard's default-ON.
     _put(hide_cursor_enabled=True)
+    assert config.hide_cursor_enabled is True
+    assert config.hide_cursor_configured is False
+    assert load_config().hide_cursor_configured is False
+
+
+def test_cursor_toggle_marker_marks_configured(fresh_config):
+    # What the Settings page sends when its switch actually changed,
+    # and what the wizard's Displays step sends: value + marker.
+    _put(hide_cursor_enabled=True, hide_cursor_configured=True)
     assert config.hide_cursor_enabled is True
     assert config.hide_cursor_configured is True
     assert load_config().hide_cursor_configured is True
 
 
-def test_explicit_cursor_off_marks_configured(fresh_config):
+def test_cursor_toggle_off_marker_marks_configured(fresh_config):
     # The anti-flip-back guarantee: a user who turned the cursor
-    # setting OFF in Settings has "configured" it, so the wizard must
-    # prefill OFF instead of applying its default-ON.
-    _put(hide_cursor_enabled=False)
+    # setting OFF has "configured" it, so the wizard must prefill
+    # OFF instead of applying its default-ON.
+    _put(hide_cursor_enabled=False, hide_cursor_configured=True)
     assert config.hide_cursor_enabled is False
+    assert config.hide_cursor_configured is True
+
+
+def test_configured_flag_is_forward_only(fresh_config):
+    # A payload carrying the flag as False can never un-configure:
+    # once the user has chosen, the wizard default stays out of it.
+    _put(hide_cursor_configured=True)
+    assert config.hide_cursor_configured is True
+    _put(hide_cursor_configured=False)
     assert config.hide_cursor_configured is True
 
 
@@ -329,3 +353,39 @@ def test_spike_section_has_no_folder_picker_or_table_check():
         "You build game sets later in the Spike tool on the Tools page."
         in WIZARD_JS
     )
+
+
+def test_finish_does_not_claim_success_when_completion_put_fails():
+    # Mega-pass Low: finish() used to swallow a failed completion PUT
+    # and still show "Setup completed!". It must surface the failure
+    # and stay on the step instead.
+    finish_body = _section(WIZARD_JS, "static async finish()", "static next()")
+    catch_at = finish_body.index("catch")
+    error_at = finish_body.index("'error'", catch_at)
+    hide_at = finish_body.index("this.hide()")
+    # The failure path reports an error and returns before any hide.
+    assert error_at < hide_at
+    assert "return" in finish_body[catch_at:hide_at]
+    assert "Setup completed!" in finish_body
+
+
+def test_dismiss_timer_cannot_close_a_reopened_wizard():
+    # Mega-pass Low: the 1.5 s auto-hide after dismiss() must be a
+    # stored, cancellable timer — reopening the wizard within the
+    # delay used to get it closed by the stale timer.
+    dismiss_body = _section(
+        WIZARD_JS, "static async dismiss()", "static async finish()"
+    )
+    assert "_dismissTimer = setTimeout" in dismiss_body
+    show_body = _section(WIZARD_JS, "static async show()", "static hide()")
+    assert "clearTimeout(this._dismissTimer)" in show_body
+    hide_body = _section(WIZARD_JS, "static hide()", "static async dismiss()")
+    assert "clearTimeout(this._dismissTimer)" in hide_body
+
+
+def test_settings_page_marks_cursor_configured_only_on_change():
+    # The Settings page sends the hide_cursor_configured marker only
+    # when the switch's value differs from what was rendered.
+    settings_js = (FRONTEND / "pages" / "settings.js").read_text()
+    assert "_hideCursorInitial" in settings_js
+    assert "hide_cursor_configured: true" in settings_js

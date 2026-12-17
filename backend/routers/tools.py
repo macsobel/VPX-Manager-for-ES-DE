@@ -32,6 +32,7 @@ from backend.services.pac_service import (
     is_valid_key,
     mask_key,
 )
+from backend.services.job_store import JobConflictError, job_store
 from backend.services.serum_service import helper_status as serum_helper_status
 from backend.services.spike_service import (
     check_spike1_readiness,
@@ -685,9 +686,16 @@ async def drop_color_file(file: UploadFile = File(...), table_id: int = Form(...
             tmp_path = Path(tmp.name)
             while chunk := await file.read(1024 * 1024):
                 tmp.write(chunk)
-        result = handle_drop(
-            tmp_path, filename, targets[0], config.pac_key
-        )
+        # Same per-table write lock the job system uses: a drop must
+        # not write the table folder while an import/update job (or
+        # another tool operation) is writing it.
+        try:
+            with job_store.table_write_lock(f"table:{table_id}", "tool:pac-drop"):
+                result = handle_drop(
+                    tmp_path, filename, targets[0], config.pac_key
+                )
+        except JobConflictError as e:
+            return {"success": False, "error": str(e)}
         return {"success": result.get("success", False), **result}
     finally:
         if tmp_path is not None:
@@ -749,13 +757,32 @@ async def get_spike_status(table_id: int):
     return {"success": True, **table_spike_status(folder)}
 
 
+def _spike_write(table_id: int, folder: Path, operation, owner: str):
+    """Run a Spike write operation under the shared per-table lock.
+
+    The lock is the JobStore's (keyed the way update/scrape jobs key
+    it), so a Spike build/place/convert and an import/update job for
+    the same table can never write its folder at the same time; a
+    busy table gets the same "already running" refusal a second job
+    would get.
+    """
+    try:
+        with job_store.table_write_lock(f"table:{table_id}", owner):
+            return operation(folder)
+    except JobConflictError as e:
+        return {"success": False, "error": str(e)}
+
+
 @router.post("/spike/place-set")
 async def place_spike_set(req: SpikePlaceSetRequest):
     """Move a built set zip from the table folder into pinmame/roms."""
     folder = await _spike_table_folder(req.table_id)
     if folder is None:
         return {"success": False, "error": "Table not found"}
-    return place_set(folder, req.filename)
+    return _spike_write(
+        req.table_id, folder,
+        lambda f: place_set(f, req.filename), "tool:spike-place-set",
+    )
 
 
 @router.post("/spike/convert")
@@ -764,7 +791,9 @@ async def convert_spike_table(req: SpikeConvertRequest):
     folder = await _spike_table_folder(req.table_id)
     if folder is None:
         return {"success": False, "error": "Table not found"}
-    return convert_table(folder)
+    return _spike_write(
+        req.table_id, folder, convert_table, "tool:spike-convert"
+    )
 
 
 @router.post("/spike/build")
@@ -773,7 +802,9 @@ async def build_spike_table(req: SpikeBuildRequest):
     folder = await _spike_table_folder(req.table_id)
     if folder is None:
         return {"success": False, "error": "Table not found"}
-    return run_spike_pipeline(folder)
+    return _spike_write(
+        req.table_id, folder, run_spike_pipeline, "tool:spike-build"
+    )
 
 
 # ── Spike set-database updates ──────────────────────────────────────

@@ -1534,7 +1534,7 @@ def audit_library(tables, **overrides):
                     if status.get("system") == "spike1":
                         rec = spike_service._spike1_set_zip_info(zip_path)
                         info = rec if rec and rec.get("state") in (
-                            "verified", "unverified") else None
+                            "directory_match", "shape_only") else None
                     else:
                         info = spike_service._set_zip_info(zip_path)
                 except Exception:

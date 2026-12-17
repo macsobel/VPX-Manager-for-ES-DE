@@ -36,6 +36,7 @@ class SetupWizard {
     static _polls = {}; // tool kind -> timeout id
     static _pollStarted = {}; // tool kind -> epoch ms (elapsed timer)
     static _visHandler = null;
+    static _dismissTimer = null; // pending auto-hide after dismiss()
 
     static _hashChangeListener = () => {
         SetupWizard.hide();
@@ -59,6 +60,12 @@ class SetupWizard {
     }
 
     static async show() {
+        // A (re)opened wizard must never be closed by the previous
+        // dismissal's auto-hide timer.
+        if (this._dismissTimer) {
+            clearTimeout(this._dismissTimer);
+            this._dismissTimer = null;
+        }
         try {
             this.state.config = await apiFetch('/api/settings');
             this.state.setupState = this.state.config.setup_state || 'pending';
@@ -97,6 +104,10 @@ class SetupWizard {
             clearTimeout(this._polls[kind]);
         }
         this._polls = {};
+        if (this._dismissTimer) {
+            clearTimeout(this._dismissTimer);
+            this._dismissTimer = null;
+        }
         if (this._visHandler) {
             document.removeEventListener('visibilitychange', this._visHandler);
             this._visHandler = null;
@@ -143,7 +154,13 @@ class SetupWizard {
             if (note) {
                 note.textContent = 'You can finish setup anytime from Settings.';
                 note.style.display = 'block';
-                setTimeout(() => this.hide(), 1500);
+                // Stored so show()/hide() can cancel it: reopening
+                // the wizard within the delay must not have it closed
+                // by this stale timer.
+                this._dismissTimer = setTimeout(() => {
+                    this._dismissTimer = null;
+                    this.hide();
+                }, 1500);
                 return;
             }
         }
@@ -155,7 +172,12 @@ class SetupWizard {
             await this._putSettings({ setup_state: 'completed' });
             this.state.setupState = 'completed';
         } catch (e) {
+            // Do not claim success the server never recorded: the
+            // wizard would reappear next launch anyway. Stay on the
+            // step and say so, so the user can retry.
             console.warn('Failed to record setup completion', e);
+            Toast.show('Setup could not be marked complete. Check the connection, then try again.', 'error');
+            return;
         }
         this.hide();
         Toast.show('Setup completed!', 'success');
