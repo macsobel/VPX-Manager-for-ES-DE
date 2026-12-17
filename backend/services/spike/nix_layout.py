@@ -13,11 +13,10 @@ a ``<table>.nix`` layout sits beside ``<table>.vpx`` with:
 The layout canvas (the section's ``Width``/``Height``) is the DMD
 panel's actual size when the caller knows it (``panel=(w, h)``, resolved
 from the display profile / VPX ini — see
-``vpmu_setup.scoreview_panel_size``), and the Screen's ``Rect`` centers
-the 1360x768 LCD inside that canvas. Without a known panel the canvas
-is the LCD's own size and the Rect sits at ``[0, 0]`` — the historical
-behavior, which left the picture anchored to the panel's left edge
-with black space on the right (560 px on a 1920-wide panel).
+``vpmu_setup.scoreview_panel_size``), and the Screen's ``Rect`` scales
+the 1360:768 LCD proportionally to fit and center inside that canvas
+while keeping ``Size: [1360, 768]`` exact. Without a known panel the
+canvas is the LCD's own size and the Rect sits at ``[0, 0, 1360, 768]``.
 
 Safety rules:
 - If ``<table>.nix`` already exists and already has a valid VPMU Screen
@@ -57,19 +56,29 @@ def _canvas_for(panel):
     return SPIKE2_LCD_WIDTH, SPIKE2_LCD_HEIGHT
 
 
-def centered_offset(panel):
-    """(x, y) offset that centers the LCD inside the canvas."""
+def fitted_rect(panel):
+    """(x, y, w, h) of the largest 1360:768 Screen centered inside the canvas."""
     cw, ch = _canvas_for(panel)
-    return (
-        max(0, (cw - SPIKE2_LCD_WIDTH) // 2),
-        max(0, (ch - SPIKE2_LCD_HEIGHT) // 2),
-    )
+    if (cw, ch) == (SPIKE2_LCD_WIDTH, SPIKE2_LCD_HEIGHT):
+        return (0, 0, SPIKE2_LCD_WIDTH, SPIKE2_LCD_HEIGHT)
+    scale = min(cw / SPIKE2_LCD_WIDTH, ch / SPIKE2_LCD_HEIGHT)
+    rw = max(1, min(cw, int(round(SPIKE2_LCD_WIDTH * scale))))
+    rh = max(1, min(ch, int(round(SPIKE2_LCD_HEIGHT * scale))))
+    ox = (cw - rw) // 2
+    oy = (ch - rh) // 2
+    return (ox, oy, rw, rh)
+
+
+def centered_offset(panel):
+    """(x, y) offset that centers the fitted LCD inside the canvas."""
+    ox, oy, _rw, _rh = fitted_rect(panel)
+    return (ox, oy)
 
 
 def scoreview_block(panel=None):
     """The canonical ``- ScoreView`` section for ``panel`` (or None)."""
     cw, ch = _canvas_for(panel)
-    ox, oy = centered_offset(panel)
+    ox, oy, rw, rh = fitted_rect(panel)
     return (
         "- ScoreView\n"
         f"\tWidth: {cw}\n"
@@ -78,7 +87,7 @@ def scoreview_block(panel=None):
         "\n"
         "\tVisuals:\n"
         "\t\t- Screen:\n"
-        f"\t\t\tRect: [{ox},{oy},{SPIKE2_LCD_WIDTH},{SPIKE2_LCD_HEIGHT}]\n"
+        f"\t\t\tRect: [{ox},{oy},{rw},{rh}]\n"
         "\t\t\tStyle: LCD\n"
         f"\t\t\tSize: [{SPIKE2_LCD_WIDTH}, {SPIKE2_LCD_HEIGHT}]\n"
         f"\t\t\tSrc: {VPMU_DISPLAY_SRC}\n"
@@ -273,13 +282,10 @@ def inspect_nix_text(text: str, panel=None) -> dict:
     ``panel`` is the DMD panel's ``(width, height)`` when known (see
     ``vpmu_setup.scoreview_panel_size``); the layout is then also
     checked against it: the section canvas must be the panel size and
-    the Screen's ``Rect`` must center the LCD inside it. Without a
-    panel, the historical content-sized canvas with the Rect at
-    ``[0, 0]`` is what's expected. A Rect that starts outside the
-    canvas is ``rect_out_of_bounds``; the right and bottom edges are
-    bounded when the panel is at least as wide/tall as the LCD (a
-    smaller panel is the designed ``Fit: Contain`` case — the offset
-    check governs there).
+    the Screen's ``Rect`` must match the aspect-fitted, centered box
+    inside it. Without a panel, the native 1360x768 canvas with Rect
+    ``[0, 0, 1360, 768]`` is expected. A Rect extending outside the
+    canvas is ``rect_out_of_bounds``.
 
     Returns ``{"valid": bool, "reason": str, "has_scoreview": bool,
     "has_vpmu_screen": bool, "size": (w, h) | None,
@@ -334,17 +340,13 @@ def inspect_nix_text(text: str, panel=None) -> dict:
     if rect_val is None:
         return {**base, "reason": "bad_rect"}
     base["rect"] = rect_val
+    exp_x, exp_y, exp_w, exp_h = fitted_rect(panel)
     rx, ry, rw, rh = rect_val
-    if (rw, rh) != (SPIKE2_LCD_WIDTH, SPIKE2_LCD_HEIGHT):
+    if (rw, rh) != (exp_w, exp_h):
         return {**base, "reason": "rect_wrong_size"}
-    if (
-        rx < 0
-        or ry < 0
-        or (canvas_w >= SPIKE2_LCD_WIDTH and rx + rw > canvas_w)
-        or (canvas_h >= SPIKE2_LCD_HEIGHT and ry + rh > canvas_h)
-    ):
+    if rx < 0 or ry < 0 or rx + rw > canvas_w or ry + rh > canvas_h:
         return {**base, "reason": "rect_out_of_bounds"}
-    if (rx, ry) != centered_offset(panel):
+    if (rx, ry) != (exp_x, exp_y):
         return {**base, "reason": "rect_not_centered"}
     return {**base, "valid": True}
 
@@ -397,10 +399,10 @@ def _detect_indent_unit(lines: list[str], sec_start: int, sec_end: int) -> str:
 def _screen_block_lines(
     item_indent: str, prop_indent: str, newline: str, panel=None
 ) -> list[str]:
-    ox, oy = centered_offset(panel)
+    ox, oy, rw, rh = fitted_rect(panel)
     return [
         f"{item_indent}- Screen:{newline}",
-        f"{prop_indent}Rect: [{ox},{oy},{SPIKE2_LCD_WIDTH},{SPIKE2_LCD_HEIGHT}]{newline}",
+        f"{prop_indent}Rect: [{ox},{oy},{rw},{rh}]{newline}",
         f"{prop_indent}Style: LCD{newline}",
         f"{prop_indent}Size: [{SPIKE2_LCD_WIDTH}, {SPIKE2_LCD_HEIGHT}]{newline}",
         f"{prop_indent}Src: {VPMU_DISPLAY_SRC}{newline}",
@@ -471,11 +473,8 @@ def merge_spike2_nix_text(text: str, panel=None) -> str:
         src_entry = scr["props"].get("src")
         if src_entry and src_entry[1].lower() == VPMU_DISPLAY_SRC.lower():
             prop_indent = scr["prop_indent"] or (scr["indent"] + unit)
-            ox, oy = centered_offset(panel)
-            rect_line = (
-                f"{prop_indent}Rect: [{ox},{oy},"
-                f"{SPIKE2_LCD_WIDTH},{SPIKE2_LCD_HEIGHT}]{newline}"
-            )
+            ox, oy, rw, rh = fitted_rect(panel)
+            rect_line = f"{prop_indent}Rect: [{ox},{oy},{rw},{rh}]{newline}"
             rect_entry = scr["props"].get("rect")
             if rect_entry is not None:
                 lines[rect_entry[0]] = rect_line

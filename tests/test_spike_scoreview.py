@@ -11,6 +11,8 @@
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from backend.services import spike_service, vpmu_setup
 from backend.services.spike import nix_layout
 
@@ -187,12 +189,16 @@ LEGACY_NIX = (
 )
 
 
-def test_centered_offset_math():
-    assert nix_layout.centered_offset(None) == (0, 0)
-    assert nix_layout.centered_offset((1920, 720)) == (280, 0)
-    assert nix_layout.centered_offset((1920, 1080)) == (280, 156)
-    # Panel smaller than the LCD never goes negative.
-    assert nix_layout.centered_offset((1280, 720)) == (0, 0)
+def test_fitted_rect_and_centered_offset_math():
+    assert nix_layout.fitted_rect(None) == (0, 0, 1360, 768)
+    assert nix_layout.fitted_rect((1920, 720)) == (322, 0, 1275, 720)
+    assert nix_layout.fitted_rect((1920, 1080)) == (4, 0, 1912, 1080)
+    assert nix_layout.fitted_rect((1280, 720)) == (2, 0, 1275, 720)
+    assert nix_layout.fitted_rect((1280, 400)) == (286, 0, 708, 400)
+    assert nix_layout.fitted_rect((1280, 1024)) == (0, 150, 1280, 723)
+    assert nix_layout.fitted_rect((3840, 2160)) == (7, 0, 3825, 2160)
+    assert nix_layout.centered_offset((1920, 720)) == (322, 0)
+    assert nix_layout.centered_offset((1280, 1024)) == (0, 150)
 
 
 def test_ensure_with_panel_creates_centered_layout(tmp_path):
@@ -206,34 +212,47 @@ def test_ensure_with_panel_creates_centered_layout(tmp_path):
     text = nix.read_text(encoding="utf-8")
     assert "\tWidth: 1920\n" in text
     assert "\tHeight: 720\n" in text
-    assert "Rect: [280,0,1360,768]" in text
+    assert "Rect: [322,0,1275,720]" in text
     assert "Size: [1360, 768]" in text
 
     info = nix_layout.inspect_nix(nix, panel=PANEL)
     assert info["valid"] is True
-    assert info["rect"] == (280, 0, 1360, 768)
+    assert info["rect"] == (322, 0, 1275, 720)
     assert info["canvas"] == (1920, 720)
 
     res2 = nix_layout.ensure_spike2_nix(vpx, panel=PANEL)
     assert res2["changed"] is False and res2["action"] == "ok"
 
 
-def test_ensure_with_narrow_panel_is_valid_and_idempotent(tmp_path):
-    """A DMD panel narrower than 1360 (e.g. 1280x720) must validate cleanly
-    and stay idempotent (Fit: Contain scales the 1360x768 Screen down)."""
+@pytest.mark.parametrize(
+    "panel,expected_rect",
+    [
+        ((1920, 720), (322, 0, 1275, 720)),
+        ((1920, 1080), (4, 0, 1912, 1080)),
+        ((1280, 720), (2, 0, 1275, 720)),
+        ((1280, 400), (286, 0, 708, 400)),
+        ((1280, 1024), (0, 150, 1280, 723)),
+        ((3840, 2160), (7, 0, 3825, 2160)),
+    ],
+)
+def test_ensure_scales_and_centers_across_dmd_sizes(tmp_path, panel, expected_rect):
     vpx = tmp_path / "Godzilla.vpx"
     vpx.write_bytes(b"vpx")
-    narrow = (1280, 720)
 
-    res = nix_layout.ensure_spike2_nix(vpx, panel=narrow)
+    res = nix_layout.ensure_spike2_nix(vpx, panel=panel)
     assert res["ok"] is True and res["action"] == "created"
 
-    info = nix_layout.inspect_nix(vpx.with_suffix(".nix"), panel=narrow)
+    info = nix_layout.inspect_nix(vpx.with_suffix(".nix"), panel=panel)
     assert info["valid"] is True
-    assert info["canvas"] == (1280, 720)
-    assert info["rect"] == (0, 0, 1360, 768)
+    assert info["canvas"] == panel
+    assert info["rect"] == expected_rect
+    assert info["size"] == (1360, 768)
+    # Rect must stay strictly inside the panel canvas.
+    rx, ry, rw, rh = info["rect"]
+    assert rx >= 0 and ry >= 0
+    assert rx + rw <= panel[0] and ry + rh <= panel[1]
 
-    res2 = nix_layout.ensure_spike2_nix(vpx, panel=narrow)
+    res2 = nix_layout.ensure_spike2_nix(vpx, panel=panel)
     assert res2["changed"] is False and res2["action"] == "ok"
 
 
@@ -256,7 +275,7 @@ def test_legacy_layout_is_repaired_for_the_panel(tmp_path):
 
     updated = nix.read_text(encoding="utf-8")
     assert nix_layout.inspect_nix_text(updated, panel=PANEL)["valid"] is True
-    assert "Rect: [280,0,1360,768]" in updated
+    assert "Rect: [322,0,1275,720]" in updated
     # The pack's own header comment survives the repair.
     assert "# godzilla_le LCD, drawn by VPMU" in updated
 
@@ -277,20 +296,26 @@ def test_rect_off_center_and_out_of_bounds_are_flagged():
         )
 
     panel = (1920, 1080)
+    wrong_size = nix_layout.inspect_nix_text(
+        nix_with_rect((280, 156, 1360, 768)), panel=panel
+    )
+    assert wrong_size["valid"] is False
+    assert wrong_size["reason"] == "rect_wrong_size"
+
     off_center = nix_layout.inspect_nix_text(
-        nix_with_rect((0, 0, 1360, 768)), panel=panel
+        nix_with_rect((0, 0, 1912, 1080)), panel=panel
     )
     assert off_center["valid"] is False
     assert off_center["reason"] == "rect_not_centered"
 
     out = nix_layout.inspect_nix_text(
-        nix_with_rect((1000, 156, 1360, 768)), panel=panel
+        nix_with_rect((20, 0, 1912, 1080)), panel=panel
     )
     assert out["valid"] is False
     assert out["reason"] == "rect_out_of_bounds"
 
     centered = nix_layout.inspect_nix_text(
-        nix_with_rect((280, 156, 1360, 768)), panel=panel
+        nix_with_rect((4, 0, 1912, 1080)), panel=panel
     )
     assert centered["valid"] is True
 
