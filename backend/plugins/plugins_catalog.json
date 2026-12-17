@@ -1,5 +1,5 @@
 {
-  "catalog_version": "2026-12-16",
+  "catalog_version": "2026-12-17",
   "plugins": [
     {
       "id": "vbs-manager",
@@ -39,9 +39,9 @@
     },
     {
       "id": "pac2vni",
-      "name": "Pac2VNI Converter",
-      "description": "Convert Pin2DMD .pac colorizations in your table folders into the pin2dmd.pal + pin2dmd.vni pairs VPX can load.",
-      "version": "1.0.0",
+      "name": "DMD Colorization Converter",
+      "description": "Convert DMD color files in your table folders \u2014 Pin2DMD .pac and Serum .cRZ \u2014 into the formats VPX 10.9 loads.",
+      "version": "1.1.0",
       "min_manager_version": "80",
       "platforms": null,
       "order": 50

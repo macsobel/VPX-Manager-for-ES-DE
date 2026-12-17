@@ -241,6 +241,75 @@ def _convert_row(row: dict, key: str) -> dict:
     return result
 
 
+def convert_pac_file(pac_path, key: str, dest_dir, stem: str) -> dict:
+    """Convert one loose .pac file into ``dest_dir`` as ``<stem>.pal`` +
+    ``<stem>.vni`` (or ``<stem>.fsq``).
+
+    Used by the DMD Colorization Converter's drop path, where the
+    output pair is named after the target table's ROM (VPX's VNI
+    plugin looks for the ROM-named pair first). Existing files are
+    never overwritten — the caller backs them up first if it wants
+    replacement. Returns a result dict like the scan-row converter's.
+    """
+    result = {"success": False, "error": "", "outputs": []}
+    pac_path = Path(pac_path)
+    dest_dir = Path(dest_dir)
+    if not is_valid_key(key):
+        result["error"] = "No valid PAC key saved. Enter the 32-character key first."
+        return result
+    if not pac_path.is_file():
+        result["error"] = "Source .pac file no longer exists."
+        return result
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="pac2vni-drop-") as tmp:
+            out_dir = Path(tmp) / "out"
+            out_dir.mkdir()
+            ok, error = _run_converter(pac_path, key.strip(), out_dir)
+            if not ok:
+                result["error"] = error
+                return result
+
+            pal_src = out_dir / "pin2dmd.pal"
+            anim_src = out_dir / "pin2dmd.vni"
+            if not anim_src.exists():
+                fsq_src = out_dir / "pin2dmd.fsq"
+                if fsq_src.exists():
+                    anim_src = fsq_src
+            if (
+                not pal_src.exists()
+                or pal_src.stat().st_size == 0
+                or not anim_src.exists()
+                or anim_src.stat().st_size == 0
+            ):
+                result["error"] = "Converter did not produce a complete pin2dmd pair."
+                return result
+
+            planned = [
+                (pal_src, dest_dir / f"{stem}.pal"),
+                (anim_src, dest_dir / f"{stem}{anim_src.suffix}"),
+            ]
+            for _src, dest in planned:
+                if dest.exists():
+                    result["error"] = f"{dest.name} already exists; not overwritten."
+                    return result
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            sizes = {}
+            for src, dest in planned:
+                shutil.move(str(src), str(dest))
+                sizes[dest.suffix.lstrip(".")] = dest.stat().st_size
+                result["outputs"].append(dest.name)
+
+            result["success"] = True
+            result["pal_size"] = sizes.get("pal", 0)
+            result["vni_size"] = sizes.get("vni", sizes.get("fsq", 0))
+            if "fsq" in sizes:
+                result["fsq"] = True
+    except Exception as e:
+        result["error"] = str(e)
+    return result
+
+
 def convert_rows(tables_dir, key: str, ids: list) -> list:
     """Convert the scan rows whose ids are in ``ids``.
 
