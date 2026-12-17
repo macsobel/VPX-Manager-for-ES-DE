@@ -26,6 +26,7 @@ EXPECTED_ORDER = [
     "backglass-companion",
     "stern-spike-2",
     "headtracking",
+    "vpx-standalone",
     "pinone-sdl",
 ]
 
@@ -183,7 +184,7 @@ def test_list_plugins_reflects_removals(tmp_path):
 def test_bundled_catalog_matches_bundled_manifests():
     info = catalog.current_catalog()
     assert info["source"] == "bundled"
-    assert info["catalog_version"] == "2026-12-16"
+    assert info["catalog_version"] == "2026-12-17"
     manifests, errors = registry.discover_bundled()
     assert errors == []
     catalog_entries = {p["id"]: p for p in info["catalog"]["plugins"]}
@@ -296,7 +297,7 @@ def test_catalog_check_disabled_by_env(tmp_path, monkeypatch):
 def test_catalog_only_plugin_is_listed_but_not_addable(tmp_path, support_dir):
     future = _manifest("future-tool", order=5)
     data = _catalog_bytes(
-        "2026-12-16",
+        "2026-12-17",
         [future],
     )
     (tmp_path / catalog.DOWNLOADED_FILENAME).write_bytes(data)
@@ -370,7 +371,7 @@ def test_api_unknown_plugin_404(support_dir):
 
 def test_api_cannot_add_catalog_only_plugin(support_dir, tmp_path):
     future = _manifest("future-tool", order=5)
-    data = _catalog_bytes("2026-12-16", [future])
+    data = _catalog_bytes("2026-12-17", [future])
     (tmp_path / catalog.DOWNLOADED_FILENAME).write_bytes(data)
     client = _test_client()
     resp = client.post("/api/plugins/future-tool/add")
