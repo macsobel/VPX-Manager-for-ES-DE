@@ -32,9 +32,10 @@ def get_vpx_standalone_status():
 
 @router.post("/remove")
 def remove_vpx_standalone():
-    """Remove the VPX Standalone build VPX Manager installed, its
-    backups, and its setup records. VPX user folders, tables,
-    ROMs, and Settings are never touched."""
+    """Remove the VPX Standalone build at the managed location
+    (including one the manager adopted rather than installed),
+    its backups, and its setup records. VPX user folders,
+    tables, ROMs, and Settings are never touched."""
     return vpx_standalone_setup.remove_install()
 
 

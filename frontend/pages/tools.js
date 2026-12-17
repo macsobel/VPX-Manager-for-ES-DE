@@ -1807,7 +1807,7 @@ const ToolsPage = {
                     line += ` Commit ${esc(String(info.installed_head_sha).slice(0, 7))}${info.installed_run_date ? `, ${esc(new Date(info.installed_run_date).toLocaleDateString())}` : ''}.`;
                 }
                 if (!info.managed) {
-                    line += ` <span style="color: var(--text-tertiary);">This copy was not installed by VPX Manager, so its exact build isn't known and it can't be removed here.</span>`;
+                    line += ` <span style="color: var(--text-tertiary);">This copy was not installed by VPX Manager; its version is read from the app itself, and it can be updated or removed here.</span>`;
                 }
                 installedEl.innerHTML = `
                     <div>${line}</div>
@@ -1943,7 +1943,7 @@ const ToolsPage = {
         }
         const removeBtn = document.getElementById('btn-vpxsa-remove');
         const removeFooter = document.getElementById('vpxsa-panel-footer');
-        const showRemove = !!info.remnants && (info.managed || !info.install_exists);
+        const showRemove = !!info.remnants;
         if (removeBtn) {
             removeBtn.style.display = showRemove ? '' : 'none';
             removeBtn.disabled = !!this._vpxsaPoll;

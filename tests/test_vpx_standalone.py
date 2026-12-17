@@ -182,6 +182,29 @@ def zip_of(name, data):
     return buf.getvalue()
 
 
+def banner_bytes(build, sha, platform_word="linux"):
+    """Synthetic executable bytes carrying the real banner shape
+    (verified in the Beta 2 binaries, Dec 17, 2026):
+    ``v10.9.0 Beta (Rev. 7328 (01908a0fb), linux BGFX 64bits)``.
+    """
+    banner = (
+        f"v10.9.0 Beta (Rev. {build} ({sha}), "
+        f"{platform_word} BGFX 64bits)"
+    ).encode()
+    return b"\x00" * 64 + banner + b"\x00" * 64
+
+
+def adopt_linux_install(overrides, build, sha):
+    """Place an unmanaged VPX tree (banner-carrying binary) at
+    the managed Linux location, with no install record."""
+    root = Path(overrides["install_root"])
+    root.mkdir(parents=True, exist_ok=True)
+    binary = root / "VPinballX_BGFX"
+    binary.write_bytes(banner_bytes(build, sha))
+    binary.chmod(0o755)
+    return binary
+
+
 class FakeGitHub:
     """An opener serving canned API + download responses."""
 
@@ -260,19 +283,23 @@ def test_floor_excludes_108_releases(tmp_path):
         make_release(STABLE108_TAG, payload, prerelease=False),
         make_release(BETA2_TAG, payload, prerelease=True),
     ])
-    stable, beta = update._fetch_releases(
+    stable, beta, builds = update._fetch_releases(
         opener=opener, **linux_overrides(tmp_path)
     )
     assert stable is None  # 10.8 is never offered
     assert beta["tag"] == BETA2_TAG
+    # The build map knows every release at/above the floor —
+    # it is how an adopted install's probed build is recognized.
+    assert builds[7328]["tag"] == BETA2_TAG
+    assert 2051 not in builds and "2051" not in builds
 
     opener = FakeGitHub(releases=[
         make_release(STABLE108_TAG, payload, prerelease=False),
     ])
-    stable, beta = update._fetch_releases(
+    stable, beta, builds = update._fetch_releases(
         opener=opener, **linux_overrides(tmp_path)
     )
-    assert stable is None and beta is None
+    assert stable is None and beta is None and builds == {}
 
 
 def test_user_on_108_sees_update_to_109_beta(tmp_path):
@@ -601,7 +628,10 @@ def test_remove_keeps_user_data(tmp_path):
     assert setup._read_state(overrides["support_dir"]) == {}
 
 
-def test_remove_refuses_unmanaged_install(tmp_path):
+def test_remove_adopts_unmanaged_install(tmp_path):
+    # Aaron, Dec 17, 2026: the tool removes builds it did not
+    # install, too — an unmanaged copy at the managed location is
+    # adopted, not refused.
     overrides = linux_overrides(tmp_path)
     root = Path(overrides["install_root"])
     root.mkdir(parents=True)
@@ -609,6 +639,186 @@ def test_remove_refuses_unmanaged_install(tmp_path):
     binary.write_bytes(b"theirs")
     binary.chmod(0o755)
     result = setup.remove_install(**overrides)
-    assert not result["success"]
-    assert "not installed by VPX Manager" in result["error"]
-    assert binary.read_bytes() == b"theirs"
+    assert result["success"], result
+    assert not root.exists()
+
+
+# ── Binary probe + adopted installs ─────────────────────────────────
+
+
+def test_probe_parses_banner_linux_layout(tmp_path):
+    binary = tmp_path / "VPinballX_BGFX"
+    binary.write_bytes(banner_bytes(7328, "01908a0fb"))
+    probed = setup.probe_binary_version(binary)
+    assert probed["version"] == "10.9.0"
+    assert probed["parts"] == (10, 9, 0)
+    assert probed["build"] == 7328
+    assert probed["sha"] == "01908a0fb"
+    # No banner -> None (never a guess).
+    binary.write_bytes(b"just some binary bytes")
+    assert setup.probe_binary_version(binary) is None
+    assert setup.probe_binary_version(tmp_path / "missing") is None
+
+
+def test_probe_finds_banner_straddling_chunks(tmp_path, monkeypatch):
+    monkeypatch.setattr(setup, "_PROBE_OVERLAP", 16)
+    banner = (
+        b"v10.9.0 Beta (Rev. 7328 (01908a0fb), linux BGFX 64bits)"
+    )
+    data = b"\x00" * 60 + banner + b"\x00" * 200
+    binary = tmp_path / "VPinballX_BGFX"
+    binary.write_bytes(data)
+    probed = setup.probe_binary_version(binary, _chunk_size=64)
+    assert probed is not None and probed["build"] == 7328
+
+
+def _make_app(apps_dir, binary_data):
+    """A synthetic VPinballX_BGFX.app with the real plist shape
+    (both version keys are just "10.9.0" — no build number)."""
+    app = Path(apps_dir) / "VPinballX_BGFX.app"
+    (app / "Contents" / "MacOS").mkdir(parents=True)
+    with open(app / "Contents" / "Info.plist", "wb") as fh:
+        plistlib.dump(
+            {
+                "CFBundleShortVersionString": "10.9.0",
+                "CFBundleVersion": "10.9.0",
+                "CFBundleExecutable": "VPinballX_BGFX",
+            },
+            fh,
+        )
+    exe = app / "Contents" / "MacOS" / "VPinballX_BGFX"
+    exe.write_bytes(binary_data)
+    exe.chmod(0o755)
+    return app
+
+
+def test_probe_macos_bundle_layout(tmp_path):
+    overrides = macos_overrides(tmp_path)
+    _make_app(
+        overrides["apps_dir"],
+        banner_bytes(7328, "01908a0fb", platform_word="macos"),
+    )
+    detected = setup.detect_install(**overrides)
+    assert detected["exists"] and detected["managed"] is False
+    assert detected["probed"]["build"] == 7328
+    # The version identity comes from the binary, not the plist
+    # (the plist only ever says "10.9.0").
+    assert detected["plist_version"] == "10.9.0"
+    assert detected["version"] == "10.9.0 (build 7328)"
+
+
+def test_plist_only_bundle_falls_back_gracefully(tmp_path):
+    overrides = macos_overrides(tmp_path)
+    _make_app(overrides["apps_dir"], b"a binary with no banner")
+    detected = setup.detect_install(**overrides)
+    assert detected["exists"] and detected["probed"] is None
+    # No banner and no record: the plist's coarse version is the
+    # graceful fallback, with no build claimed.
+    assert detected["version"] == "10.9.0"
+    assert detected["version_key"] == ((10, 9, 0), 0)
+
+
+def test_adopted_release_build_maps_to_release_track(tmp_path):
+    overrides = linux_overrides(tmp_path)
+    adopt_linux_install(overrides, 7328, "01908a0fb")
+    detected = setup.detect_install(**overrides)
+    assert detected["exists"] and detected["managed"] is False
+    assert detected["record"] is None
+    assert detected["version"] == "10.9.0 (build 7328)"
+
+    payload = make_linux_tarball(tmp_path, "beta2")
+    nightly_inner = make_linux_tarball(tmp_path, "nightly", stanza="n1")
+    opener = FakeGitHub(
+        releases=[
+            make_release(BETA2_TAG, payload, prerelease=True),
+            make_release(BETA1_TAG, payload, prerelease=True),
+        ],
+        runs=make_runs(None),
+        artifacts=make_artifacts(nightly_inner),
+    )
+    info = update.update_status(opener=opener, force=True, **overrides)
+    # Build 7328 is Beta 2: release track, that tag, up to date —
+    # and the newer nightly is a switch offer, not a nag.
+    assert info["track"] == "release"
+    assert info["installed_tag"] == BETA2_TAG
+    assert info["installed_build"] == 7328
+    assert info["installed_display"] == "10.9.0 (build 7328)"
+    assert info["release"]["relation"] == "up_to_date"
+    assert info["nightly"]["relation"] == "available"
+    assert info["state"] == "up_to_date"
+    assert info["remnants"] is True
+
+
+def test_adopted_beta1_maps_to_its_own_tag(tmp_path):
+    overrides = linux_overrides(tmp_path)
+    adopt_linux_install(overrides, 7267, "6a54969e2")
+    payload = make_linux_tarball(tmp_path, "beta2")
+    opener = FakeGitHub(
+        releases=[
+            make_release(BETA2_TAG, payload, prerelease=True),
+            make_release(BETA1_TAG, payload, prerelease=True),
+        ],
+        runs=make_runs(None),
+        artifacts={"artifacts": []},
+    )
+    info = update.update_status(opener=opener, force=True, **overrides)
+    # 7267 is Beta 1 (not the headline release): still the
+    # release track, with Beta 2 offered as its update.
+    assert info["track"] == "release"
+    assert info["installed_tag"] == BETA1_TAG
+    assert info["release"]["relation"] == "update_available"
+    assert info["state"] == "update_available"
+
+
+def test_adopted_unknown_build_is_nightly_track(tmp_path):
+    overrides = linux_overrides(tmp_path)
+    # Build 7300 was never tagged as a release: it is a nightly.
+    adopt_linux_install(overrides, 7300, "aaaaaaa1")
+    payload = make_linux_tarball(tmp_path, "beta2")
+    nightly_inner = make_linux_tarball(tmp_path, "nightly", stanza="n1")
+    opener = FakeGitHub(
+        releases=[make_release(BETA2_TAG, payload, prerelease=True)],
+        runs=make_runs(None),
+        artifacts=make_artifacts(nightly_inner),
+    )
+    info = update.update_status(opener=opener, force=True, **overrides)
+    assert info["track"] == "nightly"
+    assert info["installed_build"] == 7300
+    # Latest nightly is build 7363 > 7300: a real update, judged
+    # purely by probed build vs latest run build.
+    assert info["nightly"]["relation"] == "update_available"
+    assert info["release"]["relation"] == "available"
+    assert info["state"] == "update_available"
+
+
+def test_adopted_update_creates_backup_with_probed_meta(tmp_path):
+    overrides = linux_overrides(tmp_path)
+    adopt_linux_install(overrides, 7267, "6a54969e2")
+    rel2, dl2 = beta_downloads(tmp_path, BETA2_TAG, "beta2", "b2")
+    rel1 = make_release(
+        BETA1_TAG,
+        make_linux_tarball(tmp_path, "beta1", stanza="b1"),
+        prerelease=True,
+    )
+    opener = FakeGitHub(releases=[rel2, rel1], downloads=dl2)
+    result = update.perform_install(
+        track="release", opener=opener, **overrides
+    )
+    assert result["success"], result
+    assert result["from_version"] == "10.9.0 (build 7267)"
+    assert result["backup"]
+    # The backup of the adopted install was filed under metadata
+    # synthesized from its probed banner.
+    backup = setup.latest_backup(overrides["support_dir"])
+    assert backup["meta"]["version"] == "10.9.0"
+    assert backup["meta"]["build"] == 7267
+    assert backup["meta"]["source"] == "adopted"
+    backed_up = backup["path"] / "install" / "VPinballX_BGFX"
+    assert b"Rev. 7267" in backed_up.read_bytes()
+    # And the replacement is a normal managed install now.
+    binary = Path(overrides["install_root"]) / "VPinballX_BGFX"
+    assert binary.read_bytes() == b"beta2"
+    record = setup._read_state(overrides["support_dir"])
+    assert record["track"] == "release" and record["build"] == 7328
+    detected = setup.detect_install(**overrides)
+    assert detected["managed"] is True

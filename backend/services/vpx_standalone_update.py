@@ -333,6 +333,38 @@ def active_track(record, detected_exists):
     )
 
 
+def _track_for(detected, release_summaries=(), release_builds=None):
+    """Resolve the active track for a detected install.
+
+    The install record wins when it names a track. Otherwise the
+    probed binary build decides (adopted installs have no
+    record): a build matching a known release is a release-track
+    install (7267 is Beta 1, 7328 is Beta 2), and any other
+    known build is a nightly — release builds are exactly the
+    ones that got tagged. ``release_summaries`` are the headline
+    stable/beta summaries; ``release_builds`` is the full
+    build -> {"tag", "channel"} map of every fetched release at
+    or above the floor. Returns ``(track, matched_or_None)``
+    where matched carries at least the release ``tag``.
+    """
+    track = active_track(detected.get("record"), detected.get("exists"))
+    if track:
+        return track, None
+    probed = detected.get("probed")
+    if not detected.get("exists") or not probed or not probed.get("build"):
+        return None, None
+    for summary in release_summaries:
+        if summary and summary.get("build") == probed["build"]:
+            return "release", summary
+    builds = release_builds or {}
+    # Keys are ints fresh from the fetch, strings after a JSON
+    # round-trip through the cached check state.
+    known = builds.get(probed["build"]) or builds.get(str(probed["build"]))
+    if known:
+        return "release", known
+    return "nightly", None
+
+
 # ── Fetching ────────────────────────────────────────────────────────
 
 
@@ -491,11 +523,14 @@ def _release_summary(release, overrides):
 
 
 def _fetch_releases(opener=None, **overrides):
-    """(stable, beta) release summaries at or above the 10.9 floor.
+    """(stable, beta, build_map) for the releases at/above the floor.
 
-    Either may be None. Releases below the floor are never
-    offered (the floor is on the *version*, so a future 10.9+
-    stable and any 10.9+ beta both qualify).
+    Either summary may be None. ``build_map`` maps every fetched
+    release's build number to ``{"tag", "channel"}`` — it is how
+    an adopted install's probed build is recognized as a release
+    (7267 = Beta 1, 7328 = Beta 2). Releases below the floor are
+    never offered (the floor is on the *version*, so a future
+    10.9+ stable and any 10.9+ beta both qualify).
     """
     raw = _fetch(RELEASES_API_URL, MAX_API_BYTES, opener=opener)
     releases = json.loads(raw.decode("utf-8"))
@@ -503,6 +538,7 @@ def _fetch_releases(opener=None, **overrides):
         raise ValueError("releases response is not a list")
     floor_key = (setup.MIN_RELEASE_VERSION, 0)
     stable = beta = None
+    build_map = {}
     for release in releases:
         if not isinstance(release, dict) or release.get("draft"):
             continue
@@ -510,14 +546,17 @@ def _fetch_releases(opener=None, **overrides):
         if parsed is None or setup.version_key(parsed) < floor_key:
             continue
         summary = _release_summary(release, overrides)
+        if parsed["build"] is not None:
+            build_map[parsed["build"]] = {
+                "tag": summary["tag"],
+                "channel": summary["channel"],
+            }
         if release.get("prerelease"):
             if beta is None:
                 beta = summary
         elif stable is None:
             stable = summary
-        if stable is not None and beta is not None:
-            break
-    return stable, beta
+    return stable, beta, build_map
 
 
 def _run_summary(run, artifacts, overrides):
@@ -622,6 +661,7 @@ def check_latest(support_dir=None, now=None, opener=None, force=False,
             "stable": cached.get("stable"),
             "beta": cached.get("beta"),
             "nightly": cached.get("nightly"),
+            "release_builds": cached.get("release_builds") or {},
             "checked": False,
             "error": None,
             "last_check": last_check,
@@ -634,22 +674,33 @@ def check_latest(support_dir=None, now=None, opener=None, force=False,
         "stable": (cached or {}).get("stable"),
         "beta": (cached or {}).get("beta"),
         "nightly": (cached or {}).get("nightly"),
+        "release_builds": (cached or {}).get("release_builds") or {},
         "checked": True,
         "error": None,
         "last_check": now,
     }
     try:
-        stable, beta = _fetch_releases(opener=opener, **overrides)
+        stable, beta, build_map = _fetch_releases(
+            opener=opener, **overrides
+        )
         nightly = _fetch_actions_latest(opener=opener, **overrides)
     except Exception as e:
         logger.warning(f"vpx standalone update check failed: {e}")
         result["error"] = str(e)
         return result
-    result.update({"stable": stable, "beta": beta, "nightly": nightly})
+    result.update(
+        {
+            "stable": stable,
+            "beta": beta,
+            "nightly": nightly,
+            "release_builds": build_map,
+        }
+    )
     state["check"] = {
         "stable": stable,
         "beta": beta,
         "nightly": nightly,
+        "release_builds": build_map,
     }
     state["last_check"] = now
     _record_state(support, state)
@@ -677,6 +728,8 @@ def update_status(now=None, opener=None, force=False, **overrides):
         "track": None,
         "installed_version": None,
         "installed_display": None,
+        "installed_build": None,
+        "installed_sha": None,
         "installed_source": None,
         "installed_channel": None,
         "installed_tag": None,
@@ -710,13 +763,23 @@ def update_status(now=None, opener=None, force=False, **overrides):
         info["plist_version"] = detected["plist_version"]
         info["binary_name"] = detected["binary_name"]
         record = detected["record"] or {}
-        track = active_track(record, detected["exists"])
+        track, _matched = _track_for(detected)
         info["track"] = track
         if detected["exists"]:
+            # The version comes from the software itself (the
+            # binary probe inside detect_install); the record is
+            # only the fallback detect already applied.
+            probed = detected.get("probed") or {}
             info["installed_version"] = (
-                record.get("version") or detected["version"]
+                probed.get("version")
+                or record.get("version")
+                or detected["version"]
             )
             info["installed_display"] = detected["version"]
+            info["installed_build"] = probed.get("build") or record.get(
+                "build"
+            )
+            info["installed_sha"] = probed.get("sha") or record.get("sha")
             info["installed_source"] = record.get("source")
             info["installed_channel"] = record.get("channel")
             info["installed_tag"] = record.get("tag")
@@ -752,6 +815,19 @@ def update_status(now=None, opener=None, force=False, **overrides):
                 check["last_check"], tz=timezone.utc
             ).isoformat()
         info["check_error"] = check["error"]
+        # With the release summaries in hand, an adopted install's
+        # track resolves from its probed build (a build matching a
+        # release is that release; anything else is a nightly).
+        resolved_track, matched = _track_for(
+            detected,
+            (check["stable"], check["beta"]),
+            check.get("release_builds"),
+        )
+        if resolved_track:
+            track = resolved_track
+            info["track"] = track
+        if matched and not info["installed_tag"]:
+            info["installed_tag"] = matched["tag"]
         installed_key = detected["version_key"]
 
         def _release_relation(summary):
@@ -786,8 +862,21 @@ def update_status(now=None, opener=None, force=False, **overrides):
                 nightly["relation"] = "not_installed"
             elif track != "nightly":
                 nightly["relation"] = "available"
-            elif record.get("run_id") == nightly.get("run_id"):
+            elif record.get("run_id") is not None and (
+                record.get("run_id") == nightly.get("run_id")
+            ):
                 nightly["relation"] = "up_to_date"
+            elif (
+                _summary_key(nightly) is not None
+                and installed_key is not None
+            ):
+                # No run record to compare (an adopted nightly):
+                # the probed build against the latest run's build.
+                nightly["relation"] = (
+                    "update_available"
+                    if _summary_key(nightly) > installed_key
+                    else "up_to_date"
+                )
             elif (
                 record.get("run_date")
                 and nightly.get("created_at")
@@ -1093,7 +1182,26 @@ def _perform_install(track="release", channel=None, opener=None,
         detected = setup.detect_install(**overrides)
         result["from_version"] = detected["version"]
         installed_key = detected["version_key"]
-        current_track = active_track(detected["record"], detected["exists"])
+        current_track, _matched = _track_for(detected)
+        if (
+            detected.get("probed")
+            and active_track(detected["record"], detected["exists"]) is None
+        ):
+            # Adopted install: the probe alone cannot tell a
+            # release build from a nightly build, so disambiguate
+            # against the known releases (best effort — a failed
+            # fetch leaves the probe-only answer).
+            try:
+                _stable, _beta, _builds = _fetch_releases(
+                    opener=opener, **overrides
+                )
+                resolved, _matched = _track_for(
+                    detected, (_stable, _beta), _builds
+                )
+                if resolved:
+                    current_track = resolved
+            except Exception:
+                pass
 
         if vpmu_setup.vpx_running():
             result["status"] = "deferred"
@@ -1128,10 +1236,20 @@ def _perform_install(track="release", channel=None, opener=None,
             result["to_version"] = run["display"]
             result["asset_name"] = run["artifact_name"]
             record = detected["record"] or {}
+            probed = detected.get("probed") or {}
             if (
                 current_track == "nightly"
-                and record.get("run_id") == run["run_id"]
                 and detected["exists"]
+                and (
+                    (
+                        record.get("run_id") is not None
+                        and record.get("run_id") == run["run_id"]
+                    )
+                    or (
+                        probed.get("build") is not None
+                        and probed.get("build") == run.get("build")
+                    )
+                )
             ):
                 result["status"] = "current"
                 result["error"] = "This nightly build is already installed."
@@ -1176,11 +1294,16 @@ def _perform_install(track="release", channel=None, opener=None,
                 shutil.rmtree(work, ignore_errors=True)
         else:
             # Fresh release info (the install press always re-checks).
-            stable, beta = _fetch_releases(opener=opener, **overrides)
+            stable, beta, build_map = _fetch_releases(
+                opener=opener, **overrides
+            )
             state = _read_state(support)
             cached_nightly = (state.get("check") or {}).get("nightly")
             state["check"] = {
-                "stable": stable, "beta": beta, "nightly": cached_nightly,
+                "stable": stable,
+                "beta": beta,
+                "nightly": cached_nightly,
+                "release_builds": build_map,
             }
             state["last_check"] = time.time()
             _record_state(support, state)

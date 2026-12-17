@@ -23,14 +23,23 @@ Placement, from the real artifacts (verified Dec 17, 2026):
   ``$XDG_DATA_HOME/VPXStandalone`` (default
   ``~/.local/share/VPXStandalone``).
 
-Version truth: the macOS bundle's Info.plist reports only the
-marketing version (Beta 1 and Beta 2 both say "10.9.0" — the build
-number lives only in the release tag / artifact filename), and
-the Linux tree carries no version marker at all. So, exactly like
-Head Tracking's stale plugin.cfg, the version recorded here at
-install time is authoritative; the plist is only a coarse
-cross-check and the fallback for a copy the manager did not
-install (reported with an unknown build).
+Version truth: the version comes from the installed software
+itself. Every standalone executable embeds a banner string —
+``v10.9.0 Beta (Rev. 7328 (01908a0fb), macos BGFX 64bits)`` —
+which :func:`probe_binary_version` reads out of the binary, for
+managed and adopted installs alike. The macOS bundle's
+Info.plist is *not* a version source: CFBundleShortVersionString
+and CFBundleVersion are both just "10.9.0" with no build number
+(Beta 1 and Beta 2 plists are identical; it is also all Finder
+shows), so the plist only sanity-checks that a bundle is VPX.
+The install record is the fallback when probing fails, and
+still records what the tool itself installed.
+
+Installs the manager did not make are *adopted*: a build found
+at the managed location (or the configured VPX path) is treated
+as installed, offered Update and Remove, and backed up (with
+backup metadata synthesized from the probed version) before an
+update replaces it.
 
 Removal never touches the VPX *user* folders
 (``~/Library/Application Support/VPinballX``,
@@ -86,6 +95,17 @@ _TAG_RE = re.compile(
 )
 _TAG_IN_NAME_RE = re.compile(r"(\d+(?:\.\d+)+)-(\d+)-([0-9a-fA-F]{7,})")
 _VERSION_RE = re.compile(r"^(\d+(?:\.\d+)*)")
+
+# The version banner embedded in every standalone executable,
+# e.g. "v10.9.0 Beta (Rev. 7328 (01908a0fb), macos BGFX 64bits)"
+# (verified in the real Beta 2 macOS and Linux binaries,
+# Dec 17, 2026). [^\x00] keeps the match inside one string.
+_BANNER_RE = re.compile(
+    rb"v(\d+)\.(\d+)\.(\d+)[^\x00]{0,48}?\(Rev\.\s*(\d+)\s*"
+    rb"\(([0-9a-fA-F]{7,40})\)"
+)
+_PROBE_CHUNK = 1024 * 1024
+_PROBE_OVERLAP = 512
 
 
 # ── Versions ────────────────────────────────────────────────────────
@@ -268,7 +288,13 @@ def linux_install_root(overrides=None):
 
 
 def _plist_version(app):
-    """CFBundleShortVersionString of a .app bundle, or None."""
+    """CFBundleShortVersionString of a .app bundle, or None.
+
+    A sanity check only — the plist carries no build number, so
+    it is never the installed build's identity (see the module
+    docstring); it is the last-resort coarse version when neither
+    the binary probe nor the install record knows anything.
+    """
     if not app:
         return None
     plist_path = Path(app) / "Contents" / "Info.plist"
@@ -281,6 +307,75 @@ def _plist_version(app):
         return str(short).strip() if short else None
     except Exception:
         return None
+
+
+def probe_binary_version(binary_path, _chunk_size=_PROBE_CHUNK):
+    """The version embedded in a standalone executable, or None.
+
+    Scans the binary for its version banner
+    (``v10.9.0 Beta (Rev. 7328 (01908a0fb), ...)``) and returns a
+    parse_tag-shaped dict ``{"version", "parts", "build",
+    "sha"}``. The scan reads bounded chunks with a small overlap
+    (a banner straddling a chunk boundary is still found), so
+    memory use stays flat even though the binary is ~100 MB.
+    Works for the macOS bundle executable and the Linux tree's
+    ``VPinballX_BGFX`` alike — both embed the same banner.
+    """
+    if not binary_path:
+        return None
+    path = Path(binary_path)
+    if not path.is_file():
+        return None
+    try:
+        with open(path, "rb") as fh:
+            tail = b""
+            while True:
+                chunk = fh.read(_chunk_size)
+                if not chunk:
+                    return None
+                data = tail + chunk
+                m = _BANNER_RE.search(data)
+                if m:
+                    parts = tuple(int(m.group(i)) for i in (1, 2, 3))
+                    return {
+                        "version": ".".join(str(p) for p in parts),
+                        "parts": parts,
+                        "build": int(m.group(4)),
+                        "sha": m.group(5).decode("ascii"),
+                    }
+                tail = data[-_PROBE_OVERLAP:]
+    except OSError:
+        return None
+
+
+def _bundle_executable(app):
+    """The executable inside a .app bundle, or None.
+
+    Named by the bundle's CFBundleExecutable when the plist
+    provides one; otherwise the first file in Contents/MacOS.
+    """
+    if not app:
+        return None
+    macos_dir = Path(app) / "Contents" / "MacOS"
+    plist_path = Path(app) / "Contents" / "Info.plist"
+    exe_name = None
+    try:
+        with open(plist_path, "rb") as fh:
+            exe_name = plistlib.load(fh).get("CFBundleExecutable")
+    except Exception:
+        exe_name = None
+    if exe_name:
+        candidate = macos_dir / str(exe_name)
+        if candidate.is_file():
+            return candidate
+    if macos_dir.is_dir():
+        try:
+            files = sorted(p for p in macos_dir.iterdir() if p.is_file())
+        except OSError:
+            return None
+        if files:
+            return files[0]
+    return None
 
 
 def _find_linux_binary(root):
@@ -316,10 +411,16 @@ def detect_install(**overrides):
 
     Returns a dict: ``exists``, ``path``, ``managed`` (True when
     the manager's install record names this exact location),
-    ``record`` (the install record or None), ``version``
-    (display string from the record), ``version_key``,
-    ``plist_version`` (macOS cross-check / fallback), and
-    ``binary_name`` (Linux).
+    ``record`` (the install record or None), ``probed`` (the
+    version parsed from the executable's embedded banner, or
+    None), ``version`` (display string), ``version_key``,
+    ``plist_version`` (macOS sanity check / last-resort coarse
+    fallback), and ``binary_name`` (Linux).
+
+    An install with no record is *adopted*: it is reported as
+    installed, with its version probed from the binary. The
+    version resolution order is probe, then the install record,
+    then (macOS) the plist's coarse marketing version.
     """
     os_name = vpmu_setup._norm_os(overrides.get("os_name"))
     support = _support_dir(overrides)
@@ -329,6 +430,7 @@ def detect_install(**overrides):
         "path": None,
         "managed": False,
         "record": record or None,
+        "probed": None,
         "version": None,
         "version_key": None,
         "plist_version": None,
@@ -360,6 +462,7 @@ def detect_install(**overrides):
         result["exists"] = True
         result["path"] = str(app)
         result["plist_version"] = _plist_version(app)
+        result["probed"] = probe_binary_version(_bundle_executable(app))
         if record.get("app_path") and Path(record["app_path"]) == Path(app):
             result["managed"] = True
     elif os_name == "Linux":
@@ -370,11 +473,18 @@ def detect_install(**overrides):
         result["exists"] = True
         result["path"] = str(root)
         result["binary_name"] = binary.name
+        result["probed"] = probe_binary_version(binary)
         if record.get("install_path") and Path(record["install_path"]) == root:
             result["managed"] = True
     else:
         return result
 
+    if result["probed"]:
+        # The software itself is the version source, for managed
+        # and adopted installs alike.
+        result["version"] = display_version(result["probed"])
+        result["version_key"] = version_key(result["probed"])
+        return result
     if result["managed"] and record:
         parsed = {
             "version": record.get("version"),
@@ -386,8 +496,8 @@ def detect_install(**overrides):
             result["version"] = display_version(parsed)
             result["version_key"] = version_key(parsed)
     if result["version"] is None and result["plist_version"]:
-        # A copy the manager did not install (or a lost record):
-        # the plist's coarse version is all that is known.
+        # Probing failed and no record knows the build: the
+        # plist's coarse version is all that is known.
         result["version"] = result["plist_version"]
         result["version_key"] = version_key(result["plist_version"])
     return result
@@ -671,6 +781,36 @@ def _move_tree(src, dest):
         shutil.move(str(src), str(dest))
 
 
+def _backup_record_for(support, install_path, os_name):
+    """The record a backup of ``install_path`` should be filed under.
+
+    The install record when it knows a version; for an adopted
+    install (no record, or a record without a version) the
+    metadata is synthesized from the existing build's probed
+    binary banner, so the backup — and a later rollback — knows
+    exactly what it holds.
+    """
+    record = _read_state(support)
+    if record.get("version"):
+        return record
+    if os_name == "Darwin":
+        exe = _bundle_executable(install_path)
+    else:
+        exe = _find_linux_binary(install_path)
+    probed = probe_binary_version(exe) if exe else None
+    if probed:
+        record = dict(record)
+        record.update(
+            {
+                "version": probed["version"],
+                "build": probed["build"],
+                "sha": probed["sha"],
+            }
+        )
+        record.setdefault("source", "adopted")
+    return record
+
+
 def _make_backup(support, install_path, record):
     """Move the current install into a dated backup folder.
 
@@ -772,14 +912,17 @@ def _install_artifact(artifact_path, record, **overrides):
                 )
                 return result
 
-            old_record = _read_state(support)
             backup = None
             if os_name == "Darwin":
                 apps_dir = _apps_dir(overrides)
                 apps_dir.mkdir(parents=True, exist_ok=True)
                 target = apps_dir / staged.name
                 if target.exists():
-                    backup = _make_backup(support, target, old_record)
+                    backup = _make_backup(
+                        support,
+                        target,
+                        _backup_record_for(support, target, os_name),
+                    )
                 tmp_dest = apps_dir / (staged.name + ".tmp-vpxsa")
                 if tmp_dest.exists():
                     shutil.rmtree(tmp_dest)
@@ -812,7 +955,11 @@ def _install_artifact(artifact_path, record, **overrides):
                 root = linux_install_root(overrides)
                 root.parent.mkdir(parents=True, exist_ok=True)
                 if root.exists():
-                    backup = _make_backup(support, root, old_record)
+                    backup = _make_backup(
+                        support,
+                        root,
+                        _backup_record_for(support, root, os_name),
+                    )
                 tmp_dest = root.parent / (root.name + ".tmp-vpxsa")
                 if tmp_dest.exists():
                     shutil.rmtree(tmp_dest)
@@ -888,17 +1035,17 @@ def remove_install(**overrides):
 
 
 def _remove_install(**overrides):
-    """Remove the VPX build this tool installed.
+    """Remove the VPX build at the managed location.
 
     Deletes the setup record and update state first (the remove
     stops if either cannot be deleted — a surviving record would
     misreport what is installed), then the update backups, then
-    the installed build itself. Refused while VPX is running, and
-    refused when a build sits at the managed location that VPX
-    Manager did not install (it may be the user's only VPX; the
-    tool only removes what it manages). The VPX user folders,
-    tables, ROMs, and Settings are never touched. Never raises for
-    expected failures — the result dict carries ``error``.
+    the installed build itself. Refused only while VPX is
+    running. A build the manager did not install is adopted, not
+    refused: it is removed like a managed one (Aaron, Dec 17,
+    2026). The VPX user folders, tables, ROMs, and Settings are
+    never touched. Never raises for expected failures — the
+    result dict carries ``error``.
     """
     result = {"success": False, "error": "", "removed": [], "failed": []}
     try:
@@ -923,14 +1070,6 @@ def _remove_install(**overrides):
             return result
 
         detected = detect_install(**overrides)
-        if detected["exists"] and not detected["managed"]:
-            result["error"] = (
-                "The VPX build at "
-                f"{detected['path']} was not installed by VPX "
-                "Manager, so it was left in place. This tool only "
-                "removes builds it installed."
-            )
-            return result
 
         removed = result["removed"]
         failed = result["failed"]
