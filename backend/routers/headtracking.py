@@ -26,6 +26,14 @@ def get_headtracking_readiness():
     return headtracking_setup.check_readiness(repair=True)
 
 
+@router.post("/remove")
+def remove_headtracking():
+    """Remove the Head Tracking plugin, its kept package copy, its
+    update backups, and its setup state, and disable it in
+    VPinballX.ini (the rest of the ini section is kept)."""
+    return headtracking_setup.remove_install()
+
+
 # ── Release updates ─────────────────────────────────────────────────
 # The Tools page Head Tracking card. GET /update/status is the
 # on-visit check: it compares the installed version against the

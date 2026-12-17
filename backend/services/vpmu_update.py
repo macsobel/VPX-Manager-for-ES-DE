@@ -580,6 +580,7 @@ def update_status(now=None, opener=None, force=False, **overrides):
         "check_error": None,
         "ready": False,
         "backup": None,
+        "remnants": False,
         "task": None,
     }
     try:
@@ -595,6 +596,15 @@ def update_status(now=None, opener=None, force=False, **overrides):
                 "version": backup["version"],
                 "created": backup["created"],
             }
+        readiness = installed["readiness"]
+        info["remnants"] = bool(
+            readiness.get("plugin_present")
+            or readiness.get("package_kept")
+            or readiness.get("enabled")
+            or readiness.get("ini_pending")
+            or any((readiness.get("scripts") or {}).values())
+            or backup is not None
+        )
         if _updates_disabled():
             info["state"] = "disabled"
             return info
@@ -745,6 +755,12 @@ def _refresh_kept_copy(support, plugin_dir, scripts):
 
 
 def rollback_update(**overrides):
+    """Restore the newest backup, serialized on the setup work lock."""
+    with vpmu_setup._work_lock:
+        return _rollback_update(**overrides)
+
+
+def _rollback_update(**overrides):
     """Restore the newest plugin backup. Never raises for expected
     failures — the result dict carries ``error``."""
     result = {
@@ -820,6 +836,13 @@ def rollback_update(**overrides):
 
 
 def perform_update(opener=None, progress=None, **overrides):
+    """Download/install the latest release, holding the setup work
+    lock for the whole run so a Remove cannot interleave with it."""
+    with vpmu_setup._work_lock:
+        return _perform_update(opener=opener, progress=progress, **overrides)
+
+
+def _perform_update(opener=None, progress=None, **overrides):
     """Download, verify and install the latest VPMU release.
 
     ``progress(current, total, message)`` is called at each stage
@@ -1024,14 +1047,17 @@ def start_update(**overrides):
             task_registry.start_task(
                 TASK_ID, message="Checking for the latest VPMU…"
             )
+            # Assign before start() so a concurrent reader (the
+            # Remove path) never sees a stale _run_thread.
+            _run_thread = thread
             try:
                 thread.start()
             except Exception as e:
+                _run_thread = None
                 task_registry.fail_task(
                     TASK_ID, f"VPMU update could not start: {e}"
                 )
                 raise
-            _run_thread = thread
             return True
     except Exception as e:
         logger.warning(f"vpmu update: could not start thread: {e}")
