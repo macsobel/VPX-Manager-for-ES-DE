@@ -25,6 +25,7 @@ Table folder structure:
       ├── ini/
       └── cfg/
 """
+import asyncio
 import io
 import logging
 import tempfile
@@ -33,7 +34,8 @@ from pathlib import Path
 from typing import List, Optional, Union
 
 # pyrefly: ignore [missing-import]
-from fastapi import APIRouter, BackgroundTasks, File, Form, UploadFile, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Body, File, Form, UploadFile, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from backend.core.config import config
 from backend.core.display_utils import get_effective_rotation
@@ -139,7 +141,7 @@ def _stage_bytes(content: bytes, filename: str) -> Path | None:
 
 
 async def _run_spike_pipeline_if_game_code(
-    table_dir: Path, candidate_paths, staged_paths=()
+    table_dir: Path, candidate_paths, staged_paths=(), on_detected=None
 ):
     """Run the Spike pipeline when a candidate file is Stern game code.
 
@@ -169,6 +171,8 @@ async def _run_spike_pipeline_if_game_code(
         )
         if not has_game_code:
             return None
+        if on_detected is not None:
+            on_detected()
         return await asyncio.to_thread(
             spike_service.run_spike_pipeline,
             str(table_dir),
@@ -332,6 +336,107 @@ async def parse_vpx(
             os.unlink(tmp_path)
 
 
+
+
+# ── Background-job import / scrape / update ─────────────────────────
+#
+# The import and update flows run as background jobs (see
+# backend.services.job_store) so the page can show descriptive
+# progress: the client measures the sending phases with XHR upload
+# progress, then polls GET /api/jobs/{id} through the server phases.
+
+
+def _fmt_size(num_bytes) -> str:
+    """Compact byte size for progress lines (e.g. '380 MB')."""
+    try:
+        num_bytes = float(num_bytes)
+    except (TypeError, ValueError):
+        return ""
+    if num_bytes >= 1024 * 1024 * 1024:
+        return f"{num_bytes / (1024 * 1024 * 1024):.1f} GB"
+    if num_bytes >= 1024 * 1024:
+        return f"{num_bytes / (1024 * 1024):.0f} MB"
+    if num_bytes >= 1024:
+        return f"{num_bytes / 1024:.0f} KB"
+    return f"{int(num_bytes)} B"
+
+
+class _StagedUpload:
+    """UploadFile stand-in backed by a staged temp file.
+
+    The import endpoint stages every upload to disk before returning,
+    so the worker thread can consume the files (through this shim's
+    ``filename`` / ``read()`` surface, which is all the import logic
+    uses) after the receiving request has completed.
+    """
+
+    def __init__(self, path: Path, filename: str):
+        self._path = path
+        self.filename = filename
+        self._fh = None
+
+    async def read(self, size: int = -1) -> bytes:
+        if self._fh is None:
+            self._fh = open(self._path, "rb")
+        if size is None or size < 0:
+            return self._fh.read()
+        return self._fh.read(size)
+
+    def cleanup(self) -> None:
+        try:
+            if self._fh is not None:
+                self._fh.close()
+        except OSError:
+            pass
+        self._fh = None
+        _cleanup_staged(self._path)
+
+
+async def _stage_one(upload) -> Optional[_StagedUpload]:
+    """Stage a single UploadFile to disk and wrap it in a shim."""
+    if upload is None or not getattr(upload, "filename", None):
+        return None
+    staged = await _stage_upload(upload)
+    if staged is None:
+        return None
+    return _StagedUpload(staged, upload.filename)
+
+
+async def _stage_slot(value):
+    """Stage a slot value that may be None, one upload, or a list."""
+    if value is None:
+        return None
+    if isinstance(value, list):
+        staged_items = []
+        for item in value:
+            staged_items.append(await _stage_one(item))
+        return staged_items
+    return await _stage_one(value)
+
+
+def _collect_shims(payload: dict) -> list:
+    shims = []
+    for value in payload.values():
+        if isinstance(value, _StagedUpload):
+            shims.append(value)
+        elif isinstance(value, (list, tuple)):
+            shims.extend(v for v in value if isinstance(v, _StagedUpload))
+    return shims
+
+
+def _standardize_from_vps(table_name: str, manufacturer: str, year: str, vps_id: str):
+    """Apply the authoritative VPS metadata override (same rules the
+    import worker applies) so the endpoint can compute the folder name
+    and per-table lock before the job starts."""
+    if vps_id:
+        vps_entry = vps_matcher.get_entry(vps_id)
+        if vps_entry:
+            table_name = vps_entry.get("name") or table_name
+            manufacturer = vps_entry.get("manufacturer") or manufacturer
+            year = str(vps_entry.get("year", "")) or year
+    return table_name, manufacturer, year
+
+
 @router.post("/import-table")
 async def import_table(
     background_tasks: BackgroundTasks,
@@ -358,9 +463,445 @@ async def import_table(
     auto_scrape: bool = Form(False),
 ):
     """
-    Import a new table with all associated files in one operation.
-    Creates the folder structure and routes each file to its correct location.
+    Import a new table as a background job.
+
+    The request itself is the transfer: once it arrives, every file
+    has been received. The files are staged to disk, the import runs
+    in a worker thread, and this returns 202 with a job_id the client
+    polls at GET /api/jobs/{id}. Media scraping is a separate job
+    (POST /scrape-job/{table_id}) started after companion files land.
     """
+    from backend.services.job_store import JobConflictError, job_store
+    from backend.services.table_file_service import TableFileService
+
+    std_name, std_manufacturer, std_year = _standardize_from_vps(
+        table_name, manufacturer, year, vps_id
+    )
+    tables_dir = config.expanded_tables_dir
+    folder_name = TableFileService.get_standard_name(
+        std_name, std_manufacturer, std_year
+    )
+    table_dir = tables_dir / folder_name
+
+    if table_dir.exists():
+        return {
+            "success": False,
+            "error": f"Folder already exists: {folder_name}",
+            "folder": folder_name,
+        }
+
+    # Stage every upload to disk so the worker can read them after
+    # this request returns (FastAPI closes the request's UploadFiles).
+    vpx_shim = await _stage_one(vpx_file)
+    if vpx_shim is None:
+        return {"success": False, "error": "Failed to receive the table file."}
+
+    payload = {
+        "table_name": table_name,
+        "manufacturer": manufacturer,
+        "year": year,
+        "vps_id": vps_id,
+        "table_type": table_type,
+        "vps_version": vps_version,
+        "vps_table_url": vps_table_url,
+        "ipdb_id": ipdb_id,
+        "vpx_file": vpx_shim,
+        "directb2s_file": await _stage_one(directb2s_file),
+        "rom_files": [s for s in [await _stage_one(rf) for rf in rom_files] if s],
+        "puppack_file": await _stage_slot(puppack_file),
+        "flexdmd_file": await _stage_slot(flexdmd_file),
+        "music_file": await _stage_slot(music_file),
+        "altsound_file": await _stage_slot(altsound_file),
+        "altcolor_file": await _stage_slot(altcolor_file),
+        "vbs_file": await _stage_one(vbs_file),
+        "ini_file": await _stage_one(ini_file),
+        "nvram_files": nvram_files,
+        "uploaded_nvram_files": [
+            s for s in [await _stage_one(f) for f in uploaded_nvram_files] if s
+        ],
+    }
+    shims = _collect_shims(payload)
+
+    try:
+        job = job_store.create(
+            kind="import",
+            table_key=f"folder:{folder_name}",
+            table_label=std_name,
+            stages=[
+                {"key": "send", "label": "Send table file"},
+                {"key": "save", "label": "Save table to library"},
+            ],
+        )
+    except JobConflictError:
+        for shim in shims:
+            shim.cleanup()
+        return JSONResponse(
+            status_code=409,
+            content={
+                "success": False,
+                "error": "Another import or update is already running for this table.",
+            },
+        )
+
+    # The sending stage finished the moment this request arrived.
+    received = sum(
+        shim._path.stat().st_size for shim in shims if shim._path.exists()
+    )
+    job.progress.complete_stage("send", fact=_fmt_size(received) or None)
+
+    job_store.run_in_thread(job, lambda j: _import_job_main(j, payload, shims))
+    return JSONResponse(
+        status_code=202,
+        content={"success": True, "job_id": job.id, "folder": folder_name},
+    )
+
+
+def _import_job_main(job, payload: dict, shims: list) -> None:
+    """Worker-thread entry for the import job."""
+    try:
+        result = asyncio.run(_execute_import(job.progress, **payload))
+        if result.get("success"):
+            job.complete(result=result)
+        else:
+            job.fail(result.get("error") or "The import did not finish.")
+    except Exception as e:
+        logger.error(f"Import job {job.id} failed: {e}")
+        job.fail(
+            "Something went wrong while saving the table. "
+            "Check that your drive has enough free space, then try again.",
+            technical=str(e),
+        )
+    finally:
+        for shim in shims:
+            shim.cleanup()
+
+
+@router.post("/scrape-job/{table_id}")
+async def start_scrape_job(table_id: int, vps_id: str = Form("")):
+    """Start media scraping for an imported table as a background job."""
+    import backend.core.database as db
+    from backend.services.job_store import JobConflictError, job_store
+
+    table = await db.get_table(table_id)
+    if not table:
+        return {"success": False, "error": "Table not found"}
+
+    try:
+        job = job_store.create(
+            kind="scrape",
+            table_key=f"table:{table_id}",
+            table_label=table["display_name"],
+            stages=[
+                {"key": "lookup", "label": "Look up artwork and details"},
+                {"key": "download", "label": "Download artwork and videos"},
+            ],
+        )
+    except JobConflictError:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "success": False,
+                "error": "Another import or update is already running for this table.",
+            },
+        )
+
+    job_store.run_in_thread(
+        job, lambda j: _scrape_job_main(j, table_id, vps_id or table.get("vps_id") or "")
+    )
+    return JSONResponse(
+        status_code=202, content={"success": True, "job_id": job.id}
+    )
+
+
+def _scrape_job_main(job, table_id: int, vps_id: str) -> None:
+    """Worker-thread entry for the scrape job."""
+    try:
+        result = asyncio.run(_execute_scrape(job, table_id, vps_id))
+    except Exception as e:
+        logger.error(f"Scrape job {job.id} failed: {e}")
+        job.fail(
+            "Something went wrong while downloading artwork.",
+            technical=str(e),
+        )
+        return
+
+    if not result.get("success"):
+        job.fail(result.get("error") or "The artwork download did not finish.")
+        return
+
+    summary = {
+        "downloaded": len(result.get("downloaded") or []),
+        "errors": result.get("errors") or [],
+        "total_items": result.get("total_items", 0),
+        "completed_items": result.get("completed_items", 0),
+        "skipped": bool(result.get("skipped")),
+    }
+    if result.get("cancelled"):
+        # The table itself is fully imported; only artwork stopped.
+        job.mark_cancelled(summary)
+    else:
+        job.complete(
+            result=summary,
+            partial=bool(result.get("errors")) or bool(result.get("skipped")),
+        )
+
+
+async def _execute_scrape(job, table_id: int, vps_id: str) -> dict:
+    """Run the media download for a table and persist its media rows."""
+    import backend.core.database as db
+    from backend.services.scraper_service import trigger_media_download
+
+    table = await db.get_table(table_id)
+    if not table:
+        return {"success": False, "error": "Table not found"}
+
+    result = await trigger_media_download(
+        table_id=table_id,
+        vps_id=vps_id,
+        table_name=table["display_name"],
+        filename=table["filename"],
+        missing_only=True,
+        progress=job.progress,
+    )
+
+    if result.get("success") and result.get("downloaded"):
+        for dl_item in result["downloaded"]:
+            cat = dl_item.get("type")
+            path = dl_item.get("path")
+            if cat and path:
+                try:
+                    await db.upsert_media(table_id, cat, path)
+                except Exception as db_err:
+                    logger.error(
+                        f"Failed to persist media [{cat}] during scrape job: {db_err}"
+                    )
+    return result
+
+
+@router.post("/begin-update/{table_id}")
+async def begin_update(table_id: int, payload: dict = Body(...)):
+    """Begin an Edit Files update as a background job.
+
+    The job's worker runs the server-side phases first (safety
+    snapshot, then metadata cleanup), then waits in the "send" phase
+    while the client uploads the replacement files through
+    /file-to-table (passing this job_id). The client closes the job
+    with POST /api/jobs/{id}/finish.
+    """
+    import backend.core.database as db
+    from backend.services.job_store import JobConflictError, job_store
+
+    table = await db.get_table(table_id)
+    if not table:
+        return {"success": False, "error": "Table not found"}
+
+    backup = bool(payload.get("backup"))
+    label = payload.get("label") or "Pre-Edit Backup"
+    delete_paths = [str(p) for p in (payload.get("delete_paths") or [])]
+    file_count = int(payload.get("file_count") or 0)
+
+    try:
+        job = job_store.create(
+            kind="update",
+            table_key=f"table:{table_id}",
+            table_label=table["display_name"],
+            stages=[
+                {"key": "snapshot", "label": "Create safety snapshot"},
+                {"key": "cleanup", "label": "Prepare update"},
+                {"key": "send", "label": "Send updated files"},
+                {"key": "finish", "label": "Save files and update library"},
+            ],
+        )
+    except JobConflictError:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "success": False,
+                "error": "Another import or update is already running for this table.",
+            },
+        )
+
+    job_store.run_in_thread(
+        job,
+        lambda j: _update_job_main(j, table_id, backup, label, delete_paths, file_count),
+    )
+    return JSONResponse(
+        status_code=202, content={"success": True, "job_id": job.id}
+    )
+
+
+def _update_job_main(
+    job, table_id: int, backup: bool, label: str, delete_paths: list, file_count: int
+) -> None:
+    """Worker-thread entry for the update job's server-side phases.
+
+    Returns with the job still running (waiting in the send phase) on
+    success; the client drives the rest.
+    """
+    try:
+        asyncio.run(
+            _execute_update_phases(
+                job, table_id, backup, label, delete_paths, file_count
+            )
+        )
+    except Exception as e:
+        logger.error(f"Update job {job.id} failed: {e}")
+        job.fail(
+            "Something went wrong while preparing the update.",
+            technical=str(e),
+        )
+
+
+async def _execute_update_phases(
+    job, table_id: int, backup: bool, label: str, delete_paths: list, file_count: int
+) -> None:
+    progress = job.progress
+
+    if backup:
+        progress.begin_stage(
+            "snapshot",
+            activity="Creating safety snapshot",
+            message="Copying your current table files",
+        )
+        from backend.services.snapshot_service import SnapshotService
+
+        res = await SnapshotService.create_snapshot(
+            table_id,
+            label,
+            task_id=f"snapshot_{table_id}",
+            progress=progress,
+            cancel_check=progress.is_cancelled,
+        )
+        if res.get("cancelled"):
+            job.mark_cancelled({"warnings": list(job.warnings)})
+            return
+        if not res.get("success"):
+            # Match the old flow: a failed snapshot does not block the
+            # update, but the user is told about it at the end.
+            job.warnings.append("The safety snapshot could not be created.")
+            progress.fail_stage("snapshot", fact="Could not be created")
+        else:
+            count = len((res.get("metadata") or {}).get("files") or [])
+            progress.complete_stage(
+                "snapshot", fact=f"{count} files" if count else None
+            )
+    else:
+        progress.skip_stage("snapshot")
+
+    if progress.is_cancelled():
+        job.mark_cancelled({"warnings": list(job.warnings)})
+        return
+
+    if delete_paths:
+        progress.begin_stage(
+            "cleanup",
+            activity="Preparing update",
+            message="Removing the files you marked for deletion",
+            current=0,
+            total=len(delete_paths),
+            unit="files",
+        )
+        from backend.routers.tables import delete_table_file
+
+        removed = 0
+        for idx, rel_path in enumerate(delete_paths):
+            if progress.is_cancelled():
+                job.mark_cancelled({"warnings": list(job.warnings)})
+                return
+            try:
+                await delete_table_file(table_id, rel_path)
+                removed += 1
+            except Exception as e:
+                job.warnings.append(f"Could not remove {rel_path}.")
+                logger.warning(f"Update job cleanup failed for {rel_path}: {e}")
+            progress.update(current=idx + 1)
+        progress.complete_stage(
+            "cleanup", fact=f"{removed} removed" if removed else None
+        )
+    else:
+        progress.skip_stage("cleanup")
+
+    progress.begin_stage(
+        "send",
+        activity="Sending updated files",
+        message="Waiting for the updated files",
+        current=0,
+        total=file_count or None,
+        unit="files",
+    )
+    with job._store.lock:
+        job.awaiting_client = True
+
+
+def _note_job_file_saved(job_id: str, filename: str, destination) -> None:
+    """Record one saved file on an update job in its send phase."""
+    from backend.services.job_store import job_store
+
+    job = job_store.get(job_id)
+    if not job or job.kind != "update" or job.state != "running":
+        return
+
+    size = None
+    if destination:
+        try:
+            dest_path = Path(destination)
+            if dest_path.is_file():
+                size = dest_path.stat().st_size
+        except OSError:
+            size = None
+
+    with job_store.lock:
+        job.details.append(
+            {"name": filename, "size": size, "state": "done", "percent": 100}
+        )
+        saved = sum(1 for d in job.details if d.get("state") == "done")
+        total = job.total
+        job.current = saved
+        job.activity = (
+            f"Sending updated files ({saved} of {total})"
+            if total
+            else "Sending updated files"
+        )
+        job.message = filename
+        if total and saved >= total:
+            job.progress.complete_stage("send", fact=f"{total} files")
+            job.progress.begin_stage(
+                "finish",
+                activity="Finishing up",
+                message="Adding the table to your library list",
+            )
+        job._touch()
+
+
+async def _execute_import(
+    progress,
+    *,
+    table_name: str,
+    manufacturer: str = "",
+    year: str = "",
+    vps_id: str = "",
+    table_type: str = "",
+    vps_version: str = "",
+    vps_table_url: str = "",
+    ipdb_id: str = "",
+    vpx_file=None,
+    directb2s_file=None,
+    rom_files=(),
+    puppack_file=None,
+    flexdmd_file=None,
+    music_file=None,
+    altsound_file=None,
+    altcolor_file=None,
+    vbs_file=None,
+    ini_file=None,
+    nvram_files: Optional[str] = None,
+    uploaded_nvram_files=(),
+):
+    """Worker body for the import job: the original import-table logic,
+    consuming staged uploads (see _StagedUpload) and reporting progress
+    through ``progress`` (a JobProgress). Returns the same result dict
+    the endpoint used to return; media scraping is NOT done here (it is
+    a separate job, started after the companion files are sent)."""
     # 1. Standardize metadata from VPS if ID provided (Authoritative 100% match logic)
     if vps_id:
         vps_entry = vps_matcher.get_entry(vps_id)
@@ -390,6 +931,12 @@ async def import_table(
         }
 
     _ensure_table_subfolders(table_dir)
+
+    progress.begin_stage(
+        "save",
+        activity="Saving table to your library",
+        message="Copying the table file and setting up its launch settings",
+    )
 
     results = []
 
@@ -648,30 +1195,10 @@ async def import_table(
             if ini_path.exists():
                 apply_flexdmd_patch(ini_path, table_dir, new_vpx_filename)
 
-        # 11. Optional: Auto-scrape media (blocking if requested)
+        # Media scraping runs as its own job after the client has sent
+        # the companion files (see start_scrape_job below), so the
+        # progress stages follow the real order of the work.
         scrape_result = None
-        if auto_scrape:
-            from backend.services.scraper_service import trigger_media_download
-
-            table_updated = await db.get_table(table_id)
-            scrape_result = await trigger_media_download(
-                table_id=table_id,
-                vps_id=vps_id,
-                table_name=table_updated["display_name"],
-                filename=table_updated["filename"],
-                missing_only=True,
-            )
-        
-            # Persist downloaded files into the media table
-            if scrape_result.get("success") and scrape_result.get("downloaded"):
-                for dl_item in scrape_result["downloaded"]:
-                    cat = dl_item.get("type")
-                    path = dl_item.get("path")
-                    if cat and path:
-                        try:
-                            await db.upsert_media(table_id, cat, path)
-                        except Exception as db_err:
-                            logger.error(f"Failed to persist media [{cat}] during import: {db_err}")
 
         # Spike: if Stern game code (a built set zip or an SD-card image)
         # came in with the ROMs, run the pipeline on the finished folder.
@@ -689,7 +1216,18 @@ async def import_table(
                         if p.is_file() and p.suffix.lower() in (".zip", ".raw")
                     )
         spike_pipeline = await _run_spike_pipeline_if_game_code(
-            table_dir, rom_paths, staged_images
+            table_dir,
+            rom_paths,
+            staged_images,
+            on_detected=lambda: progress.update(
+                activity="Setting up game code for this table",
+                message="Converting the game code so the table can run",
+            ),
+        )
+
+        progress.complete_stage(
+            "save",
+            fact=_fmt_size(vpx_target.stat().st_size) if vpx_target.exists() else None,
         )
 
         return {
@@ -708,6 +1246,24 @@ async def import_table(
 
 @router.post("/file-to-table/{table_id}")
 async def upload_file_to_table(
+    table_id: int,
+    request: Request,
+    file_type: str = Form(...),
+    file: UploadFile = File(...),
+    job_id: str = Form(""),
+):
+    """Upload one file to an existing table.
+
+    When ``job_id`` names a running update job, each successful save
+    is recorded on the job so its progress can be polled.
+    """
+    result = await _upload_file_to_table_impl(table_id, request, file_type, file)
+    if job_id and isinstance(result, dict) and result.get("success"):
+        _note_job_file_saved(job_id, file.filename or "file", result.get("destination"))
+    return result
+
+
+async def _upload_file_to_table_impl(
     table_id: int,
     request: Request,
     file_type: str = Form(...),

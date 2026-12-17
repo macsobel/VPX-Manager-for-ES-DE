@@ -66,14 +66,42 @@ ESDE_TAG_MAP = {
 }
 
 
+# Plain-language names for the media categories, used in progress lines.
+CATEGORY_LABELS = {
+    "covers": "Wheel logo image",
+    "fanart": "Backglass image",
+    "screenshots": "Table image",
+    "marquees": "Marquee image",
+    "videos": "Table preview video",
+    "manuals": "Game manual",
+}
+
+
 async def trigger_media_download(
     table_id: int,
     vps_id: Optional[str],
     table_name: str,
     filename: str,
     missing_only: bool = False,
+    progress=None,
 ) -> dict:
+    """Download media for a table.
+
+    ``progress`` is an optional JobProgress reporter (see
+    backend.services.job_store). The lookup phase is indeterminate;
+    the download phase reports item counts plus per-item byte detail
+    when the server provides a Content-Length. The reporter also
+    carries the cancel / skip-remaining requests, which are honored
+    between items: work already downloaded stays in place.
+    """
     cfg = load_config()
+
+    if progress is not None:
+        progress(
+            "lookup",
+            activity="Looking up artwork and table details",
+            message="Checking online pinball databases for a match",
+        )
     esde_base = Path(cfg.esde_media_base)
     gm = GamelistManager(str(cfg.get_gamelist_xml_path()))
 
@@ -173,13 +201,60 @@ async def trigger_media_download(
 
     from backend.services.media_manager import save_media_dual
 
+    # The final item count is only known now, after the lookup. Build
+    # the work list first so the download bar never has to guess (and
+    # never regresses when categories are skipped as already present).
+    work = []
+    for category, info in targets.items():
+        if missing_only and category in existing_types:
+            logger.info(
+                f"Skipping category {category} as it already exists and missing_only is true"
+            )
+            continue
+        work.append((category, info))
+
+    total_items = len(work)
+    completed_items = 0
+    cancelled = False
+    skipped = False
+
+    if progress is not None:
+        progress.complete_stage(
+            "lookup", fact=f"{len(targets)} found" if targets else "No matches found"
+        )
+        if total_items:
+            progress.begin_stage(
+                "download",
+                activity=f"Downloading artwork and videos (0 of {total_items})",
+                message="",
+                current=0,
+                total=total_items,
+                unit="items",
+                detail={"item_name": None, "item_loaded": None, "item_total": None},
+            )
+        else:
+            progress.skip_stage("download")
+
     async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
-        for category, info in targets.items():
-            if missing_only and category in existing_types:
-                logger.info(
-                    f"Skipping category {category} as it already exists and missing_only is true"
+        for idx, (category, info) in enumerate(work):
+            # Cancel / skip-remaining are honored between items; the
+            # table and anything already downloaded stay in place.
+            if progress is not None:
+                if progress.is_cancelled():
+                    cancelled = True
+                    break
+                if progress.consume_skip():
+                    skipped = True
+                    break
+
+            label = CATEGORY_LABELS.get(category, category)
+            if progress is not None:
+                progress.update(
+                    activity=f"Downloading artwork and videos ({idx + 1} of {total_items})",
+                    message=label,
+                    current=idx,
+                    detail={"item_name": label, "item_loaded": None, "item_total": None},
                 )
-                continue
 
             media_base = cfg.esde_media_base
 
@@ -189,11 +264,37 @@ async def trigger_media_download(
             temp_path = temp_dir / f"dl_{game_stem}_{category}{info['ext']}"
 
             try:
-                resp = await client.get(info["url"])
-                if resp.status_code == 200:
-                    with open(temp_path, "wb") as f:
-                        f.write(resp.content)
+                got_file = False
+                async with client.stream("GET", info["url"]) as resp:
+                    if resp.status_code == 200:
+                        raw_len = resp.headers.get("content-length")
+                        item_total = (
+                            int(raw_len)
+                            if raw_len and raw_len.isdigit()
+                            else None
+                        )
+                        item_loaded = 0
+                        with open(temp_path, "wb") as f:
+                            async for chunk in resp.aiter_bytes(256 * 1024):
+                                if not chunk:
+                                    continue
+                                f.write(chunk)
+                                item_loaded += len(chunk)
+                                if progress is not None:
+                                    progress.update(
+                                        detail={
+                                            "item_name": label,
+                                            "item_loaded": item_loaded,
+                                            "item_total": item_total,
+                                        }
+                                    )
+                        got_file = True
+                    else:
+                        errors.append(
+                            f"Failed to download {category} via {info['url']}: HTTP {resp.status_code}"
+                        )
 
+                if got_file:
                     # Apply specific user rotation rules (applies to any category except videos)
                     if category != "videos":
                         from backend.services.media_processor import \
@@ -242,13 +343,28 @@ async def trigger_media_download(
                     tag = ESDE_TAG_MAP.get(category)
                     if tag:
                         xml_updates[tag] = rel_path
-                else:
-                    errors.append(
-                        f"Failed to download {category} via {info['url']}: HTTP {resp.status_code}"
-                    )
             except Exception as e:
                 errors.append(f"Error downloading {category}: {e}")
+
+            completed_items = idx + 1
+            if progress is not None:
+                progress.update(
+                    current=completed_items,
+                    detail={"item_name": label, "item_loaded": None, "item_total": None},
+                )
             await asyncio.sleep(0.5)
+
+    if progress is not None and total_items:
+        if cancelled or skipped:
+            progress.update(
+                activity="Artwork download stopped",
+                message="The table and the artwork already downloaded stay in place.",
+                detail={"item_name": None, "item_loaded": None, "item_total": None},
+            )
+        else:
+            progress.complete_stage(
+                "download", fact=f"{len(downloaded)} of {total_items}"
+            )
 
     # 5. Update gamelist.xml (Duplicating for both file and folder)
     if xml_updates:
@@ -304,4 +420,12 @@ async def trigger_media_download(
             db_updates["id"] = table_id
             await db.upsert_table(db_updates)
 
-    return {"success": True, "downloaded": downloaded, "errors": errors}
+    return {
+        "success": True,
+        "downloaded": downloaded,
+        "errors": errors,
+        "cancelled": cancelled,
+        "skipped": skipped,
+        "total_items": total_items,
+        "completed_items": completed_items,
+    }

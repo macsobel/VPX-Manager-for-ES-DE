@@ -29,8 +29,16 @@ class SnapshotService:
         return zip_path
 
     @classmethod
-    async def create_snapshot(cls, table_id: int, label: str = None, task_id: str = "snapshot_create") -> Dict:
-        """Create a snapshot of the table's core files."""
+    async def create_snapshot(cls, table_id: int, label: str = None, task_id: str = "snapshot_create", progress=None, cancel_check=None) -> Dict:
+        """Create a snapshot of the table's core files.
+
+        ``progress`` is an optional JobProgress reporter (see
+        backend.services.job_store); when given, the archive loop
+        reports honest file counts (current of total) instead of only
+        the legacy percentage mapping. ``cancel_check`` is an optional
+        predicate polled between files; when it turns true the partial
+        archive is removed and the result is marked cancelled.
+        """
         task_registry.start_task(task_id, total=100, message="Searching for files...")
         
         table = await db.get_table(table_id)
@@ -88,6 +96,14 @@ class SnapshotService:
             return {"success": False, "error": "No files found to backup"}
 
         task_registry.update_progress(task_id, 10, f"Found {len(files_to_backup)} files to package...")
+        if progress is not None:
+            progress.update(
+                activity="Creating safety snapshot",
+                message=f"Copying {len(files_to_backup)} files",
+                current=0,
+                total=len(files_to_backup),
+                unit="files",
+            )
 
         # Create snapshot directory
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -108,17 +124,36 @@ class SnapshotService:
         try:
             task_registry.update_progress(task_id, 20, "Creating archive...")
             
+            cancelled = False
             with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
                 # Add metadata
                 zipf.writestr("metadata.json", json.dumps(metadata, indent=4))
-                
+
                 total_files = len(files_to_backup)
                 for i, f in enumerate(files_to_backup):
+                    if cancel_check is not None and cancel_check():
+                        cancelled = True
+                        break
                     zipf.write(f, f.relative_to(table_dir))
                     # Progress from 20% to 100%
-                    progress = 20 + int((i + 1) / total_files * 80)
+                    pct = 20 + int((i + 1) / total_files * 80)
                     if i % 5 == 0: # Update every 5 files to avoid spam
-                        task_registry.update_progress(task_id, progress, f"Adding {f.name}...")
+                        task_registry.update_progress(task_id, pct, f"Adding {f.name}...")
+                    if progress is not None:
+                        progress.update(
+                            current=i + 1,
+                            total=total_files,
+                            message=f"Copying {f.name}",
+                            detail={"item_name": f.name},
+                        )
+
+            if cancelled:
+                try:
+                    zip_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                task_registry.fail_task(task_id, "Snapshot cancelled")
+                return {"success": False, "cancelled": True, "error": "Snapshot cancelled"}
 
             task_registry.complete_task(task_id, "Snapshot created successfully")
             return {

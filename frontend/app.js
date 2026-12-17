@@ -321,3 +321,54 @@ window.apiFetch = async function(url, options = {}) {
         throw e;
     }
 };
+
+/**
+ * POST a FormData body with real upload progress (fetch cannot report
+ * how much of a request body has been sent; XMLHttpRequest can).
+ * Resolves with the parsed JSON body like apiFetch, rejects with an
+ * Error whose message mirrors apiFetch's. The returned promise has an
+ * `.xhr` property so callers can abort the transfer.
+ */
+window.uploadWithProgress = function(url, formData, options = {}) {
+    const { onProgress, headers } = options;
+    let xhr = null;
+    const promise = new Promise((resolve, reject) => {
+        xhr = new XMLHttpRequest();
+        xhr.open('POST', url);
+        if (headers) {
+            for (const [key, value] of Object.entries(headers)) {
+                xhr.setRequestHeader(key, value);
+            }
+        }
+        if (xhr.upload && onProgress) {
+            xhr.upload.onprogress = (event) => {
+                try { onProgress(event); } catch (e) { /* never break the transfer */ }
+            };
+        }
+        xhr.onload = () => {
+            let data = null;
+            const text = xhr.responseText || '';
+            try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+            if (xhr.status >= 200 && xhr.status < 300) {
+                resolve(data !== null ? data : text);
+                return;
+            }
+            if (data && (data.detail || data.error || data.message)) {
+                reject(new Error(data.detail || data.error || data.message));
+            } else if (text.includes('<!DOCTYPE html>') || text.includes('<html')) {
+                reject(new Error(`Server returned an HTML error page (Status ${xhr.status}). Check backend logs.`));
+            } else {
+                reject(new Error(text || `Server error (${xhr.status})`));
+            }
+        };
+        xhr.onerror = () => reject(new Error('Network error: Could not connect to the server.'));
+        xhr.onabort = () => {
+            const err = new Error('Upload cancelled');
+            err.aborted = true;
+            reject(err);
+        };
+        xhr.send(formData);
+    });
+    promise.xhr = xhr;
+    return promise;
+};
