@@ -95,6 +95,18 @@
       "order": 90
     },
     {
+      "id": "vpx-standalone",
+      "name": "VPX Standalone",
+      "description": "Visual Pinball X itself, for macOS and Linux: VPX Manager can download and install the latest 10.9+ release or the latest nightly (Actions) build from the official project, keep track of which one is installed, update it with one click, and roll back if an update misbehaves.",
+      "version": "1.0.0",
+      "min_manager_version": "80",
+      "platforms": [
+        "darwin",
+        "linux"
+      ],
+      "order": 95
+    },
+    {
       "id": "pinone-sdl",
       "name": "PinOne SDL Patch",
       "description": "A temporary stopgap for macOS: patches the SDL library bundled with VPX so PinOne Ultra and original PinOne controllers and DragonRise USB encoders work, and can restore the stock library at any time.",
