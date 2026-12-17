@@ -68,6 +68,7 @@ class SettingsUpdate(BaseModel):
     dmd_enabled: Optional[bool] = None
     backglass_enabled: Optional[bool] = None
     esde_focus_enabled: Optional[bool] = None
+    hide_cursor_enabled: Optional[bool] = None
 
 
 

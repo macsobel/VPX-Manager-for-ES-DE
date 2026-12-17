@@ -205,6 +205,11 @@ async def lifespan(app: FastAPI):
     sync_focus_flag()
     esde_focus_watcher.start()
 
+    # Start Cursor Hider Watcher ("Hide cursor while playing" toggle;
+    # inert unless the setting is on and ES-DE or VPX is running)
+    from backend.services.cursor_hider_service import cursor_hider_watcher
+    cursor_hider_watcher.start()
+
     # Regenerate the ES-DE integration scripts if the saved settings
     # drifted from their baked-in contents while the app was closed
     # (never creates them for users who never applied the integration;
@@ -235,6 +240,7 @@ async def lifespan(app: FastAPI):
 
     # Ensure monitors are stopped cleanly on shutdown
     esde_focus_watcher.stop()
+    cursor_hider_watcher.stop()
     backglass_monitor.stop()
 
 
@@ -426,6 +432,10 @@ if __name__ == "__main__":
                     from backend.core.config import config as _cfg
                     self.focus_esde_item.state = 1 if _cfg.esde_focus_enabled else 0
 
+                    self.hide_cursor_item = rumps.MenuItem("Hide Cursor While Playing", callback=self.toggle_hide_cursor)
+                    # Reflect the saved setting as a checkmark
+                    self.hide_cursor_item.state = 1 if _cfg.hide_cursor_enabled else 0
+
                     self.settings_item = rumps.MenuItem("Settings...", callback=self.open_settings)
                     # Set icon for Settings
                     settings_icon_path = os.path.join(os.path.dirname(__file__), "resources", "settings_gear.png")
@@ -443,6 +453,7 @@ if __name__ == "__main__":
                         rumps.MenuItem("Open Web Interface", callback=self.open_web_ui),
                         rumps.MenuItem("Open Emulation Station", callback=self.open_es),
                         self.focus_esde_item,
+                        self.hide_cursor_item,
                         None,  # Separator
                         rumps.MenuItem("Restart", callback=self.restart),
                         rumps.MenuItem("Quit", callback=self.quit_app),
@@ -457,6 +468,15 @@ if __name__ == "__main__":
                     sender.state = 1 if config.esde_focus_enabled else 0
                     logger.info(
                         f"Auto-Focus ES-DE {'enabled' if config.esde_focus_enabled else 'disabled'}"
+                    )
+
+                def toggle_hide_cursor(self, sender):
+                    from backend.core.config import config, save_config
+                    config.hide_cursor_enabled = not config.hide_cursor_enabled
+                    save_config(config)
+                    sender.state = 1 if config.hide_cursor_enabled else 0
+                    logger.info(
+                        f"Hide Cursor While Playing {'enabled' if config.hide_cursor_enabled else 'disabled'}"
                     )
 
                 def open_web_ui(self, sender):
