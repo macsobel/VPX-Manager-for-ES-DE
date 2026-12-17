@@ -9,8 +9,9 @@ import logging
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 # pyrefly: ignore [missing-import]
 from fastapi import APIRouter, Request
@@ -69,6 +70,10 @@ class SettingsUpdate(BaseModel):
     backglass_enabled: Optional[bool] = None
     esde_focus_enabled: Optional[bool] = None
     hide_cursor_enabled: Optional[bool] = None
+    hide_cursor_configured: Optional[bool] = None
+    # Setup wizard state (see AppConfig.setup_state). Literal so an
+    # invalid value is a 422 instead of a corrupt state machine.
+    setup_state: Optional[Literal["pending", "dismissed", "completed"]] = None
 
 
 
@@ -98,6 +103,28 @@ async def get_defaults():
 @router.put("/settings")
 async def update_settings(update: SettingsUpdate):
     update_dict = update.model_dump(exclude_none=True)
+
+    # Setup state only moves forward (pending -> dismissed ->
+    # completed): a client must never un-complete a finished setup or
+    # resurrect the auto-prompt after a dismissal, whatever it sends.
+    # Completing stamps setup_completed_at here so no client has to
+    # (and no client can forge it: the field is not in SettingsUpdate).
+    if "setup_state" in update_dict:
+        rank = {"pending": 0, "dismissed": 1, "completed": 2}
+        new_state = update_dict["setup_state"]
+        if rank[new_state] < rank.get(config.setup_state, 0):
+            del update_dict["setup_state"]
+        elif new_state == "completed" and config.setup_state != "completed":
+            update_dict["setup_completed_at"] = datetime.now(
+                timezone.utc
+            ).isoformat()
+
+    # Any explicit save of the cursor value (Settings page or the
+    # wizard's Displays step) marks the setting as configured, so the
+    # wizard's default-ON only ever applies to users who never chose.
+    if "hide_cursor_enabled" in update_dict:
+        update_dict["hide_cursor_configured"] = True
+
     current = config.model_dump()
     current.update(update_dict)
 
