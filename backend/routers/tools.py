@@ -4,6 +4,7 @@ import os
 import shutil
 import stat
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -11,20 +12,27 @@ import platform
 import sys
 
 # pyrefly: ignore [missing-import]
-from fastapi import APIRouter, File, UploadFile
+from fastapi import APIRouter, File, Form, UploadFile
 # pyrefly: ignore [missing-import]
 from pydantic import BaseModel
 
 from backend.core.config import config
 from backend.core.utils import get_clean_env
+from backend.services.colorization_service import (
+    convert_colorizations,
+    discover_pac_key,
+    handle_drop,
+    list_tables as list_colorization_tables,
+    scan_colorizations,
+    suggest_table,
+)
 from backend.services.esde_scripts import get_esde_dir, write_esde_scripts
 from backend.services.pac_service import (
     KEY_HELP_URL,
-    convert_rows,
     is_valid_key,
     mask_key,
-    scan_tables,
 )
+from backend.services.serum_service import helper_status as serum_helper_status
 from backend.services.spike_service import (
     convert_table,
     place_set,
@@ -536,10 +544,13 @@ async def migrate_flat_layout():
 
 
 
-# ── Pac2VNI Converter Logic ─────────────────────────────────────────
-# Converts Pin2DMD .pac colorizations to pin2dmd.pal + pin2dmd.vni pairs
-# with the vendored pac2vni (GPL-3.0, by KrakenByte). The decryption key
-# is user-supplied, stored in config, and only ever returned masked.
+# ── DMD Colorization Converter Logic ────────────────────────────────
+# One tool for every DMD color file: Pin2DMD .pac files are converted
+# with the vendored pac2vni (GPL-3.0, by KrakenByte) and Serum .cRZ
+# files with the serum-concentrate helper (libserum, GPL, by PPUC).
+# Routing is by file extension; the endpoints keep their original
+# /pac prefix. The PAC key is user-supplied, stored in config, and
+# only ever returned masked.
 
 
 class PacKeyUpdate(BaseModel):
@@ -552,13 +563,28 @@ class PacConvertRequest(BaseModel):
 
 @router.get("/pac/key")
 async def get_pac_key():
-    """Report whether a PAC key is saved (never the key itself)."""
-    return {
+    """Report whether a PAC key is saved (never the key itself).
+
+    When no key is saved, also report whether one was discovered in
+    the user's VPX files (VPinballX.ini / dmddevice.ini) so the UI
+    can offer to use it.
+    """
+    response = {
         "success": True,
         "key_set": bool(config.pac_key),
         "key_masked": mask_key(config.pac_key),
         "help_url": KEY_HELP_URL,
+        "discovered": {"available": False, "source": "", "key_masked": ""},
     }
+    if not config.pac_key:
+        key, source = discover_pac_key(config.expanded_tables_dir)
+        if key:
+            response["discovered"] = {
+                "available": True,
+                "source": source,
+                "key_masked": mask_key(key),
+            }
+    return response
 
 
 @router.post("/pac/key")
@@ -577,19 +603,97 @@ async def set_pac_key(update: PacKeyUpdate):
     return {"success": True, "key_set": bool(key), "key_masked": mask_key(key)}
 
 
+@router.post("/pac/key/discover")
+async def discover_and_save_pac_key():
+    """Save the PAC key found in the user's VPX files, if any."""
+    from backend.core.config import save_config
+
+    key, source = discover_pac_key(config.expanded_tables_dir)
+    if not key:
+        return {"success": False, "error": "No PAC key was found in your VPX files."}
+    config.pac_key = key
+    save_config(config)
+    return {
+        "success": True,
+        "key_set": True,
+        "key_masked": mask_key(key),
+        "source": source,
+    }
+
+
 @router.get("/pac/scan")
 async def scan_pac_files():
-    """List unconverted .pac files in table altcolor folders."""
-    items = scan_tables(config.expanded_tables_dir)
-    return {"success": True, "items": items, "key_set": bool(config.pac_key)}
+    """List unconverted color files (.pac and .cRZ) in altcolor folders."""
+    items = scan_colorizations(config.expanded_tables_dir)
+    return {
+        "success": True,
+        "items": items,
+        "key_set": bool(config.pac_key),
+        "serum_helper": serum_helper_status(),
+    }
 
 
 @router.post("/pac/convert")
 async def convert_pac_files(req: PacConvertRequest):
     """Convert the selected scan rows; per-row results, batch never aborts."""
-    results = convert_rows(config.expanded_tables_dir, config.pac_key, req.ids or [])
+    results = convert_colorizations(
+        config.expanded_tables_dir, config.pac_key, req.ids or []
+    )
     converted = sum(1 for r in results if r.get("success"))
     return {"success": True, "results": results, "converted": converted}
+
+
+@router.get("/pac/tables")
+async def list_pac_tables(filename: str = ""):
+    """All scanned tables (drop-target dropdown) + a suggested match."""
+    import backend.core.database as db
+
+    tables = await db.get_tables(limit=2000)
+    items = list_colorization_tables(tables)
+    suggested = suggest_table(filename, items) if filename else None
+    return {
+        "success": True,
+        "tables": items,
+        "suggested_id": suggested["id"] if suggested else None,
+    }
+
+
+@router.post("/pac/drop")
+async def drop_color_file(file: UploadFile = File(...), table_id: int = Form(...)):
+    """Convert or place one dropped color file into a table's folder."""
+    import backend.core.database as db
+
+    table = await db.get_table(table_id)
+    if not table or not table.get("folder_path"):
+        return {"success": False, "error": "Table not found"}
+    targets = list_colorization_tables([table])
+    if not targets:
+        return {
+            "success": False,
+            "error": "Could not detect that table's ROM, so there is "
+            "no colorization folder to place files in.",
+        }
+
+    filename = file.filename or "dropped-file"
+    suffix = Path(filename).suffix
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            delete=False, suffix=suffix, prefix="dmd-upload-"
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            while chunk := await file.read(1024 * 1024):
+                tmp.write(chunk)
+        result = handle_drop(
+            tmp_path, filename, targets[0], config.pac_key
+        )
+        return {"success": result.get("success", False), **result}
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 # ── Spike / VPMU Logic ──────────────────────────────────────────────

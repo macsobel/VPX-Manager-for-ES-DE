@@ -127,25 +127,25 @@ const ToolsPage = {
                     </div>
                 </div>
 
-                <!-- Pac2VNI Converter Card -->
+                <!-- DMD Colorization Converter Card -->
                 <div class="settings-section" data-plugin-card="pac2vni">
                     <div class="settings-section-title">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
                         </svg>
-                        Pac2VNI Converter
+                        DMD Colorization Converter
                     </div>
                     <div class="card">
                         <div class="card-body">
                             <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Convert Pin2DMD .pac colorizations in your table folders into the pin2dmd.pal + pin2dmd.vni pairs VPX can load.
+                                Convert DMD color files in your table folders — Pin2DMD .pac and Serum .cRZ — into the formats VPX 10.9 loads, or drop in a new file and pick its table.
                             </p>
                             <button class="btn btn-primary" onclick="ToolsPage.openPacConverter()">
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <polyline points="23 4 23 10 17 10"></polyline>
                                     <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
                                 </svg>
-                                Open Pac2VNI Converter
+                                Open DMD Colorization Converter
                             </button>
                         </div>
                     </div>
@@ -333,7 +333,7 @@ const ToolsPage = {
                 </div>
             </div>
 
-            <!-- Pac2VNI Converter Detail Panel -->
+            <!-- DMD Colorization Converter Detail Panel -->
             <div class="detail-panel" id="pac-converter-panel" data-plugin-panel="pac2vni">
                 <div class="detail-panel-header">
                     <div style="display: flex; align-items: center; gap: 0.75rem;">
@@ -342,7 +342,7 @@ const ToolsPage = {
                                 <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
                             </svg>
                          </div>
-                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">Pac2VNI Converter</h3>
+                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">DMD Colorization Converter</h3>
                     </div>
                     <button class="btn-icon" onclick="ToolsPage.closePacConverter()">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -2792,14 +2792,37 @@ const ToolsPage = {
         this._closeAllPanels();
         const panel = document.getElementById('pac-converter-panel');
         const body = document.getElementById('pac-converter-body');
+        this.dmdFile = null;
+        this.dmdTables = [];
+        this.pacResults = {};
 
         body.innerHTML = `
             <div style="padding: 0.5rem; height: 100%; display: flex; flex-direction: column;">
                 <p style="margin-bottom: 1rem; line-height: 1.6; color: var(--text-secondary); font-size: 0.92rem;">
-                    VPX can't load Pin2DMD .pac colorizations directly. This tool finds unconverted .pac files in your
-                    tables' <code>pinmame/altcolor/</code> folders and converts them in place to the
-                    <code>pin2dmd.pal</code> + <code>pin2dmd.vni</code> pair VPX uses. Source files are never modified or deleted.
+                    VPX 10.9 can't load older DMD color files directly. Drop in a color file below and this tool
+                    converts it — whatever format it is — and places it in the table you choose. Files already
+                    sitting in your tables are listed underneath and can all be converted in place.
+                    Source files are never modified or deleted.
                 </p>
+
+                <!-- Drop Section -->
+                <div style="background: var(--bg-surface); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1.5rem;">
+                    <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.6rem;">Add a Color File</div>
+                    <div id="dmd-dropzone" style="border: 2px dashed var(--glass-border); border-radius: 12px; padding: 1.1rem 1rem; text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s;">
+                        <div style="font-size: 0.9rem; color: var(--text-secondary);">Drop a color file here, or click to choose one</div>
+                        <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 0.25rem;">.pac, .cRZ, or a .zip holding one</div>
+                    </div>
+                    <input type="file" id="dmd-file-input" accept=".pac,.crz,.zip,.pal,.vni,.fsq,.cromc" style="display: none;">
+                    <div id="dmd-drop-file-row" style="display: none; margin-top: 0.75rem; font-size: 0.88rem; color: var(--text-primary);"></div>
+                    <div style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.75rem;">
+                        <select id="dmd-table-select" disabled
+                            style="flex: 1; padding: 0.55rem 0.75rem; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.15); color: var(--text-primary); font-size: 0.9rem;">
+                            <option value="">Choose a file first…</option>
+                        </select>
+                        <button class="btn btn-primary" id="btn-dmd-place" disabled style="opacity: 0.5;" onclick="ToolsPage.placeDroppedFile()">Convert &amp; Place</button>
+                    </div>
+                    <div id="dmd-drop-result" style="font-size: 0.85rem; margin-top: 0.6rem;"></div>
+                </div>
 
                 <!-- Key Section -->
                 <div id="pac-key-section" style="background: var(--bg-surface); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1.5rem;">
@@ -2809,7 +2832,7 @@ const ToolsPage = {
                 <!-- Scan List Section -->
                 <div style="flex: 1; min-height: 0; display: flex; flex-direction: column;">
                     <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
-                        <span style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Unconverted PAC Files</span>
+                        <span style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Color Files in Your Tables</span>
                         <span id="pac-count" class="badge" style="background: var(--glass-border); color: var(--text-secondary);">0 files</span>
                     </div>
                     <div id="pac-file-list" style="flex: 1; overflow-y: auto; background: rgba(0,0,0,0.1); border-radius: 12px; border: 1px solid var(--glass-border); padding: 0.5rem;">
@@ -2821,17 +2844,41 @@ const ToolsPage = {
 
                 <div style="display: flex; justify-content: flex-end; margin-top: 1rem;">
                     <button class="btn btn-primary" id="btn-convert-pacs" onclick="ToolsPage.convertPacs()">
-                        Convert Selected
+                        Convert All
                     </button>
                 </div>
 
-                <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1rem; text-align: center;">
-                    Conversion by <a href="https://github.com/KrakenByteKraken/pac2vni" target="_blank" style="color: var(--accent-blue); text-decoration: none;">pac2vni © KrakenByte</a> (GPL-3.0)
+                <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1rem; text-align: center; line-height: 1.7;">
+                    PAC conversion by <a href="https://github.com/KrakenByteKraken/pac2vni" target="_blank" style="color: var(--accent-blue); text-decoration: none;">pac2vni © KrakenByte</a> (GPL-3.0)<br>
+                    Serum conversion by <a href="https://github.com/PPUC/libserum" target="_blank" style="color: var(--accent-blue); text-decoration: none;">libserum © PPUC</a> (GPL)
                 </div>
             </div>
         `;
 
         panel.classList.add('open');
+
+        const dropzone = document.getElementById('dmd-dropzone');
+        const fileInput = document.getElementById('dmd-file-input');
+        dropzone.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', () => {
+            if (fileInput.files && fileInput.files[0]) this.setDmdFile(fileInput.files[0]);
+            fileInput.value = '';
+        });
+        ['dragenter', 'dragover'].forEach(evt => dropzone.addEventListener(evt, (e) => {
+            e.preventDefault();
+            dropzone.style.borderColor = 'var(--accent-blue)';
+            dropzone.style.background = 'rgba(59, 130, 246, 0.08)';
+        }));
+        ['dragleave', 'drop'].forEach(evt => dropzone.addEventListener(evt, (e) => {
+            e.preventDefault();
+            dropzone.style.borderColor = 'var(--glass-border)';
+            dropzone.style.background = 'transparent';
+        }));
+        dropzone.addEventListener('drop', (e) => {
+            const files = e.dataTransfer && e.dataTransfer.files;
+            if (files && files[0]) this.setDmdFile(files[0]);
+        });
+
         this.loadPacKey();
         this.loadPacScan();
     },
@@ -2840,7 +2887,102 @@ const ToolsPage = {
         document.getElementById('pac-converter-panel').classList.remove('open');
     },
 
-    _renderPacKeySection(keySet, keyMasked = '') {
+    dmdFile: null,
+    dmdTables: [],
+    pacResults: {},
+
+    async setDmdFile(file) {
+        this.dmdFile = file;
+        const row = document.getElementById('dmd-drop-file-row');
+        const result = document.getElementById('dmd-drop-result');
+        if (row) {
+            row.style.display = 'block';
+            row.innerHTML = `Selected: <strong>${this._pacEsc(file.name)}</strong> · ${this._pacFormatBytes(file.size)}`;
+        }
+        if (result) result.innerHTML = '';
+        await this.loadDmdTables(file.name);
+    },
+
+    async loadDmdTables(filename) {
+        const select = document.getElementById('dmd-table-select');
+        const btn = document.getElementById('btn-dmd-place');
+        if (!select) return;
+        select.disabled = true;
+        select.innerHTML = '<option value="">Loading tables…</option>';
+        try {
+            const res = await fetch('/api/tools/pac/tables?filename=' + encodeURIComponent(filename || ''));
+            const data = await res.json();
+            this.dmdTables = data.tables || [];
+            if (this.dmdTables.length === 0) {
+                select.innerHTML = '<option value="">No tables with a known ROM</option>';
+                return;
+            }
+            select.innerHTML = this.dmdTables.map(t =>
+                `<option value="${t.id}">${this._pacEsc(t.name)} (${this._pacEsc(t.rom)})</option>`
+            ).join('');
+            if (data.suggested_id != null) {
+                select.value = String(data.suggested_id);
+            }
+            select.disabled = false;
+            if (btn) { btn.disabled = false; btn.style.opacity = '1'; }
+        } catch (e) {
+            select.innerHTML = '<option value="">Could not load tables</option>';
+        }
+    },
+
+    async placeDroppedFile() {
+        if (!this.dmdFile) {
+            Toast.error('Choose a color file first.');
+            return;
+        }
+        const select = document.getElementById('dmd-table-select');
+        const tableId = select ? select.value : '';
+        if (!tableId) {
+            Toast.error('Choose the table this file belongs to.');
+            return;
+        }
+        const btn = document.getElementById('btn-dmd-place');
+        const result = document.getElementById('dmd-drop-result');
+        const originalContent = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<div class="spinner" style="width: 14px; height: 14px;"></div> Working...';
+        if (result) result.innerHTML = '';
+
+        try {
+            const formData = new FormData();
+            formData.append('file', this.dmdFile);
+            formData.append('table_id', tableId);
+            const res = await fetch('/api/tools/pac/drop', { method: 'POST', body: formData });
+            const data = await res.json();
+            if (data.success) {
+                const placed = (data.outputs || []).join(' + ');
+                if (result) {
+                    result.style.color = 'var(--accent-emerald)';
+                    result.textContent = `✓ Placed ${placed} in ${data.table}.${data.note ? ' ' + data.note : ''}`;
+                }
+                Toast.success(`Color file placed in ${data.table}.`);
+                this.loadPacScan();
+            } else {
+                if (result) {
+                    result.style.color = '#ef4444';
+                    result.textContent = `✗ ${data.error || 'Failed'}`;
+                }
+                Toast.error(data.error || 'Failed to place the file.');
+                if (data.needs_key) {
+                    this.loadPacKey();
+                    const keyBox = document.getElementById('pac-key-section');
+                    if (keyBox) keyBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+            }
+        } catch (e) {
+            Toast.error('Error placing file: ' + e.message);
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = originalContent;
+        }
+    },
+
+    _renderPacKeySection(keySet, keyMasked = '', discovered = null) {
         const box = document.getElementById('pac-key-section');
         if (!box) return;
 
@@ -2886,7 +3028,34 @@ const ToolsPage = {
                     No key saved yet. <a href="https://www.vpforums.org/index.php?showtopic=56287" target="_blank" style="color: var(--accent-blue); text-decoration: none;">Where do I find the key?</a>
                     Windows users: it's the <code>vni.key</code> value in your DmdDevice.ini.
                 </div>
+                ${(discovered && discovered.available) ? `
+                <div style="display: flex; align-items: center; gap: 0.6rem; margin-top: 0.75rem; padding: 0.6rem 0.75rem; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.25); border-radius: 8px;">
+                    <div style="font-size: 0.82rem; color: var(--text-secondary); flex: 1;">
+                        A PAC key was found in your <strong>${this._pacEsc(discovered.source)}</strong> (<span style="letter-spacing: 0.08em;">${this._pacEsc(discovered.key_masked || '')}</span>).
+                    </div>
+                    <button class="btn btn-primary" id="btn-use-discovered-key" onclick="ToolsPage.useDiscoveredKey()">Use It</button>
+                </div>` : ''}
             `;
+        }
+    },
+
+    async useDiscoveredKey() {
+        const btn = document.getElementById('btn-use-discovered-key');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch('/api/tools/pac/key/discover', { method: 'POST' });
+            const data = await res.json();
+            if (data.success) {
+                this.pacKeySet = true;
+                Toast.success(`PAC key saved from ${data.source}.`);
+                this._renderPacKeySection(true, data.key_masked || '');
+            } else {
+                Toast.error(data.error || 'No key was found.');
+                if (btn) btn.disabled = false;
+            }
+        } catch (e) {
+            Toast.error('Error saving key: ' + e.message);
+            if (btn) btn.disabled = false;
         }
     },
 
@@ -2895,7 +3064,7 @@ const ToolsPage = {
             const res = await fetch('/api/tools/pac/key');
             const data = await res.json();
             this.pacKeySet = !!data.key_set;
-            this._renderPacKeySection(this.pacKeySet, data.key_masked || '');
+            this._renderPacKeySection(this.pacKeySet, data.key_masked || '', data.discovered || null);
         } catch (e) {
             const box = document.getElementById('pac-key-section');
             if (box) box.innerHTML = '<div style="font-size: 0.82rem; color: #f87171;">Could not check key status.</div>';
@@ -2984,16 +3153,23 @@ const ToolsPage = {
         if (this.pacItems.length === 0) {
             list.innerHTML = `
                 <div style="text-align: center; padding: 3rem 1rem; color: var(--text-tertiary); font-style: italic; font-size: 0.9rem;">
-                    No unconverted PAC files found.
+                    No unconverted color files found.
                 </div>
             `;
             return;
         }
 
-        list.innerHTML = this.pacItems.map((item, i) => `
+        list.innerHTML = this.pacItems.map((item) => {
+            const last = this.pacResults[item.id];
+            let status;
+            if (last && !last.success) {
+                status = `<span style="font-size: 0.8rem; color: #ef4444; white-space: nowrap; margin-left: 0.75rem;">✗ ${this._pacEsc(last.error || 'Failed')}</span>`;
+            } else {
+                status = `<span style="font-size: 0.8rem; color: var(--text-tertiary); white-space: nowrap; margin-left: 0.75rem;">Not converted yet</span>`;
+            }
+            return `
             <div style="display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.75rem; background: var(--bg-surface); border-radius: 8px; margin-bottom: 0.4rem; border: 1px solid var(--glass-border);">
                 <div style="display: flex; align-items: center; gap: 0.6rem; overflow: hidden;">
-                    <input type="checkbox" class="pac-row-check" data-idx="${i}" checked>
                     <div style="overflow: hidden;">
                         <div style="font-size: 0.85rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                             ${this._pacEsc(item.table)}
@@ -3004,26 +3180,25 @@ const ToolsPage = {
                         </div>
                     </div>
                 </div>
-                <span id="pac-status-${i}" style="font-size: 0.8rem; color: var(--text-tertiary); white-space: nowrap; margin-left: 0.75rem;"></span>
-            </div>
-        `).join('');
+                ${status}
+            </div>`;
+        }).join('');
     },
 
     async convertPacs() {
-        const checks = document.querySelectorAll('.pac-row-check:checked');
-        const ids = Array.from(checks).map(c => this.pacItems[parseInt(c.dataset.idx)].id);
+        const ids = this.pacItems.map(item => item.id);
         if (ids.length === 0) {
-            Toast.error('Nothing selected to convert.');
+            Toast.error('Nothing to convert.');
             return;
         }
-        if (!this.pacKeySet) {
+        // If the user typed a key but never saved it, save it now so
+        // PAC files in the batch can convert.
+        const hasPac = this.pacItems.some(item => item.kind === 'pac');
+        if (hasPac && !this.pacKeySet) {
             const input = document.getElementById('pac-key-input');
-            if (!input || !input.value.trim()) {
-                Toast.error('Save your PAC key first.');
-                return;
+            if (input && input.value.trim()) {
+                await this.savePacKey();
             }
-            await this.savePacKey();
-            if (!this.pacKeySet) return;
         }
 
         const btn = document.getElementById('btn-convert-pacs');
@@ -3038,32 +3213,20 @@ const ToolsPage = {
                 body: JSON.stringify({ ids })
             });
             const data = await res.json();
-            const byId = {};
-            (data.results || []).forEach(r => { byId[r.id] = r; });
-
-            this.pacItems.forEach((item, i) => {
-                const status = document.getElementById(`pac-status-${i}`);
-                const r = byId[item.id];
-                if (!status || !r) return;
-                if (r.success) {
-                    status.style.color = 'var(--accent-emerald)';
-                    status.textContent = `✓ pal ${this._pacFormatBytes(r.pal_size)} · ${r.fsq ? 'fsq' : 'vni'} ${this._pacFormatBytes(r.vni_size)}`;
-                } else {
-                    status.style.color = '#ef4444';
-                    status.textContent = `✗ ${r.error || 'Failed'}`;
-                }
-            });
+            this.pacResults = {};
+            (data.results || []).forEach(r => { this.pacResults[r.id] = r; });
 
             if (data.converted > 0) {
-                Toast.success(`Converted ${data.converted} PAC file${data.converted === 1 ? '' : 's'}.`);
+                Toast.success(`Converted ${data.converted} file${data.converted === 1 ? '' : 's'}.`);
             } else {
                 Toast.error('No files were converted. See the per-file errors.');
             }
-            // Converted rows drop out of a fresh scan; keep failures visible above,
-            // so only rescan when everything succeeded.
-            if (data.converted === ids.length) {
-                this.loadPacScan();
+            if ((data.results || []).some(r => r.needs_key)) {
+                this.loadPacKey();
             }
+            // Converted rows drop out of a fresh scan; failures stay
+            // listed with their reason (kept in pacResults above).
+            await this.loadPacScan();
         } catch (e) {
             Toast.error('Error during conversion: ' + e.message);
         } finally {
