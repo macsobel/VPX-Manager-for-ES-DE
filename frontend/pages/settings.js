@@ -418,6 +418,19 @@ const SettingsPage = {
                             ${this._renderDirInput('setting-esde-media-dir', 'ES-DE Downloaded Media Directory', data.esde_media_dir, 'Directory for ES-DE downloaded media', false, data.is_local)}
                         </div>
 
+                        ${data.platform === 'darwin' ? `
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); margin-top: var(--space-sm);">
+                            <div>
+                                <label class="input-label" for="setting-hide-cursor" style="margin-bottom: 2px;">Hide cursor while playing</label>
+                                <div style="font-size: 0.85rem; color: var(--text-tertiary);">While ES-DE or VPX is running, hide the mouse cursor after it has been still for 15 seconds. Moving the mouse brings it back.</div>
+                            </div>
+                            <label class="switch" style="margin: 0; flex-shrink: 0;">
+                                <input type="checkbox" id="setting-hide-cursor" ${data.hide_cursor_enabled ? 'checked' : ''}>
+                                <span class="slider round"></span>
+                            </label>
+                        </div>
+                        ` : ''}
+
 <!-- 
                         <div style="margin-top: var(--space-xs);">
                             <button type="button" class="btn btn-secondary btn-sm" id="btn-migrate-media">Migrate Existing Media</button>
@@ -587,6 +600,11 @@ const SettingsPage = {
                 display_count: parseInt(getVal('setting-display-count')) || 2,
                 screenscraper_username: getVal('setting-ss-user'),
                 screenscraper_password: getVal('setting-ss-pass'),
+                // Only sent when the toggle was rendered (macOS hosts),
+                // so saving from elsewhere can never clear the setting.
+                ...(document.getElementById('setting-hide-cursor')
+                    ? { hide_cursor_enabled: document.getElementById('setting-hide-cursor').checked }
+                    : {}),
 
             };
 

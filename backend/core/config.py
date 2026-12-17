@@ -197,6 +197,10 @@ class AppConfig(BaseModel):
     # "Focus ES-DE" menu toggle: when enabled, ES-DE is brought to the
     # forefront when it launches and after a table (VPX) closes.
     esde_focus_enabled: bool = False
+    # "Hide cursor while playing" toggle (macOS menu + Settings page):
+    # while ES-DE or VPX runs, the cursor hides after 15s without mouse
+    # movement. See backend.services.cursor_hider_service.
+    hide_cursor_enabled: bool = False
     media_storage_mode: str = "standard"  # Options: "portable", "standard", "custom"
     esde_media_dir: str = "~/ES-DE/downloaded_media/vpinball"
     # New: Separate directory for ES-DE gamelists (typically ~/ES-DE/gamelists/vpinball)
