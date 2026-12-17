@@ -75,6 +75,7 @@ from backend.routers import (
     vpmu,
     pinone,
     headtracking,
+    esde_app,
     plugins as plugins_router,
     vbs_manager,
     ini_manager,
@@ -266,6 +267,7 @@ app.include_router(tools.router)
 app.include_router(vpmu.router)
 app.include_router(pinone.router)
 app.include_router(headtracking.router)
+app.include_router(esde_app.router)
 app.include_router(plugins_router.router)
 app.include_router(vbs_manager.router)
 app.include_router(ini_manager.router)
