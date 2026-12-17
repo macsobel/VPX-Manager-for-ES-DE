@@ -38,12 +38,12 @@ jobs:
       matrix:
         include:
           - asset: serum-concentrate-macos-arm64
-            runner: macos-14
+            runner: macos-15
             platform: macos
             arch: arm64
             osx_arches: arm64
           - asset: serum-concentrate-macos-x64
-            runner: macos-14
+            runner: macos-15-intel
             platform: macos
             arch: x64
             osx_arches: x86_64
