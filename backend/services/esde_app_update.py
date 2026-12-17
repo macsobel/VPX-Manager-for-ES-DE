@@ -1,0 +1,1076 @@
+"""ES-DE App release update check and one-click download/install.
+
+ES-DE (EmulationStation Desktop Edition, https://es-de.org/) is a
+separate project; VPX Manager never bundles its binaries. This
+service adds the update flow on top of
+:mod:`backend.services.esde_app_setup`, mirroring the Head Tracking
+update flow (:mod:`backend.services.headtracking_update`):
+
+- **Check (on-visit only).** When the Tools page's ES-DE App
+  drawer loads, :func:`update_status` compares the installed
+  version against the latest release published on the ES-DE
+  project's own Forgejo instance (git.es-de.org). There is no
+  background polling and no startup check. Results are cached in
+  a small state file for :data:`CHECK_INTERVAL_SECONDS`, and every
+  failure is silent (the drawer just shows what it knows).
+
+- **Prompt-first install.** Nothing is ever downloaded until the
+  user presses the button. :func:`perform_update` then fetches the
+  release file for this platform from the official package server
+  (packages.es-de.org), backs up the current install, and hands
+  the verified file to
+  :func:`backend.services.esde_app_setup.install_artifact`.
+
+- **Verification.** ES-DE publishes no checksums or hashes for
+  its downloads (checked Dec 17, 2026: no sums file in the release
+  directory, none in the release notes or user guide), so —
+  unlike Head Tracking, which refuses without a digest — the
+  download is verified by exact byte size against the official
+  server's Content-Length, and its SHA-256 is computed and kept
+  in the install record. The drawer copy says this plainly.
+
+- **Safeguards.** The app is never replaced while ES-DE is
+  running — the update defers with a clear message instead. The
+  previous install is copied to a dated backup folder in the
+  support directory before replacement, and
+  :func:`rollback_update` restores the newest backup.
+
+Installed-version detection: the manager's install record is
+authoritative; on macOS the app bundle's own
+CFBundleShortVersionString is used for installs the manager did
+not make. An AppImage the manager did not install reports
+version ``None`` ("unknown") and the drawer offers the install
+without claiming a version.
+
+Pure stdlib. Public functions take the same overrides as
+:mod:`backend.services.esde_app_setup` (``home``, ``os_name``,
+``machine``, ``support_dir``, ``apps_dir``) and an ``opener`` test
+seam: a callable ``opener(url, timeout)`` returning response
+bytes (or a file-like object with ``read()``).
+"""
+
+import hashlib
+import json
+import logging
+import os
+import platform
+import re
+import shutil
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+from backend.services import esde_app_setup, vpmu_setup
+from backend.services.task_registry import task_registry
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "RELEASES_API_URL",
+    "RELEASES_PAGE_URL",
+    "DOWNLOAD_BASE_URL",
+    "CHECK_INTERVAL_SECONDS",
+    "STATE_FILENAME",
+    "TASK_ID",
+    "parse_version",
+    "compare_versions",
+    "release_version",
+    "platform_asset_name",
+    "select_asset",
+    "detect_installed",
+    "check_latest",
+    "update_status",
+    "perform_update",
+    "start_update",
+    "rollback_update",
+    "latest_backup",
+]
+
+# ── Published locations ─────────────────────────────────────────────
+
+FORGEJO_HOST = "git.es-de.org"
+PACKAGES_HOST = "packages.es-de.org"
+RELEASES_API_URL = (
+    "https://git.es-de.org/api/v1/repos/application/es-de-frontend"
+    "/releases?limit=10"
+)
+RELEASES_PAGE_URL = "https://git.es-de.org/application/es-de-frontend/releases"
+DOWNLOAD_BASE_URL = "https://packages.es-de.org/release"
+
+# Hosts an API fetch or download may legitimately touch. ES-DE
+# serves its files directly (no CDN redirect dance like GitHub),
+# but the final URL after any redirect is still re-validated.
+_API_HOSTS = frozenset({FORGEJO_HOST})
+_DOWNLOAD_HOSTS = frozenset({PACKAGES_HOST, FORGEJO_HOST})
+
+# ── Limits / cadence ────────────────────────────────────────────────
+
+CHECK_INTERVAL_SECONDS = 4 * 3600
+FETCH_TIMEOUT = 10  # seconds, API
+DOWNLOAD_TIMEOUT = 60  # seconds per read on the download
+MAX_API_BYTES = 2 * 1024 * 1024
+MAX_PACKAGE_BYTES = 512 * 1024 * 1024
+
+STATE_FILENAME = "esde_app_update.json"
+BACKUP_DIR_NAME = "esde-app-backups"
+DOWNLOAD_DIR_NAME = "esde-app-downloads"
+
+_DISABLE_ENV = "VPX_MANAGER_DISABLE_ESDE_APP_UPDATES"
+
+TASK_ID = "esde-app-update"
+
+_VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)")
+
+
+# ── Versions ────────────────────────────────────────────────────────
+
+
+def parse_version(value):
+    """Leading dotted-numeric version as an int tuple, or None.
+
+    Accepts ``"3.5.0"``, ``"v3.5.0"`` and trailing junk after the
+    numeric part.
+    """
+    if not isinstance(value, str):
+        return None
+    m = _VERSION_RE.match(value.strip())
+    if not m:
+        return None
+    try:
+        return tuple(int(p) for p in m.group(1).split("."))
+    except ValueError:
+        return None
+
+
+def release_version(tag):
+    """Display version for a release tag ("v3.5.0" -> "3.5.0")."""
+    parts = parse_version(tag)
+    if parts is None:
+        return None
+    return ".".join(str(p) for p in parts)
+
+
+def _pad(parts, length=3):
+    return (parts + (0,) * length)[:length]
+
+
+def compare_versions(a, b):
+    """-1/0/1 comparing two version strings; None if either is bad."""
+    pa, pb = parse_version(a), parse_version(b)
+    if pa is None or pb is None:
+        return None
+    n = max(len(pa), len(pb), 3)
+    pa, pb = _pad(pa, n), _pad(pb, n)
+    if pa < pb:
+        return -1
+    if pa > pb:
+        return 1
+    return 0
+
+
+def is_newer(candidate, installed):
+    """True when ``candidate`` is a strictly newer version."""
+    return compare_versions(candidate, installed) == 1
+
+
+# ── Platform asset selection ────────────────────────────────────────
+
+
+def _platform_asset(os_name=None, machine=None):
+    """(kind, filename) scheme for this machine's release file.
+
+    macOS ships two DMGs (the filename carries the version, filled
+    in by :func:`platform_asset_name`); Linux ships AppImages under
+    fixed default filenames. Anything else maps to None.
+    """
+    os_name = vpmu_setup._norm_os(os_name)
+    machine = (machine or platform.machine() or "").lower()
+    arm = machine in ("arm64", "aarch64")
+    if os_name == "Darwin":
+        return ("dmg", "ES-DE_{version}-arm64.dmg" if arm
+                else "ES-DE_{version}-x64.dmg")
+    if os_name == "Linux":
+        return ("appimage", "ES-DE_aarch64.AppImage" if arm
+                else "ES-DE_x64.AppImage")
+    return None
+
+
+def platform_asset_name(tag, os_name=None, machine=None):
+    """Expected release filename for this platform, or None."""
+    spec = _platform_asset(os_name, machine)
+    if not spec or not tag:
+        return None
+    version = release_version(tag)
+    if version is None:
+        return None
+    return spec[1].format(version=version)
+
+
+def _safe_asset_name(name):
+    """True when ``name`` is a single plain filename (no path traversal)."""
+    if not isinstance(name, str) or not name or name in (".", ".."):
+        return False
+    if "/" in name or "\\" in name:
+        return False
+    return Path(name).name == name
+
+
+def select_asset(release, os_name=None, machine=None):
+    """Pick this platform's download from a release, or None.
+
+    ``release`` is a Forgejo release object (dict with ``tag_name``
+    and ``assets``). The asset must be listed in the release under
+    the exact expected filename; the download URL is the canonical
+    packages.es-de.org one the ES-DE website itself links to.
+    Returns ``{"name", "url", "kind"}``.
+    """
+    if not isinstance(release, dict):
+        return None
+    spec = _platform_asset(os_name, machine)
+    if not spec:
+        return None
+    kind = spec[0]
+    expected = platform_asset_name(release.get("tag_name"), os_name, machine)
+    if not expected or not _safe_asset_name(expected):
+        return None
+    version = release_version(release.get("tag_name"))
+    if version is None:
+        return None
+    for asset in release.get("assets") or []:
+        if isinstance(asset, dict) and asset.get("name") == expected:
+            return {
+                "name": expected,
+                "url": f"{DOWNLOAD_BASE_URL}/{version}/{expected}",
+                "kind": kind,
+            }
+    return None
+
+
+def unsupported_reason(os_name=None, machine=None):
+    """Why automatic install is unavailable on this platform."""
+    return (
+        "The ES-DE App tool installs on macOS and Linux. Use the "
+        "official ES-DE website for other systems."
+    )
+
+
+# ── Update state file ───────────────────────────────────────────────
+
+
+def _support_dir(overrides):
+    return vpmu_setup._support_dir(overrides)
+
+
+def _state_path(support):
+    return Path(support) / STATE_FILENAME
+
+
+def _read_state(support):
+    try:
+        data = json.loads(_state_path(support).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_state(support, state):
+    support = Path(support)
+    support.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(support), prefix=".esde_app_update.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+        os.replace(tmp_name, _state_path(support))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _record_state(support, state):
+    """Best-effort state write: a state failure never fails a check."""
+    try:
+        _write_state(support, state)
+    except Exception as e:
+        logger.warning(f"esde app update: could not write state file: {e}")
+
+
+def _backups_dir(support):
+    return Path(support) / BACKUP_DIR_NAME
+
+
+def _downloads_dir(support):
+    return Path(support) / DOWNLOAD_DIR_NAME
+
+
+# ── Fetching ────────────────────────────────────────────────────────
+
+
+def _validate_host(url, hosts):
+    parts = urllib.parse.urlparse(str(url))
+    if parts.scheme != "https" or parts.hostname not in hosts:
+        raise ValueError(f"refusing to fetch unexpected URL: {url!r}")
+    return str(url)
+
+
+def _fetch(url, cap, opener=None, timeout=FETCH_TIMEOUT):
+    """Fetch ``url`` returning at most ``cap`` bytes (else raise).
+
+    Same opener seam as the other update services: a callable
+    ``opener(url, timeout)`` returning bytes or a file-like object.
+    Without an opener, urllib is used and the final URL after
+    redirects is re-validated before reading.
+    """
+    _validate_host(url, _API_HOSTS)
+    if opener is not None:
+        result = opener(url, timeout)
+        if hasattr(result, "read"):
+            geturl = getattr(result, "geturl", None)
+            if callable(geturl):
+                _validate_host(geturl(), _API_HOSTS | _DOWNLOAD_HOSTS)
+            data = result.read(cap + 1)
+        else:
+            data = result
+    else:
+        request = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "VPX-Manager ES-DE App update check",
+                "Accept": "application/json",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            _validate_host(response.geturl(), _API_HOSTS | _DOWNLOAD_HOSTS)
+            data = response.read(cap + 1)
+    if not isinstance(data, (bytes, bytearray)):
+        raise ValueError(f"fetch of {url} did not return bytes")
+    data = bytes(data)
+    if len(data) > cap:
+        raise ValueError(f"fetch of {url} exceeds {cap} byte cap")
+    return data
+
+
+def _expected_size(url, opener=None):
+    """The official server's Content-Length for ``url``, or None.
+
+    ES-DE publishes no checksums, so the byte size is the download
+    verification. With an opener (the test seam) no HEAD request is
+    made and the size stays unknown — tests monkeypatch this
+    function when they need a known size.
+    """
+    if opener is not None:
+        return None
+    try:
+        _validate_host(url, _DOWNLOAD_HOSTS)
+        request = urllib.request.Request(
+            url,
+            method="HEAD",
+            headers={"User-Agent": "VPX-Manager ES-DE App update"},
+        )
+        with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT) as response:
+            _validate_host(response.geturl(), _DOWNLOAD_HOSTS)
+            length = response.headers.get("Content-Length")
+            return int(length) if length else None
+    except Exception as e:
+        logger.warning(f"esde app update: size check failed for {url}: {e}")
+        return None
+
+
+def _download_to_file(url, dest, cap, opener=None, progress=None):
+    """Stream ``url`` to ``dest`` (at most ``cap`` bytes).
+
+    Returns the byte count. ``progress(downloaded, total_or_0)`` is
+    called as data arrives when given. With an opener, the whole
+    payload comes back at once (the test seam).
+    """
+    _validate_host(url, _DOWNLOAD_HOSTS)
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    downloaded = 0
+    if opener is not None:
+        result = opener(url, DOWNLOAD_TIMEOUT)
+        if hasattr(result, "read"):
+            chunks = []
+            while True:
+                chunk = result.read(256 * 1024)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            data = b"".join(chunks)
+        else:
+            data = result
+        if not isinstance(data, (bytes, bytearray)):
+            raise ValueError(f"download of {url} did not return bytes")
+        data = bytes(data)
+        if len(data) > cap:
+            raise ValueError(f"download of {url} exceeds {cap} byte cap")
+        dest.write_bytes(data)
+        if progress:
+            progress(len(data), len(data))
+        return len(data)
+
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "VPX-Manager ES-DE App update"}
+    )
+    with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT) as response:
+        _validate_host(response.geturl(), _DOWNLOAD_HOSTS)
+        total = 0
+        length = response.headers.get("Content-Length") if response.headers else None
+        try:
+            total = int(length) if length else 0
+        except (TypeError, ValueError):
+            total = 0
+        with open(dest, "wb") as fh:
+            while True:
+                chunk = response.read(256 * 1024)
+                if not chunk:
+                    break
+                downloaded += len(chunk)
+                if downloaded > cap:
+                    raise ValueError(
+                        f"download of {url} exceeds {cap} byte cap"
+                    )
+                fh.write(chunk)
+                if progress:
+                    progress(downloaded, total)
+    return downloaded
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+# ── Installed-version detection ─────────────────────────────────────
+
+
+def detect_installed(**overrides):
+    """What ES-DE is installed, and how the version is known.
+
+    Returns ``{"installed", "version", "source", "install"}``. The
+    manager's install record is authoritative when it describes
+    the install actually found; on macOS an unmanaged install
+    still reports its bundle version (source ``"bundle"``). An
+    unmanaged AppImage reports version None.
+    """
+    support = _support_dir(overrides)
+    install = esde_app_setup.check_install(**overrides)
+    result = {
+        "installed": bool(install.get("installed")),
+        "version": None,
+        "source": None,
+        "install": install,
+    }
+    if not result["installed"]:
+        return result
+    record = esde_app_setup._read_state(support)
+    recorded_version = record.get("version")
+    recorded_path = record.get("path")
+    if (
+        isinstance(recorded_version, str)
+        and parse_version(recorded_version) is not None
+        and recorded_path == install.get("path")
+    ):
+        result["version"] = recorded_version
+        result["source"] = "record"
+    elif install.get("detected_version"):
+        result["version"] = install["detected_version"]
+        result["source"] = "bundle"
+    return result
+
+
+# ── The release check ───────────────────────────────────────────────
+
+
+def _updates_disabled():
+    return os.environ.get(_DISABLE_ENV, "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _release_summary(release, overrides):
+    """The state-file/public summary of one release object."""
+    tag = release.get("tag_name") or ""
+    asset = select_asset(
+        release,
+        os_name=overrides.get("os_name"),
+        machine=overrides.get("machine"),
+    )
+    return {
+        "tag": tag,
+        "version": release_version(tag),
+        "release_url": release.get("html_url") or RELEASES_PAGE_URL,
+        "published_at": release.get("published_at"),
+        "asset_name": (asset or {}).get("name"),
+        "asset_url": (asset or {}).get("url"),
+        "asset_kind": (asset or {}).get("kind"),
+        "asset_supported": asset is not None,
+    }
+
+
+def _fetch_latest_release(opener=None):
+    """The newest published (non-draft, non-prerelease) ES-DE release."""
+    raw = _fetch(RELEASES_API_URL, MAX_API_BYTES, opener=opener)
+    releases = json.loads(raw.decode("utf-8"))
+    if not isinstance(releases, list):
+        raise ValueError("releases response is not a list")
+    for release in releases:
+        if not isinstance(release, dict):
+            continue
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        if parse_version(release.get("tag_name")) is not None:
+            return release
+    raise ValueError("no ES-DE release found")
+
+
+def check_latest(support_dir=None, now=None, opener=None, force=False, **overrides):
+    """Latest-release info, cached for CHECK_INTERVAL_SECONDS.
+
+    Returns ``{"latest": summary|None, "checked": bool, "error":
+    str|None, "last_check": float|None}``. ``checked`` is True when
+    a live fetch happened during this call. Never raises.
+    """
+    overrides = dict(overrides)
+    if support_dir is not None:
+        overrides["support_dir"] = support_dir
+    support = _support_dir(overrides)
+    now = float(time.time() if now is None else now)
+    state = _read_state(support)
+    cached = state.get("latest") if isinstance(state.get("latest"), dict) else None
+    last_check = state.get("last_check")
+    last_check = float(last_check) if isinstance(last_check, (int, float)) else None
+
+    if (
+        not force
+        and cached
+        and last_check is not None
+        and now - last_check < CHECK_INTERVAL_SECONDS
+    ):
+        return {"latest": cached, "checked": False, "error": None,
+                "last_check": last_check}
+
+    # Record the attempt up front: a failed check throttles too.
+    state["last_check"] = now
+    _record_state(support, state)
+    try:
+        release = _fetch_latest_release(opener=opener)
+        summary = _release_summary(release, overrides)
+    except Exception as e:
+        logger.warning(f"esde app update check failed: {e}")
+        return {"latest": cached, "checked": True, "error": str(e),
+                "last_check": now}
+    state["latest"] = summary
+    state["last_check"] = now
+    _record_state(support, state)
+    return {"latest": summary, "checked": True, "error": None,
+            "last_check": now}
+
+
+def _state_for(installed_info, latest):
+    """The drawer state from installed + latest knowledge."""
+    if not installed_info["installed"]:
+        return "not_installed"
+    if latest is None:
+        return "error"
+    installed = installed_info["version"]
+    if installed is None:
+        return "unknown_version"
+    if is_newer(latest["version"], installed):
+        return "update_available"
+    return "up_to_date"
+
+
+def update_status(now=None, opener=None, force=False, **overrides):
+    """Everything the Tools page ES-DE App drawer needs. Never raises.
+
+    Keys mirror the Head Tracking card's status, plus
+    ``install_path`` and ``data_dir`` (where the app lives, and
+    where the user's untouchable ES-DE data tree lives).
+    """
+    info = {
+        "state": "error",
+        "installed_version": None,
+        "installed_source": None,
+        "latest_version": None,
+        "latest_tag": None,
+        "release_url": RELEASES_PAGE_URL,
+        "asset_name": None,
+        "asset_supported": False,
+        "unsupported_reason": None,
+        "last_check": None,
+        "last_check_iso": None,
+        "check_error": None,
+        "install_path": None,
+        "data_dir": None,
+        "backup": None,
+        "remnants": False,
+        "task": None,
+    }
+    try:
+        support = _support_dir(overrides)
+        installed = detect_installed(**overrides)
+        info["installed_version"] = installed["version"]
+        info["installed_source"] = installed["source"]
+        info["install_path"] = installed["install"].get("path")
+        info["data_dir"] = installed["install"].get("data_dir")
+        backup = latest_backup(support)
+        if backup is not None:
+            info["backup"] = {
+                "name": backup["name"],
+                "version": backup["version"],
+                "created": backup["created"],
+            }
+        info["remnants"] = bool(
+            installed["installed"]
+            or esde_app_setup._read_state(support)
+            or backup is not None
+        )
+        if _updates_disabled():
+            info["state"] = "disabled"
+            return info
+        check = check_latest(
+            now=now, opener=opener, force=force, **overrides
+        )
+        info["last_check"] = check["last_check"]
+        if check["last_check"] is not None:
+            info["last_check_iso"] = datetime.fromtimestamp(
+                check["last_check"], tz=timezone.utc
+            ).isoformat()
+        info["check_error"] = check["error"]
+        latest = check["latest"]
+        if latest:
+            info["latest_version"] = latest["version"]
+            info["latest_tag"] = latest["tag"]
+            info["release_url"] = latest["release_url"] or RELEASES_PAGE_URL
+            info["asset_name"] = latest["asset_name"]
+            info["asset_supported"] = bool(latest["asset_supported"])
+        if not info["asset_supported"] and (
+            latest is not None
+            or _platform_asset(
+                os_name=overrides.get("os_name"),
+                machine=overrides.get("machine"),
+            )
+            is None
+        ):
+            info["unsupported_reason"] = unsupported_reason(
+                os_name=overrides.get("os_name"),
+                machine=overrides.get("machine"),
+            )
+        info["state"] = _state_for(installed, latest)
+        if check["error"] and latest is None:
+            info["state"] = "error"
+    except Exception as e:  # last-resort guard: never raise into callers
+        logger.warning(f"esde app update status failed unexpectedly: {e}")
+        info["state"] = "error"
+        info["check_error"] = str(e)
+    try:
+        task = task_registry.get_task(TASK_ID)
+        if task.status != "idle":
+            info["task"] = {
+                "status": task.status,
+                "message": task.message,
+                "current": task.current,
+                "total": task.total,
+                "percentage": task.percentage,
+                "error": task.error,
+            }
+    except Exception:
+        pass
+    return info
+
+
+# ── Backups / rollback ──────────────────────────────────────────────
+
+
+def latest_backup(support):
+    """Newest backup summary {name, version, created, path} or None."""
+    try:
+        base = _backups_dir(support)
+        if not base.is_dir():
+            return None
+        candidates = []
+        for entry in base.iterdir():
+            meta_path = entry / "backup.json"
+            if not entry.is_dir() or not meta_path.is_file():
+                continue
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            candidates.append(
+                {
+                    "name": entry.name,
+                    "version": meta.get("version"),
+                    "created": meta.get("created"),
+                    "path": entry,
+                    "meta": meta,
+                }
+            )
+        if not candidates:
+            return None
+        candidates.sort(
+            key=lambda c: (
+                c["created"] if isinstance(c["created"], str) else "",
+                c["name"],
+            )
+        )
+        return candidates[-1]
+    except Exception:
+        return None
+
+
+def _make_backup(installed_path, installed_version, support):
+    """Copy the current install into a dated backup folder.
+
+    Returns the backup folder Path, or None when there is nothing
+    installed to back up.
+    """
+    installed_path = Path(installed_path)
+    if not installed_path.exists():
+        return None
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    name = f"{installed_version or 'unknown'}-{stamp}"
+    dest = _backups_dir(support) / name
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    saved = dest / installed_path.name
+    if installed_path.is_dir():
+        shutil.copytree(installed_path, saved)
+    else:
+        shutil.copy2(installed_path, saved)
+    meta = {
+        "version": installed_version,
+        "created": datetime.now(timezone.utc).isoformat(),
+        "install_path": str(installed_path),
+        "artifact_name": installed_path.name,
+    }
+    (dest / "backup.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return dest
+
+
+def rollback_update(**overrides):
+    """Restore the newest backup, serialized on the setup work lock."""
+    with esde_app_setup._work_lock:
+        return _rollback_update(**overrides)
+
+
+def _rollback_update(**overrides):
+    """Restore the newest ES-DE backup. Never raises for expected
+    failures — the result dict carries ``error``."""
+    result = {
+        "success": False,
+        "status": "error",
+        "error": "",
+        "version": None,
+        "backup": None,
+        "install": None,
+    }
+    try:
+        support = _support_dir(overrides)
+        backup = latest_backup(support)
+        if backup is None:
+            result["error"] = "There is no ES-DE backup to roll back to."
+            return result
+        result["backup"] = backup["name"]
+        if esde_app_setup.esde_running():
+            result["status"] = "deferred"
+            result["error"] = "ES-DE is running. Close it, then roll back."
+            return result
+        meta = backup["meta"]
+        saved = backup["path"] / (meta.get("artifact_name") or "")
+        if not saved.exists():
+            result["error"] = (
+                "The ES-DE backup is incomplete and cannot be restored."
+            )
+            return result
+        target = Path(meta.get("install_path") or "")
+        if not str(target):
+            result["error"] = "The ES-DE backup does not record an install path."
+            return result
+        if saved.is_dir():
+            esde_app_setup._place_bundle(saved, target)
+            esde_app_setup._clear_quarantine(target)
+        else:
+            vpmu_setup._copy_atomic(saved, target)
+            os.chmod(target, 0o755)
+        state = esde_app_setup._read_state(support)
+        state["version"] = meta.get("version")
+        state["path"] = str(target)
+        esde_app_setup._write_state(support, state)
+        update_state = _read_state(support)
+        update_state["last_rollback"] = {
+            "version": meta.get("version"),
+            "backup": backup["name"],
+            "at": datetime.now(timezone.utc).isoformat(),
+        }
+        _record_state(support, update_state)
+        result["version"] = meta.get("version")
+        result["success"] = True
+        result["status"] = "rolled_back"
+        result["install"] = esde_app_setup.check_install(**overrides)
+        return result
+    except Exception as e:
+        logger.warning(f"esde app rollback failed: {e}")
+        result["error"] = f"ES-DE could not be rolled back: {e}"
+        return result
+
+
+# ── Download + install ──────────────────────────────────────────────
+
+
+def perform_update(opener=None, progress=None, **overrides):
+    """Download/install the latest release, holding the setup work
+    lock for the whole run so a Remove cannot interleave with it."""
+    with esde_app_setup._work_lock:
+        return _perform_update(opener=opener, progress=progress, **overrides)
+
+
+def _perform_update(opener=None, progress=None, **overrides):
+    """Download, verify and install the latest ES-DE release.
+
+    ``progress(current, total, message)`` is called at each stage
+    when given (byte counts during the download). Never raises for
+    expected failures — the result dict carries ``status``:
+    installed / current / deferred / unsupported / size_failed /
+    install_failed / error.
+    """
+    result = {
+        "success": False,
+        "status": "error",
+        "error": "",
+        "from_version": None,
+        "to_version": None,
+        "asset_name": None,
+        "backup": None,
+        "install": None,
+    }
+
+    def _progress(current, total, message):
+        if progress:
+            try:
+                progress(current, total, message)
+            except Exception:
+                pass
+
+    try:
+        support = _support_dir(overrides)
+        installed = detect_installed(**overrides)
+        result["from_version"] = installed["version"]
+        result["install"] = installed["install"]
+
+        # Fresh release info (the install press always re-checks).
+        release = _fetch_latest_release(opener=opener)
+        summary = _release_summary(release, overrides)
+        state = _read_state(support)
+        state["latest"] = summary
+        state["last_check"] = time.time()
+        _record_state(support, state)
+        result["to_version"] = summary["version"]
+        result["asset_name"] = summary["asset_name"]
+
+        if installed["installed"] and installed["version"] is not None:
+            if not is_newer(summary["version"], installed["version"]):
+                result["status"] = "current"
+                result["error"] = "ES-DE is already up to date."
+                return result
+
+        if esde_app_setup.esde_running():
+            result["status"] = "deferred"
+            result["error"] = (
+                "ES-DE is running. Close it, then try again — the "
+                "app is never replaced while it is open."
+            )
+            return result
+
+        asset = select_asset(
+            release,
+            os_name=overrides.get("os_name"),
+            machine=overrides.get("machine"),
+        )
+        if asset is None:
+            result["status"] = "unsupported"
+            result["error"] = unsupported_reason(
+                os_name=overrides.get("os_name"),
+                machine=overrides.get("machine"),
+            )
+            return result
+
+        download_dir = _downloads_dir(support)
+        download_dir.mkdir(parents=True, exist_ok=True)
+        artifact_path = download_dir / asset["name"]
+        if artifact_path.resolve().parent != download_dir.resolve():
+            result["status"] = "error"
+            result["error"] = "Refusing unsafe release asset filename."
+            return result
+        try:
+            expected_size = _expected_size(asset["url"], opener=opener)
+            _progress(0, expected_size or 0, "Downloading ES-DE…")
+            downloaded = _download_to_file(
+                asset["url"],
+                artifact_path,
+                MAX_PACKAGE_BYTES,
+                opener=opener,
+                progress=lambda done, total: _progress(
+                    done, total, "Downloading ES-DE…"
+                ),
+            )
+            _progress(0, 0, "Verifying download…")
+            if expected_size is not None and downloaded != expected_size:
+                result["status"] = "size_failed"
+                result["error"] = (
+                    "The downloaded file does not match the size "
+                    "ES-DE's server reports for it, so nothing was "
+                    "installed."
+                )
+                return result
+            digest = _sha256_file(artifact_path)
+
+            # ES-DE may have been opened during the download: re-check.
+            if esde_app_setup.esde_running():
+                result["status"] = "deferred"
+                result["error"] = (
+                    "ES-DE is running. Close it, then try again — "
+                    "the app is never replaced while it is open."
+                )
+                return result
+
+            if installed["installed"] and installed["install"].get("path"):
+                _progress(0, 0, "Backing up the current ES-DE…")
+                backup = _make_backup(
+                    installed["install"]["path"],
+                    installed["version"],
+                    support,
+                )
+                if backup is not None:
+                    result["backup"] = backup.name
+
+            _progress(0, 0, "Installing ES-DE…")
+            install_result = esde_app_setup.install_artifact(
+                artifact_path,
+                version=summary["version"],
+                artifact_sha256=digest,
+                **overrides,
+            )
+            result["install"] = install_result.get("install")
+            if not install_result.get("success"):
+                result["status"] = "install_failed"
+                result["error"] = (
+                    install_result.get("error")
+                    or "ES-DE could not be installed."
+                )
+                return result
+
+            update_state = _read_state(support)
+            update_state["last_install"] = {
+                "version": summary["version"],
+                "from_version": installed["version"],
+                "asset": asset["name"],
+                "sha256": digest,
+                "backup": result["backup"],
+                "at": datetime.now(timezone.utc).isoformat(),
+            }
+            _record_state(support, update_state)
+            result["to_version"] = summary["version"]
+            result["success"] = True
+            result["status"] = "installed"
+            return result
+        finally:
+            try:
+                artifact_path.unlink()
+            except OSError:
+                pass
+    except Exception as e:
+        logger.warning(f"esde app update failed: {e}")
+        result["status"] = "error"
+        result["error"] = f"ES-DE could not be updated: {e}"
+        return result
+
+
+# ── Background runner (task_registry progress) ─────────────────────
+
+_run_lock = threading.Lock()
+_run_thread = None
+
+
+def start_update(**overrides):
+    """Start perform_update on a daemon thread, unless one is running.
+
+    Progress lands in the shared task registry under TASK_ID.
+    Returns True when a run was started.
+    """
+    global _run_thread
+    try:
+        with _run_lock:
+            if _run_thread is not None and _run_thread.is_alive():
+                return False
+            thread = threading.Thread(
+                target=_run_update,
+                args=(overrides,),
+                name="esde-app-update",
+                daemon=True,
+            )
+            task_registry.start_task(
+                TASK_ID, message="Checking for the latest ES-DE…"
+            )
+            # Assign before start() so a concurrent reader (the
+            # Remove path) never sees a stale _run_thread.
+            _run_thread = thread
+            try:
+                thread.start()
+            except Exception as e:
+                _run_thread = None
+                task_registry.fail_task(
+                    TASK_ID, f"ES-DE update could not start: {e}"
+                )
+                raise
+            return True
+    except Exception as e:
+        logger.warning(f"esde app update: could not start thread: {e}")
+        return False
+
+
+def _run_update(overrides):
+    def _cb(current, total, message):
+        task = task_registry.get_task(TASK_ID)
+        task.total = total or 0
+        task.current = current or 0
+        if message:
+            task.message = message
+
+    try:
+        result = perform_update(progress=_cb, **overrides)
+    except Exception as e:  # perform_update already swallows; belt & braces
+        result = {"success": False, "status": "error", "error": str(e)}
+    task = task_registry.get_task(TASK_ID)
+    task.extra_data = {"result": result}
+    if result.get("success"):
+        task_registry.complete_task(
+            TASK_ID,
+            message=f"ES-DE {result.get('to_version') or ''} installed".strip(),
+            extra_data={"result": result},
+        )
+    elif result.get("status") == "deferred":
+        task.status = "deferred"
+        task.message = result.get("error") or "Close ES-DE, then try again."
+        task.error = None
+        task.end_time = time.time()
+    else:
+        task_registry.fail_task(
+            TASK_ID, result.get("error") or "ES-DE update failed."
+        )

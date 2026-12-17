@@ -23,6 +23,7 @@ EXPECTED_ORDER = [
     "nvram",
     "pac2vni",
     "esde-integration",
+    "esde-app",
     "backglass-companion",
     "stern-spike-2",
     "headtracking",

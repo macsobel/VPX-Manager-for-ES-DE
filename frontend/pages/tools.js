@@ -175,6 +175,34 @@ const ToolsPage = {
                     </div>
                 </div>
 
+                <!-- ES-DE App Card -->
+                <div class="settings-section" data-plugin-card="esde-app">
+                    <div class="settings-section-title" style="display: flex; align-items: center;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <line x1="6" y1="12" x2="10" y2="12"></line>
+                            <line x1="8" y1="10" x2="8" y2="14"></line>
+                            <line x1="15" y1="13" x2="15.01" y2="13"></line>
+                            <line x1="18" y1="11" x2="18.01" y2="11"></line>
+                            <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"></path>
+                        </svg>
+                        ES-DE App
+                        <span id="badge-card-esde-app" class="badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 600;"></span>
+                    </div>
+                    <div class="card">
+                        <div class="card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                Download, install and update the ES-DE frontend application itself, with automatic update checks.
+                            </p>
+                            <button class="btn btn-primary" onclick="ToolsPage.openEsdeAppPanel()">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                </svg>
+                                Manage ES-DE App
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Backglass Companion Card -->
                 <div class="settings-section" data-plugin-card="backglass-companion">
                     <div class="settings-section-title">
@@ -602,6 +630,81 @@ const ToolsPage = {
                 </div>
             </div>
 
+            <!-- ES-DE App Detail Panel -->
+            <div class="detail-panel" id="esde-app-panel" data-plugin-panel="esde-app">
+                <div class="detail-panel-header">
+                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                         <div style="width: 32px; height: 32px; background: rgba(234, 179, 8, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #eab308;">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <line x1="6" y1="12" x2="10" y2="12"></line>
+                                <line x1="8" y1="10" x2="8" y2="14"></line>
+                                <line x1="15" y1="13" x2="15.01" y2="13"></line>
+                                <line x1="18" y1="11" x2="18.01" y2="11"></line>
+                                <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"></path>
+                            </svg>
+                         </div>
+                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">ES-DE App</h3>
+                    </div>
+                    <button class="btn-icon" onclick="ToolsPage.closeEsdeAppPanel()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                </div>
+                <div class="detail-panel-body" id="esde-app-card-body">
+                    <div style="padding: 0.5rem;">
+                        <p style="color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.5; font-size: 0.9rem;">
+                            The ES-DE frontend application itself, downloaded from the official ES-DE releases. This is separate from ES-DE Integration, which configures ES-DE to launch VPX tables.
+                        </p>
+                        <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
+                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">ES-DE application</div>
+                                <button class="btn btn-secondary" id="btn-esde-app-recheck" style="font-size: 0.75rem; padding: 0.25rem 0.6rem;">Check again</button>
+                            </div>
+                            <div id="esde-app-update-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <div id="esde-app-update-progress" style="display: none; margin-bottom: 1rem;">
+                                <div style="height: 6px; background: var(--glass-border); border-radius: 3px; overflow: hidden;">
+                                    <div id="esde-app-update-progress-bar" style="height: 100%; width: 0%; background: var(--accent-blue); transition: width 0.3s;"></div>
+                                </div>
+                                <div id="esde-app-update-progress-text" style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.35rem;"></div>
+                            </div>
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                <button class="btn btn-primary" id="btn-esde-app-update" style="display: none;">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="7 10 12 15 17 10"></polyline>
+                                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                                    </svg>
+                                    <span id="btn-esde-app-update-label">Download and install</span>
+                                </button>
+                                <button class="btn btn-secondary" id="btn-esde-app-rollback" style="display: none;">
+                                    Roll back
+                                </button>
+                            </div>
+                            <div id="esde-app-update-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
+                            <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5;">
+                                Prefer to install by hand? Download from
+                                <a href="https://es-de.org/" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">es-de.org</a>.
+                            </div>
+                        </div>
+                        <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.6;">
+                            <div>On macOS the app installs to /Applications; on Linux the AppImage installs to ~/Applications.</div>
+                            <div>Your ES-DE settings, ROMs and scraped media live in ~/ES-DE — installing, updating and removing the app never touches them.</div>
+                            <div>On first launch ES-DE creates that folder and offers to create the ROM directory structure.</div>
+                            <div>ES-DE doesn't publish checksums for its downloads, so each download is verified by its exact size against the official server.</div>
+                        </div>
+                        <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1.25rem; text-align: center;">
+                            Frontend by <a href="https://es-de.org/" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">ES-DE © the ES-DE project</a> (GPLv3+)
+                        </div>
+                    </div>
+                </div>
+                <div class="detail-panel-footer" id="esde-app-panel-footer" style="padding: 1rem; border-top: 1px solid var(--glass-border); display: none; justify-content: flex-end;">
+                    <button class="btn btn-secondary" id="btn-esde-app-remove" style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border-color: rgba(239, 68, 68, 0.2);">
+                        Remove ES-DE App
+                    </button>
+                </div>
+            </div>
+
             <!-- PinOne SDL Patch Detail Panel -->
             <div class="detail-panel" id="pinone-panel" data-plugin-panel="pinone-sdl">
                 <div class="detail-panel-header">
@@ -740,6 +843,9 @@ const ToolsPage = {
         }
         if (active('vpx-standalone')) {
             this.loadVpxStandaloneStatus();
+        }
+        if (active('esde-app')) {
+            this.loadEsdeAppStatus();
         }
         // NOTE: ToolsPage.loadPatchStats was called here historically
         // but no such method exists (the VBS page has its own); the
@@ -942,6 +1048,22 @@ const ToolsPage = {
             btnVpxsaRemove.onclick = () => this.removeVpxStandalone();
         }
         this._bindVpxsaDrop();
+        const btnEsdeAppUpdate = document.getElementById('btn-esde-app-update');
+        if (btnEsdeAppUpdate) {
+            btnEsdeAppUpdate.onclick = () => this.installEsdeAppUpdate();
+        }
+        const btnEsdeAppRollback = document.getElementById('btn-esde-app-rollback');
+        if (btnEsdeAppRollback) {
+            btnEsdeAppRollback.onclick = () => this.rollbackEsdeAppUpdate();
+        }
+        const btnEsdeAppRemove = document.getElementById('btn-esde-app-remove');
+        if (btnEsdeAppRemove) {
+            btnEsdeAppRemove.onclick = () => this.removeEsdeApp();
+        }
+        const btnEsdeAppRecheck = document.getElementById('btn-esde-app-recheck');
+        if (btnEsdeAppRecheck) {
+            btnEsdeAppRecheck.onclick = () => this.loadEsdeAppStatus();
+        }
         const btnPinoneApply = document.getElementById('btn-pinone-apply');
         if (btnPinoneApply) {
             btnPinoneApply.onclick = () => this.applyPinoneSdlPatch();
@@ -1014,6 +1136,18 @@ const ToolsPage = {
 
     closeVpxStandalonePanel() {
         const panel = document.getElementById('vpx-standalone-panel');
+        if (panel) panel.classList.remove('open');
+    },
+
+    openEsdeAppPanel() {
+        this._closeAllPanels();
+        const panel = document.getElementById('esde-app-panel');
+        if (panel) panel.classList.add('open');
+        this.loadEsdeAppStatus();
+    },
+
+    closeEsdeAppPanel() {
+        const panel = document.getElementById('esde-app-panel');
         if (panel) panel.classList.remove('open');
     },
 
@@ -2100,6 +2234,257 @@ const ToolsPage = {
                 } finally {
                     if (btn) btn.disabled = false;
                     this.loadVpxStandaloneStatus();
+                }
+            }
+        );
+    },
+
+    _renderEsdeAppStatus(info) {
+        const el = document.getElementById('esde-app-update-status');
+        const btn = document.getElementById('btn-esde-app-update');
+        const btnLabel = document.getElementById('btn-esde-app-update-label');
+        const rollbackBtn = document.getElementById('btn-esde-app-rollback');
+        if (!el) return;
+        const esc = (s) => this._pacEsc(s == null ? '' : String(s));
+        const lastChecked = info.last_check_iso
+            ? `Last checked ${new Date(info.last_check_iso).toLocaleString()}`
+            : '';
+        let main = '';
+        let showBtn = false;
+        let label = 'Download and install';
+        if (info.state === 'update_available') {
+            main = `ES-DE <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong> available — you have <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong>.`;
+            showBtn = true;
+        } else if (info.state === 'not_installed') {
+            main = info.latest_version
+                ? `ES-DE is not installed. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`
+                : 'ES-DE is not installed.';
+            label = `Download and install ES-DE ${info.latest_version || ''}`.trim();
+            showBtn = !!info.latest_version && info.asset_supported !== false;
+        } else if (info.state === 'unknown_version') {
+            main = `ES-DE is installed, but VPX Manager didn't install it, so its version isn't known. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`;
+            showBtn = true;
+        } else if (info.state === 'up_to_date') {
+            main = `ES-DE <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> — you're up to date.`;
+        } else if (info.state === 'disabled') {
+            main = info.installed_version
+                ? `ES-DE <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Update checks are turned off.`
+                : 'ES-DE update checks are turned off.';
+        } else {
+            main = info.installed_version
+                ? `ES-DE <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. New releases couldn't be checked right now.`
+                : "ES-DE releases couldn't be checked right now.";
+            showBtn = !!info.latest_version && info.state !== 'error';
+        }
+        if (showBtn && info.asset_supported === false) {
+            showBtn = false;
+        }
+        if (info.asset_supported === false && info.unsupported_reason) {
+            main += ` ${esc(info.unsupported_reason)}`;
+        }
+        const whereNote = info.install_path
+            ? `<div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">Installed at ${esc(info.install_path)}</div>`
+            : '';
+        el.innerHTML = `
+            <div>${main}</div>
+            ${whereNote}
+            ${lastChecked ? `<div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">${lastChecked}</div>` : ''}
+        `;
+        if (btn) btn.style.display = showBtn ? '' : 'none';
+        if (btnLabel) btnLabel.textContent = label;
+        if (rollbackBtn) {
+            if (info.backup) {
+                rollbackBtn.style.display = '';
+                rollbackBtn.textContent = `Roll back to ${info.backup.version || 'previous version'}`;
+            } else {
+                rollbackBtn.style.display = 'none';
+            }
+        }
+        const removeBtn = document.getElementById('btn-esde-app-remove');
+        const removeFooter = document.getElementById('esde-app-panel-footer');
+        if (removeBtn) {
+            removeBtn.style.display = info.remnants ? '' : 'none';
+            removeBtn.disabled = !!this._esdeAppPoll;
+        }
+        if (removeFooter) {
+            removeFooter.style.display = info.remnants ? 'flex' : 'none';
+        }
+        if (info.state === 'update_available') {
+            this._setToolCardBadge('badge-card-esde-app', `Update ${info.latest_version || ''}`.trim(), 'blue');
+        } else if (info.installed_version) {
+            this._setToolCardBadge('badge-card-esde-app', `v${info.installed_version}`, 'emerald');
+        } else if (info.state === 'not_installed') {
+            this._setToolCardBadge('badge-card-esde-app', 'Not installed', 'muted');
+        } else {
+            this._setToolCardBadge('badge-card-esde-app', '', '');
+        }
+        // An update may already be running (e.g. the page was reloaded).
+        if (info.task && info.task.status === 'running') {
+            this._pollEsdeAppProgress();
+        }
+    },
+
+    async loadEsdeAppStatus() {
+        const el = document.getElementById('esde-app-update-status');
+        try {
+            const res = await fetch('/api/tools/esde-app/update/status');
+            const data = await res.json();
+            this._renderEsdeAppStatus(data);
+        } catch (e) {
+            if (el) el.textContent = 'Could not load ES-DE App status.';
+        }
+    },
+
+    _pollEsdeAppProgress() {
+        if (this._esdeAppPoll) return;
+        const wrap = document.getElementById('esde-app-update-progress');
+        const bar = document.getElementById('esde-app-update-progress-bar');
+        const text = document.getElementById('esde-app-update-progress-text');
+        const outcome = document.getElementById('esde-app-update-outcome');
+        const btn = document.getElementById('btn-esde-app-update');
+        const removeBtn = document.getElementById('btn-esde-app-remove');
+        if (wrap) wrap.style.display = '';
+        if (btn) btn.disabled = true;
+        if (removeBtn) removeBtn.disabled = true;
+        let timerId = null;
+        const clearIfCurrent = () => {
+            if (this._esdeAppPoll === timerId) this._esdeAppPoll = null;
+        };
+        const tick = async () => {
+            if (wrap && !wrap.isConnected) {
+                clearIfCurrent();
+                return;
+            }
+            try {
+                const res = await fetch('/api/tools/esde-app/update/progress');
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
+                if (!res.ok) {
+                    clearIfCurrent();
+                    if (wrap) wrap.style.display = 'none';
+                    if (btn) btn.disabled = false;
+                    if (removeBtn) removeBtn.disabled = false;
+                    return;
+                }
+                const data = await res.json();
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
+                const task = data.task || {};
+                if (bar) bar.style.width = `${task.percentage || 0}%`;
+                if (text) text.textContent = task.message || '';
+                if (task.status === 'running' || task.status === 'idle') {
+                    timerId = setTimeout(tick, 800);
+                    this._esdeAppPoll = timerId;
+                    return;
+                }
+                clearIfCurrent();
+                if (wrap) wrap.style.display = 'none';
+                if (btn) btn.disabled = false;
+                if (removeBtn) removeBtn.disabled = false;
+                if (outcome) {
+                    if (task.status === 'completed') {
+                        outcome.style.color = 'var(--accent-emerald)';
+                        outcome.textContent = task.message || 'ES-DE updated.';
+                        Toast.success(task.message || 'ES-DE updated');
+                    } else if (task.status === 'deferred') {
+                        outcome.style.color = 'var(--text-secondary)';
+                        outcome.textContent = task.message || 'Close ES-DE, then try again.';
+                    } else {
+                        outcome.style.color = '#ef4444';
+                        outcome.textContent = task.error || task.message || 'ES-DE update failed.';
+                    }
+                }
+                this.loadEsdeAppStatus();
+            } catch (e) {
+                clearIfCurrent();
+                if (wrap) wrap.style.display = 'none';
+                if (btn) btn.disabled = false;
+                if (removeBtn) removeBtn.disabled = false;
+            }
+        };
+        tick();
+    },
+
+    async installEsdeAppUpdate() {
+        const outcome = document.getElementById('esde-app-update-outcome');
+        if (outcome) outcome.textContent = '';
+        try {
+            const res = await fetch('/api/tools/esde-app/update/install', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not start the update');
+            this._pollEsdeAppProgress();
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = 'Could not start the update: ' + e.message;
+            }
+        }
+    },
+
+    async rollbackEsdeAppUpdate() {
+        const outcome = document.getElementById('esde-app-update-outcome');
+        const btn = document.getElementById('btn-esde-app-rollback');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch('/api/tools/esde-app/update/rollback', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Rollback failed');
+            if (outcome) {
+                outcome.style.color = 'var(--accent-emerald)';
+                outcome.textContent = `Rolled back to ES-DE ${data.version || ''}.`.trim();
+            }
+            Toast.success('ES-DE rolled back');
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = e.message;
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+            this.loadEsdeAppStatus();
+        }
+    },
+
+    removeEsdeApp() {
+        Modal.confirm(
+            'Remove ES-DE App',
+            'This deletes the ES-DE application and any roll-back backups VPX Manager made. Your ES-DE data — settings, ROMs and scraped media in ~/ES-DE — is not touched, so reinstalling later picks your setup back up. To use ES-DE again you would install it again.',
+            async () => {
+                const outcome = document.getElementById('esde-app-update-outcome');
+                const btn = document.getElementById('btn-esde-app-remove');
+                const updateBtn = document.getElementById('btn-esde-app-update');
+                const rollbackBtn = document.getElementById('btn-esde-app-rollback');
+                if (btn) btn.disabled = true;
+                if (updateBtn) updateBtn.disabled = true;
+                if (rollbackBtn) rollbackBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/tools/esde-app/remove', { method: 'POST' });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.success) throw new Error(data.error || data.detail || 'Remove failed');
+                    if (outcome) {
+                        outcome.style.color = 'var(--accent-emerald)';
+                        if (data.removed && data.removed.length) {
+                            outcome.textContent = 'ES-DE App removed. Your ES-DE data in ~/ES-DE was kept.';
+                            Toast.success('ES-DE App removed');
+                        } else {
+                            outcome.textContent = 'ES-DE was not installed.';
+                            Toast.info('ES-DE was not installed');
+                        }
+                    }
+                } catch (e) {
+                    if (outcome) {
+                        outcome.style.color = '#ef4444';
+                        outcome.textContent = e.message;
+                    }
+                } finally {
+                    if (btn) btn.disabled = false;
+                    if (updateBtn) updateBtn.disabled = false;
+                    if (rollbackBtn) rollbackBtn.disabled = false;
+                    this.loadEsdeAppStatus();
                 }
             }
         );
