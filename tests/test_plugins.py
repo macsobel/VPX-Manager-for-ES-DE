@@ -27,6 +27,7 @@ EXPECTED_ORDER = [
     "backglass-companion",
     "stern-spike-2",
     "headtracking",
+    "vpx-standalone",
     "pinone-sdl",
 ]
 

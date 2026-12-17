@@ -274,6 +274,34 @@ const ToolsPage = {
                     </div>
                 </div>
 
+                <!-- VPX Standalone Card -->
+                <div class="settings-section" data-plugin-card="vpx-standalone">
+                    <div class="settings-section-title" style="display: flex; align-items: center;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <circle cx="12" cy="12" r="3"></circle>
+                        </svg>
+                        VPX Standalone
+                        <span style="margin-left: auto; display: flex; gap: 0.4rem;">
+                            <span id="badge-card-vpxsa-release" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                            <span id="badge-card-vpxsa-nightly" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                        </span>
+                    </div>
+                    <div class="card">
+                        <div class="card-body">
+                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                Download, install, and update Visual Pinball X itself — the latest release, or the latest nightly build.
+                            </p>
+                            <button class="btn btn-primary" onclick="ToolsPage.openVpxStandalonePanel()">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                </svg>
+                                Configure VPX Standalone
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
             </div>
 
             <!-- NVRAM Manager Detail Panel -->
@@ -498,6 +526,110 @@ const ToolsPage = {
                 </div>
             </div>
 
+            <!-- VPX Standalone Detail Panel -->
+            <div class="detail-panel" id="vpx-standalone-panel" data-plugin-panel="vpx-standalone">
+                <div class="detail-panel-header">
+                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                         <div style="width: 32px; height: 32px; background: rgba(59, 130, 246, 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--accent-blue);">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <circle cx="12" cy="12" r="3"></circle>
+                            </svg>
+                         </div>
+                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">VPX Standalone</h3>
+                    </div>
+                    <button class="btn-icon" onclick="ToolsPage.closeVpxStandalonePanel()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                </div>
+                <div class="detail-panel-body" id="vpxsa-card-body">
+                    <div style="padding: 0.5rem;">
+                        <p style="color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.5; font-size: 0.9rem;">
+                            Visual Pinball X for macOS and Linux, installed and kept up to date from the official project. Your tables, ROMs, and VPX settings are never touched.
+                        </p>
+                        <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
+                            <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">Installed</div>
+                            <div id="vpxsa-installed-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5;">
+                                Checking…
+                            </div>
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 0.85rem;">
+                                <button class="btn btn-secondary" id="btn-vpxsa-rollback" style="display: none;">
+                                    Roll back
+                                </button>
+                            </div>
+                        </div>
+
+                        <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
+                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Release</div>
+                                <span id="pill-vpxsa-release" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                            </div>
+                            <div id="vpxsa-release-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                <button class="btn btn-primary" id="btn-vpxsa-install-release" style="display: none;">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="7 10 12 15 17 10"></polyline>
+                                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                                    </svg>
+                                    <span id="btn-vpxsa-install-release-label">Download and install</span>
+                                </button>
+                                <button class="btn btn-secondary" id="btn-vpxsa-install-release-alt" style="display: none;">
+                                    <span id="btn-vpxsa-install-release-alt-label"></span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
+                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Nightly</div>
+                                <span id="pill-vpxsa-nightly" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                            </div>
+                            <div id="vpxsa-nightly-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
+                                Checking…
+                            </div>
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                <button class="btn btn-primary" id="btn-vpxsa-install-nightly" style="display: none;">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="7 10 12 15 17 10"></polyline>
+                                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                                    </svg>
+                                    <span id="btn-vpxsa-install-nightly-label">Download and install</span>
+                                </button>
+                            </div>
+                            <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5;">
+                                Two ways to get the nightly build: Install downloads it in one click via nightly.link, or download the artifact from the <a id="vpxsa-run-link" href="https://github.com/vpinball/vpinball/actions" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">run page on GitHub</a> and drop the zip below.
+                            </div>
+                            <div id="vpxsa-drop-zone" style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 0.75rem; padding: 0.75rem; border: 1px dashed var(--glass-border); border-radius: 10px; line-height: 1.5; cursor: pointer; transition: border-color 0.2s;">
+                                Drop an Actions artifact zip (or a release .dmg / .tar.gz) here, or click to choose a file.
+                                <input type="file" id="vpxsa-file-tools" accept=".zip,.dmg,.tar.gz,.tgz" style="display: none;">
+                            </div>
+                        </div>
+
+                        <div id="vpxsa-update-progress" style="display: none; margin-top: 1rem;">
+                            <div style="height: 6px; background: var(--glass-border); border-radius: 3px; overflow: hidden;">
+                                <div id="vpxsa-update-progress-bar" style="height: 100%; width: 0%; background: var(--accent-blue); transition: width 0.3s;"></div>
+                            </div>
+                            <div id="vpxsa-update-progress-text" style="font-size: 0.82rem; color: var(--text-tertiary); margin-top: 0.35rem;"></div>
+                        </div>
+                        <div id="vpxsa-update-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
+                        <div id="vpxsa-last-checked" style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.5rem;"></div>
+
+                        <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1.25rem; text-align: center;">
+                            Visual Pinball X by <a href="https://github.com/vpinball/vpinball" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">the VPX project contributors</a> (GPLv3+)
+                        </div>
+                    </div>
+                </div>
+                <div class="detail-panel-footer" id="vpxsa-panel-footer" style="padding: 1rem; border-top: 1px solid var(--glass-border); display: none; justify-content: flex-end;">
+                    <button class="btn btn-secondary" id="btn-vpxsa-remove" style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border-color: rgba(239, 68, 68, 0.2);">
+                        Remove VPX Standalone
+                    </button>
+                </div>
+            </div>
+
             <!-- ES-DE App Detail Panel -->
             <div class="detail-panel" id="esde-app-panel" data-plugin-panel="esde-app">
                 <div class="detail-panel-header">
@@ -709,6 +841,9 @@ const ToolsPage = {
         if (active('headtracking')) {
             this.loadHeadTrackingStatus();
         }
+        if (active('vpx-standalone')) {
+            this.loadVpxStandaloneStatus();
+        }
         if (active('esde-app')) {
             this.loadEsdeAppStatus();
         }
@@ -892,6 +1027,27 @@ const ToolsPage = {
         if (btnHtRecheck) {
             btnHtRecheck.onclick = () => this.loadHeadTrackingStatus();
         }
+        const btnVpxsaRelease = document.getElementById('btn-vpxsa-install-release');
+        if (btnVpxsaRelease) {
+            btnVpxsaRelease.onclick = () => this.installVpxStandalone('release', this._vpxsaReleaseChannel || null);
+        }
+        const btnVpxsaReleaseAlt = document.getElementById('btn-vpxsa-install-release-alt');
+        if (btnVpxsaReleaseAlt) {
+            btnVpxsaReleaseAlt.onclick = () => this.installVpxStandalone('release', this._vpxsaReleaseAltChannel || null);
+        }
+        const btnVpxsaNightly = document.getElementById('btn-vpxsa-install-nightly');
+        if (btnVpxsaNightly) {
+            btnVpxsaNightly.onclick = () => this.installVpxStandalone('nightly', null);
+        }
+        const btnVpxsaRollback = document.getElementById('btn-vpxsa-rollback');
+        if (btnVpxsaRollback) {
+            btnVpxsaRollback.onclick = () => this.rollbackVpxStandalone();
+        }
+        const btnVpxsaRemove = document.getElementById('btn-vpxsa-remove');
+        if (btnVpxsaRemove) {
+            btnVpxsaRemove.onclick = () => this.removeVpxStandalone();
+        }
+        this._bindVpxsaDrop();
         const btnEsdeAppUpdate = document.getElementById('btn-esde-app-update');
         if (btnEsdeAppUpdate) {
             btnEsdeAppUpdate.onclick = () => this.installEsdeAppUpdate();
@@ -968,6 +1124,18 @@ const ToolsPage = {
 
     closeHeadTrackingPanel() {
         const panel = document.getElementById('headtracking-panel');
+        if (panel) panel.classList.remove('open');
+    },
+
+    openVpxStandalonePanel() {
+        this._closeAllPanels();
+        const panel = document.getElementById('vpx-standalone-panel');
+        if (panel) panel.classList.add('open');
+        this.loadVpxStandaloneStatus();
+    },
+
+    closeVpxStandalonePanel() {
+        const panel = document.getElementById('vpx-standalone-panel');
         if (panel) panel.classList.remove('open');
     },
 
@@ -1680,6 +1848,392 @@ const ToolsPage = {
                     if (updateBtn) updateBtn.disabled = false;
                     if (rollbackBtn) rollbackBtn.disabled = false;
                     this.loadHeadTrackingStatus();
+                }
+            }
+        );
+    },
+
+    _bindVpxsaDrop() {
+        const zone = document.getElementById('vpxsa-drop-zone');
+        const input = document.getElementById('vpxsa-file-tools');
+        if (!zone || !input) return;
+        const install = async (file) => {
+            if (!file) return;
+            const outcome = document.getElementById('vpxsa-update-outcome');
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+                const nightly = this._vpxsaNightly;
+                if (nightly && nightly.run_id) {
+                    formData.append('run_id', String(nightly.run_id));
+                    formData.append('head_sha', nightly.head_sha || '');
+                    formData.append('run_date', nightly.created_at || '');
+                }
+                if (outcome) {
+                    outcome.style.color = 'var(--text-secondary)';
+                    outcome.textContent = 'Installing the dropped package…';
+                }
+                const res = await fetch('/api/tools/vpx-standalone/install-file', { method: 'POST', body: formData });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Install failed');
+                if (outcome) {
+                    outcome.style.color = 'var(--accent-emerald)';
+                    outcome.textContent = `Installed VPX Standalone ${data.version || ''}.`.trim();
+                }
+                Toast.success('VPX Standalone installed');
+                this.loadVpxStandaloneStatus();
+            } catch (e) {
+                if (outcome) {
+                    outcome.style.color = '#ef4444';
+                    outcome.textContent = 'Install failed: ' + e.message;
+                }
+                Toast.error('VPX Standalone install failed: ' + e.message);
+            }
+        };
+        zone.addEventListener('click', () => input.click());
+        input.addEventListener('change', async (e) => {
+            await install(e.target.files && e.target.files[0]);
+            input.value = '';
+        });
+        zone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            zone.style.borderColor = 'var(--accent-blue)';
+        });
+        zone.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            zone.style.borderColor = 'var(--glass-border)';
+        });
+        zone.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            zone.style.borderColor = 'var(--glass-border)';
+            await install(e.dataTransfer.files && e.dataTransfer.files[0]);
+        });
+    },
+
+    async loadVpxStandaloneStatus() {
+        const el = document.getElementById('vpxsa-installed-status');
+        try {
+            const res = await fetch('/api/tools/vpx-standalone/status');
+            const data = await res.json();
+            this._renderVpxStandaloneStatus(data);
+        } catch (e) {
+            if (el) el.textContent = 'Could not load VPX Standalone status.';
+        }
+    },
+
+    _renderVpxStandaloneStatus(info) {
+        const esc = (s) => this._pacEsc(s == null ? '' : String(s));
+        this._vpxsaNightly = info.nightly || null;
+
+        // ── Installed box ──
+        const installedEl = document.getElementById('vpxsa-installed-status');
+        if (installedEl) {
+            if (!info.install_exists) {
+                installedEl.innerHTML = `<div>VPX Standalone is not installed${info.install_path ? ` at <strong style="color: var(--text-primary);">${esc(info.install_path)}</strong>` : ''}.</div>`;
+            } else {
+                const trackLabel = info.track === 'release' ? 'Release track'
+                    : info.track === 'nightly' ? 'Nightly track' : 'Track unknown';
+                let line = `VPX Standalone <strong style="color: var(--text-primary);">${esc(info.installed_display || info.installed_version || 'unknown version')}</strong> — ${trackLabel}.`;
+                if (info.installed_source === 'actions' && info.installed_head_sha) {
+                    line += ` Commit ${esc(String(info.installed_head_sha).slice(0, 7))}${info.installed_run_date ? `, ${esc(new Date(info.installed_run_date).toLocaleDateString())}` : ''}.`;
+                }
+                if (!info.managed) {
+                    line += ` <span style="color: var(--text-tertiary);">This copy was not installed by VPX Manager; its version is read from the app itself, and it can be updated or removed here.</span>`;
+                }
+                installedEl.innerHTML = `
+                    <div>${line}</div>
+                    ${info.install_path ? `<div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">${esc(info.install_path)}</div>` : ''}
+                    ${info.separate_install ? `<div style="color: var(--text-secondary); margin-top: 0.35rem;">Your Settings point VPX at a different copy (${esc(info.separate_install)}), which is the one ES-DE launches.</div>` : ''}
+                `;
+            }
+        }
+        const rollbackBtn = document.getElementById('btn-vpxsa-rollback');
+        if (rollbackBtn) {
+            if (info.backup) {
+                rollbackBtn.style.display = '';
+                rollbackBtn.textContent = `Roll back to ${info.backup.version || 'previous version'}`;
+            } else {
+                rollbackBtn.style.display = 'none';
+            }
+        }
+
+        // ── Release row ──
+        const rel = info.release || null;
+        const relEl = document.getElementById('vpxsa-release-status');
+        const relBtn = document.getElementById('btn-vpxsa-install-release');
+        const relBtnLabel = document.getElementById('btn-vpxsa-install-release-label');
+        const relAltBtn = document.getElementById('btn-vpxsa-install-release-alt');
+        const relAltLabel = document.getElementById('btn-vpxsa-install-release-alt-label');
+        let relPill = ['', ''];
+        if (relEl) {
+            let main = '';
+            let showBtn = false;
+            let label = 'Download and install';
+            if (info.state === 'disabled') {
+                main = 'Update checks are turned off.';
+            } else if (!rel) {
+                main = info.check_error
+                    ? "Releases couldn't be checked right now."
+                    : 'No VPX 10.9 or newer release was found.';
+            } else if (rel.relation === 'update_available') {
+                main = `VPX <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}) is available — you have <strong style="color: var(--text-primary);">${esc(info.installed_display)}</strong>.`;
+                label = `Update to ${rel.display}`;
+                showBtn = true;
+                relPill = [`Update ${rel.display || ''}`.trim(), 'blue'];
+            } else if (rel.relation === 'up_to_date') {
+                main = `You're on the latest release: <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}).`;
+                relPill = [rel.display || '', 'emerald'];
+            } else if (rel.relation === 'not_installed') {
+                main = `The latest release is <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}). On macOS it installs to /Applications; on Linux, to ~/.local/share/VPXStandalone.`;
+                label = `Download and install ${rel.display}`;
+                showBtn = true;
+                relPill = [rel.display || '', 'muted'];
+            } else {
+                main = `Latest release: <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}). You're on the nightly track; installing this switches you to releases.`;
+                label = `Switch to ${rel.display}`;
+                showBtn = true;
+                relPill = [rel.display || '', 'muted'];
+            }
+            if (showBtn && rel.asset_supported === false) showBtn = false;
+            if (rel.asset_supported === false && info.unsupported_reason) {
+                main += ` ${esc(info.unsupported_reason)}`;
+            }
+            relEl.innerHTML = `<div>${main}</div>`;
+            if (relBtn) relBtn.style.display = showBtn ? '' : 'none';
+            if (relBtnLabel) relBtnLabel.textContent = label;
+            this._vpxsaReleaseChannel = rel.channel || null;
+            // The other channel (stable vs beta) as a secondary choice.
+            const other = rel.channel === 'beta' ? info.stable : info.beta;
+            if (relAltBtn && relAltLabel) {
+                if (other && other.asset_supported !== false) {
+                    relAltBtn.style.display = '';
+                    relAltLabel.textContent = `Install ${other.display} (${other.channel === 'beta' ? 'Beta' : 'Stable'})`;
+                    this._vpxsaReleaseAltChannel = other.channel;
+                } else {
+                    relAltBtn.style.display = 'none';
+                    this._vpxsaReleaseAltChannel = null;
+                }
+            }
+        }
+        this._setToolCardBadge('badge-card-vpxsa-release', relPill[0], relPill[1]);
+        this._setToolCardBadge('pill-vpxsa-release', relPill[0], relPill[1]);
+
+        // ── Nightly row ──
+        const nightly = info.nightly || null;
+        const nightEl = document.getElementById('vpxsa-nightly-status');
+        const nightBtn = document.getElementById('btn-vpxsa-install-nightly');
+        const nightBtnLabel = document.getElementById('btn-vpxsa-install-nightly-label');
+        let nightPill = ['', ''];
+        if (nightEl) {
+            let main = '';
+            let showBtn = false;
+            let label = 'Download and install nightly';
+            if (info.state === 'disabled') {
+                main = 'Update checks are turned off.';
+            } else if (!nightly) {
+                main = info.check_error
+                    ? "Nightly builds couldn't be checked right now."
+                    : 'No recent successful nightly build was found.';
+            } else {
+                const when = nightly.created_at ? new Date(nightly.created_at).toLocaleDateString() : '';
+                const runLine = `Nightly build ${esc(nightly.display || '')} · ${esc(when)} · commit ${esc(nightly.short_sha || '')}`;
+                if (nightly.relation === 'update_available') {
+                    main = `${runLine} is available — you have the nightly from ${esc(info.installed_run_date ? new Date(info.installed_run_date).toLocaleDateString() : 'earlier')}.`;
+                    label = 'Update nightly';
+                    showBtn = true;
+                    nightPill = [`Update · ${nightly.short_sha || ''}`.trim(), 'blue'];
+                } else if (nightly.relation === 'up_to_date') {
+                    main = `You're on the latest nightly: ${runLine}.`;
+                    nightPill = [nightly.short_sha || '', 'emerald'];
+                } else if (nightly.relation === 'not_installed') {
+                    main = `${runLine}. The newest build of VPX from the project's master branch — expect rough edges.`;
+                    label = 'Download and install nightly';
+                    showBtn = true;
+                    nightPill = [nightly.short_sha || '', 'muted'];
+                } else {
+                    main = `${runLine}. You're on the release track; installing this switches you to nightly builds.`;
+                    label = 'Switch to nightly';
+                    showBtn = true;
+                    nightPill = [nightly.short_sha || '', 'muted'];
+                }
+            }
+            nightEl.innerHTML = `<div>${main}</div>`;
+            if (nightBtn) nightBtn.style.display = showBtn ? '' : 'none';
+            if (nightBtnLabel) nightBtnLabel.textContent = label;
+            const runLink = document.getElementById('vpxsa-run-link');
+            if (runLink && nightly && nightly.run_url) runLink.href = nightly.run_url;
+        }
+        this._setToolCardBadge('badge-card-vpxsa-nightly', nightPill[0], nightPill[1]);
+        this._setToolCardBadge('pill-vpxsa-nightly', nightPill[0], nightPill[1]);
+
+        const checkedEl = document.getElementById('vpxsa-last-checked');
+        if (checkedEl) {
+            checkedEl.textContent = info.last_check_iso
+                ? `Last checked ${new Date(info.last_check_iso).toLocaleString()}`
+                : '';
+        }
+        const removeBtn = document.getElementById('btn-vpxsa-remove');
+        const removeFooter = document.getElementById('vpxsa-panel-footer');
+        const showRemove = !!info.remnants;
+        if (removeBtn) {
+            removeBtn.style.display = showRemove ? '' : 'none';
+            removeBtn.disabled = !!this._vpxsaPoll;
+        }
+        if (removeFooter) {
+            removeFooter.style.display = showRemove ? 'flex' : 'none';
+        }
+        if (info.task && info.task.status === 'running') {
+            this._pollVpxStandaloneProgress();
+        }
+    },
+
+    _pollVpxStandaloneProgress() {
+        if (this._vpxsaPoll) return;
+        const wrap = document.getElementById('vpxsa-update-progress');
+        const bar = document.getElementById('vpxsa-update-progress-bar');
+        const text = document.getElementById('vpxsa-update-progress-text');
+        const outcome = document.getElementById('vpxsa-update-outcome');
+        const buttons = ['btn-vpxsa-install-release', 'btn-vpxsa-install-release-alt', 'btn-vpxsa-install-nightly', 'btn-vpxsa-rollback', 'btn-vpxsa-remove']
+            .map(id => document.getElementById(id)).filter(Boolean);
+        if (wrap) wrap.style.display = '';
+        buttons.forEach(b => { b.disabled = true; });
+        let timerId = null;
+        const clearIfCurrent = () => {
+            if (this._vpxsaPoll === timerId) this._vpxsaPoll = null;
+        };
+        const finish = () => {
+            clearIfCurrent();
+            if (wrap) wrap.style.display = 'none';
+            buttons.forEach(b => { b.disabled = false; });
+        };
+        const tick = async () => {
+            if (wrap && !wrap.isConnected) {
+                clearIfCurrent();
+                return;
+            }
+            try {
+                const res = await fetch('/api/tools/vpx-standalone/update/progress');
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
+                if (!res.ok) {
+                    finish();
+                    return;
+                }
+                const data = await res.json();
+                if (wrap && !wrap.isConnected) {
+                    clearIfCurrent();
+                    return;
+                }
+                const task = data.task || {};
+                if (bar) bar.style.width = `${task.percentage || 0}%`;
+                if (text) text.textContent = task.message || '';
+                if (task.status === 'running' || task.status === 'idle') {
+                    timerId = setTimeout(tick, 800);
+                    this._vpxsaPoll = timerId;
+                    return;
+                }
+                finish();
+                if (outcome) {
+                    if (task.status === 'completed') {
+                        outcome.style.color = 'var(--accent-emerald)';
+                        outcome.textContent = task.message || 'VPX Standalone installed.';
+                        Toast.success(task.message || 'VPX Standalone installed');
+                    } else if (task.status === 'deferred') {
+                        outcome.style.color = 'var(--text-secondary)';
+                        outcome.textContent = task.message || 'Close Visual Pinball X, then try again.';
+                    } else {
+                        outcome.style.color = '#ef4444';
+                        const result = task.result || {};
+                        outcome.textContent = task.error || task.message || 'VPX Standalone install failed.';
+                        if (result.status === 'actions_download_failed' && result.run_url) {
+                            outcome.innerHTML = `${outcome.textContent} <a href="${result.run_url}" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">Open the run page</a> and drop the downloaded zip into the Nightly box above.`;
+                        }
+                    }
+                }
+                this.loadVpxStandaloneStatus();
+            } catch (e) {
+                finish();
+            }
+        };
+        tick();
+    },
+
+    async installVpxStandalone(track, channel) {
+        const outcome = document.getElementById('vpxsa-update-outcome');
+        if (outcome) outcome.textContent = '';
+        try {
+            const res = await fetch('/api/tools/vpx-standalone/update/install', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ track: track || 'release', channel: channel || undefined }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not start the install');
+            this._pollVpxStandaloneProgress();
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = 'Could not start the install: ' + e.message;
+            }
+        }
+    },
+
+    async rollbackVpxStandalone() {
+        const outcome = document.getElementById('vpxsa-update-outcome');
+        const btn = document.getElementById('btn-vpxsa-rollback');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch('/api/tools/vpx-standalone/update/rollback', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Rollback failed');
+            if (outcome) {
+                outcome.style.color = 'var(--accent-emerald)';
+                outcome.textContent = `Rolled back to VPX Standalone ${data.version || ''}.`.trim();
+            }
+            Toast.success('VPX Standalone rolled back');
+        } catch (e) {
+            if (outcome) {
+                outcome.style.color = '#ef4444';
+                outcome.textContent = e.message;
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+            this.loadVpxStandaloneStatus();
+        }
+    },
+
+    removeVpxStandalone() {
+        Modal.confirm(
+            'Remove VPX Standalone',
+            'This deletes the VPX Standalone build VPX Manager installed, its roll-back backups, and its setup records. Your tables, ROMs, and VPX settings (including VPinballX.ini) are not touched. To play again you would install VPX again.',
+            async () => {
+                const outcome = document.getElementById('vpxsa-update-outcome');
+                const btn = document.getElementById('btn-vpxsa-remove');
+                if (btn) btn.disabled = true;
+                try {
+                    const res = await fetch('/api/tools/vpx-standalone/remove', { method: 'POST' });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.success) throw new Error(data.error || data.detail || 'Remove failed');
+                    if (outcome) {
+                        outcome.style.color = 'var(--accent-emerald)';
+                        outcome.textContent = data.removed && data.removed.length
+                            ? 'VPX Standalone removed. Your tables and VPX settings were kept.'
+                            : 'VPX Standalone was not installed.';
+                    }
+                    Toast.success('VPX Standalone removed');
+                } catch (e) {
+                    if (outcome) {
+                        outcome.style.color = '#ef4444';
+                        outcome.textContent = e.message;
+                    }
+                } finally {
+                    if (btn) btn.disabled = false;
+                    this.loadVpxStandaloneStatus();
                 }
             }
         );
