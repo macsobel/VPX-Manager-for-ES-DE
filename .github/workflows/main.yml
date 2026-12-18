@@ -210,25 +210,62 @@ jobs:
         SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         VERSION: ${{ steps.get_version.outputs.version }}
       run: |
+        set -euo pipefail
+
         printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle_ed_key.txt"
         chmod 600 "$RUNNER_TEMP/sparkle_ed_key.txt"
+
+        "$RUNNER_TEMP/sparkle-tools/bin/generate_keys" -f "$RUNNER_TEMP/sparkle_ed_key.txt"
+        KEY_OUTPUT="$("$RUNNER_TEMP/sparkle-tools/bin/generate_keys" 2>&1)"
+        ACTUAL_KEY="$(printf '%s\n' "$KEY_OUTPUT" | grep -oE '[A-Za-z0-9+/]{43}=' | head -n 1 || true)"
+        if [ -z "$ACTUAL_KEY" ]; then
+          echo "::error::Failed to extract EdDSA public key from generate_keys output"
+          exit 1
+        fi
+
+        EXPECTED_KEY="$(sed -nE 's/^[[:space:]]*SPARKLE_PUBLIC_ED_KEY[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' scripts/build/VPX_Manager.spec | head -n 1 || true)"
+        if [ -z "$EXPECTED_KEY" ]; then
+          echo "::error::Failed to extract SPARKLE_PUBLIC_ED_KEY from scripts/build/VPX_Manager.spec"
+          exit 1
+        fi
+
+        if [ "$ACTUAL_KEY" != "$EXPECTED_KEY" ]; then
+          echo "::error::SPARKLE_ED_PRIVATE_KEY secret does not match the app's public key (SUPublicEDKey): got '${ACTUAL_KEY}', expected '${EXPECTED_KEY}'"
+          exit 1
+        fi
 
         mkdir -p appcast
         PREFIX="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases/download/v${VERSION}/"
 
-        "$RUNNER_TEMP/sparkle-tools/bin/generate_appcast" \
-          --ed-key-file "$RUNNER_TEMP/sparkle_ed_key.txt" \
-          --download-url-prefix "${PREFIX}" \
-          --maximum-deltas 0 \
-          appcast-gen/arm64
-        cp appcast-gen/arm64/appcast.xml appcast/appcast-arm64.xml
+        for arch in arm64 x86_64; do
+          LOG_FILE="$RUNNER_TEMP/generate_appcast_${arch}.log"
+          "$RUNNER_TEMP/sparkle-tools/bin/generate_appcast" \
+            --ed-key-file "$RUNNER_TEMP/sparkle_ed_key.txt" \
+            --download-url-prefix "${PREFIX}" \
+            --maximum-deltas 0 \
+            "appcast-gen/${arch}" 2>&1 | tee "$LOG_FILE"
 
-        "$RUNNER_TEMP/sparkle-tools/bin/generate_appcast" \
-          --ed-key-file "$RUNNER_TEMP/sparkle_ed_key.txt" \
-          --download-url-prefix "${PREFIX}" \
-          --maximum-deltas 0 \
-          appcast-gen/x86_64
-        cp appcast-gen/x86_64/appcast.xml appcast/appcast-x86_64.xml
+          if grep -q "does not match" "$LOG_FILE"; then
+            echo "::error::generate_appcast reported a key mismatch for ${arch}"
+            exit 1
+          fi
+
+          FOUND_XML="$(find "appcast-gen/${arch}" -type f -name '*.xml' | head -n 1 || true)"
+          FROM_CWD=0
+          if [ -z "$FOUND_XML" ]; then
+            FOUND_XML="$(find . -maxdepth 1 -type f -name '*.xml' | head -n 1 || true)"
+            FROM_CWD=1
+          fi
+          if [ -z "$FOUND_XML" ]; then
+            echo "::error::Could not find generated appcast XML for ${arch} in appcast-gen/${arch} or current directory"
+            exit 1
+          fi
+
+          cp "$FOUND_XML" "appcast/appcast-${arch}.xml"
+          if [ "$FROM_CWD" -eq 1 ]; then
+            rm -f "$FOUND_XML"
+          fi
+        done
 
         for feed in appcast/appcast-arm64.xml appcast/appcast-x86_64.xml; do
           if ! grep -q 'edSignature' "$feed"; then
