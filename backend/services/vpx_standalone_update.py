@@ -1078,20 +1078,16 @@ def _download_actions_artifact(run, dest, opener=None, progress=None):
         )
     except Exception as e:
         raise _ActionsDownloadFailed(
-            "The one-click download via nightly.link failed "
-            f"({e}). nightly.link is a free third-party service "
-            "and is sometimes unavailable — download the artifact "
-            "from the run page on GitHub instead and drop the zip "
-            "into this tool."
+            f"Automatic nightly download via nightly.link failed ({e}). "
+            "Nightly builds currently need to be downloaded from GitHub while signed in."
         )
     unpack_dir = Path(dest) / "actions-unzipped"
     try:
         setup._extract_zip(zip_path, unpack_dir)
     except Exception as e:
         raise _ActionsDownloadFailed(
-            f"The downloaded nightly package could not be read: {e}. "
-            "Download the artifact from the run page on GitHub "
-            "instead and drop the zip into this tool."
+            f"Could not open the downloaded nightly package ({e}). "
+            "Try downloading the build directly from GitHub Actions instead."
         )
     payloads = [
         p for p in unpack_dir.rglob("*")

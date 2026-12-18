@@ -638,7 +638,7 @@ const ToolsPage = {
                                 </button>
                             </div>
                             <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5;">
-                                Click Download and install above, or download a build from <a id="vpxsa-run-link" href="https://github.com/vpinball/vpinball/actions" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">GitHub Actions</a> and drop the zip below.
+                                Click Download and install above, or download a build from <a id="vpxsa-run-link" href="https://github.com/vpinball/vpinball/actions" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">GitHub Actions</a> and drop the downloaded file below.
                             </div>
                             <div id="vpxsa-drop-zone" style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 0.75rem; padding: 0.75rem; border: 1px dashed var(--glass-border); border-radius: 10px; line-height: 1.5; cursor: pointer; transition: border-color 0.2s;">
                                 Manual install: drop a VPX zip, .dmg, or .tar.gz file here, or click to browse.
@@ -2248,7 +2248,7 @@ const ToolsPage = {
                         const result = task.result || {};
                         outcome.textContent = task.error || task.message || 'VPX Standalone install failed.';
                         if (result.status === 'actions_download_failed' && result.run_url) {
-                            outcome.innerHTML = `${outcome.textContent} <a href="${result.run_url}" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">Open the run page</a> and drop the downloaded zip into the Nightly box above.`;
+                            outcome.innerHTML = `${this._pacEsc(outcome.textContent)} <a href="${this._pacEsc(result.run_url)}" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">Open the GitHub build page</a>, download the file for your system, and drop it into the Nightly box above.`;
                         }
                     }
                 }
