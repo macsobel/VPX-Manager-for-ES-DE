@@ -76,6 +76,20 @@ jobs:
       run: |
         python3 scripts/build/build_utils.py
         
+    - name: Fetch Sparkle framework
+      if: startsWith(matrix.os, 'macos')
+      run: |
+        SPARKLE_VERSION="2.11.0"
+        SPARKLE_SHA256="34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e"
+        SPARKLE_DIR="build_staging/Sparkle-${SPARKLE_VERSION}"
+        mkdir -p "${SPARKLE_DIR}"
+        curl -fSL \
+          "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz" \
+          -o "build_staging/Sparkle-${SPARKLE_VERSION}.tar.xz"
+        echo "${SPARKLE_SHA256}  build_staging/Sparkle-${SPARKLE_VERSION}.tar.xz" | shasum -a 256 -c -
+        tar -xJf "build_staging/Sparkle-${SPARKLE_VERSION}.tar.xz" -C "${SPARKLE_DIR}"
+        echo "SPARKLE_DIST_DIR=${{ github.workspace }}/${SPARKLE_DIR}" >> "$GITHUB_ENV"
+
     - name: Build macOS App and DMG
       if: startsWith(matrix.os, 'macos')
       env:
@@ -149,3 +163,92 @@ jobs:
         prerelease: false
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  appcast:
+    needs: release
+    runs-on: macos-15
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: main
+
+    - name: Get version
+      id: get_version
+      run: |
+        VERSION=$(cat backend/core/version.txt | xargs)
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+    - name: Download published macOS DMGs
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        VERSION: ${{ steps.get_version.outputs.version }}
+      run: |
+        mkdir -p appcast-gen/arm64 appcast-gen/x86_64
+        gh release download "v${VERSION}" \
+          --pattern "VPX_Manager_macOS_Apple_Silicon.dmg" \
+          --dir appcast-gen/arm64
+        gh release download "v${VERSION}" \
+          --pattern "VPX_Manager_macOS_Intel.dmg" \
+          --dir appcast-gen/x86_64
+
+    - name: Download Sparkle tools
+      run: |
+        SPARKLE_VERSION="2.11.0"
+        SPARKLE_SHA256="34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e"
+        mkdir -p "$RUNNER_TEMP/sparkle-tools"
+        curl -fSL \
+          "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz" \
+          -o "$RUNNER_TEMP/Sparkle-${SPARKLE_VERSION}.tar.xz"
+        echo "${SPARKLE_SHA256}  $RUNNER_TEMP/Sparkle-${SPARKLE_VERSION}.tar.xz" | shasum -a 256 -c -
+        tar -xJf "$RUNNER_TEMP/Sparkle-${SPARKLE_VERSION}.tar.xz" -C "$RUNNER_TEMP/sparkle-tools"
+
+    - name: Generate and verify Sparkle appcasts
+      env:
+        SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        VERSION: ${{ steps.get_version.outputs.version }}
+      run: |
+        printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle_ed_key.txt"
+        chmod 600 "$RUNNER_TEMP/sparkle_ed_key.txt"
+
+        mkdir -p appcast
+        PREFIX="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases/download/v${VERSION}/"
+
+        "$RUNNER_TEMP/sparkle-tools/bin/generate_appcast" \
+          --ed-key-file "$RUNNER_TEMP/sparkle_ed_key.txt" \
+          --download-url-prefix "${PREFIX}" \
+          --maximum-deltas 0 \
+          appcast-gen/arm64
+        cp appcast-gen/arm64/appcast.xml appcast/appcast-arm64.xml
+
+        "$RUNNER_TEMP/sparkle-tools/bin/generate_appcast" \
+          --ed-key-file "$RUNNER_TEMP/sparkle_ed_key.txt" \
+          --download-url-prefix "${PREFIX}" \
+          --maximum-deltas 0 \
+          appcast-gen/x86_64
+        cp appcast-gen/x86_64/appcast.xml appcast/appcast-x86_64.xml
+
+        for feed in appcast/appcast-arm64.xml appcast/appcast-x86_64.xml; do
+          if ! grep -q 'edSignature' "$feed"; then
+            echo "::error::Generated Sparkle appcast ${feed} is missing edSignature"
+            exit 1
+          fi
+        done
+
+    - name: Clean up Sparkle private key
+      if: always()
+      run: rm -f "$RUNNER_TEMP/sparkle_ed_key.txt"
+
+    - name: Commit and push appcast files
+      env:
+        VERSION: ${{ steps.get_version.outputs.version }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add appcast/appcast-arm64.xml appcast/appcast-x86_64.xml
+        if ! git diff --cached --quiet; then
+          git commit -m "chore: update Sparkle appcast for v${VERSION}"
+          git push origin main
+        fi
