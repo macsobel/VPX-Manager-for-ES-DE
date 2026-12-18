@@ -191,7 +191,7 @@ const ToolsPage = {
                     <div class="card">
                         <div class="card-body">
                             <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Download, install and update the ES-DE frontend application itself, with automatic update checks.
+                                Install and update the ES-DE app with automatic update checks.
                             </p>
                             <button class="btn btn-primary" onclick="ToolsPage.openEsdeAppPanel()">
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -237,7 +237,7 @@ const ToolsPage = {
                     <div class="card">
                         <div class="card-body">
                             <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Manage the VPMU plugin and Stern game code database used to run Stern Spike tables.
+                                Manage the VPMU plugin and game database needed for Stern Spike tables.
                             </p>
                             <button class="btn btn-primary" onclick="ToolsPage.openSpikePanel()">
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -262,7 +262,7 @@ const ToolsPage = {
                     <div class="card">
                         <div class="card-body">
                             <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Head-tracked 3D point of view for VPX using a webcam or Kinect, with automatic plugin updates.
+                                Add head-tracked 3D view to VPX using a webcam or Kinect.
                             </p>
                             <button class="btn btn-primary" onclick="ToolsPage.openHeadTrackingPanel()">
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -290,7 +290,7 @@ const ToolsPage = {
                     <div class="card">
                         <div class="card-body">
                             <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Download, install, and update Visual Pinball X itself — the latest release, or the latest nightly build.
+                                Install and update Visual Pinball X using official releases or nightly builds.
                             </p>
                             <button class="btn btn-primary" onclick="ToolsPage.openVpxStandalonePanel()">
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -392,13 +392,16 @@ const ToolsPage = {
                 </div>
                 <div class="detail-panel-body" id="vpmu-card-body">
                     <div style="padding: 0.5rem;">
+                        <p style="color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.5; font-size: 0.9rem;">
+                            Everything VPX needs to run Stern Spike 1 and Spike 2 tables.
+                        </p>
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
-                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">VPMU plugin</div>
-                                <button class="btn btn-secondary" id="btn-vpmu-recheck" style="font-size: 0.75rem; padding: 0.25rem 0.6rem;">Check again</button>
+                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">VPMU Plugin</div>
+                                <span id="pill-vpmu" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
                             </div>
                             <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
-                                Runs Stern Spike 2 tables in VPX.
+                                Needed for Stern Spike 2 tables.
                             </p>
                             <div id="vpmu-update-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
                                 Checking…
@@ -418,13 +421,20 @@ const ToolsPage = {
                                     </svg>
                                     <span id="btn-vpmu-update-label">Download and install</span>
                                 </button>
+                                <button class="btn btn-secondary" id="btn-vpmu-recheck">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <polyline points="23 4 23 10 17 10"></polyline>
+                                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                                    </svg>
+                                    Check again
+                                </button>
                                 <button class="btn btn-secondary" id="btn-vpmu-rollback" style="display: none;">
                                     Roll back
                                 </button>
                             </div>
                             <div id="vpmu-update-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
                             <div id="vpmu-drop-zone" style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; padding: 0.75rem; border: 1px dashed var(--glass-border); border-radius: 10px; line-height: 1.5; cursor: pointer; transition: border-color 0.2s;">
-                                Manual install: drop a VPMU package (.tar.gz) here, or click to choose a file.
+                                Manual install: drop a VPMU package (.tar.gz) here, or click to browse.
                                 <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">Official releases</a>
                                 <input type="file" id="vpmu-file-tools" accept=".tar.gz,.tgz" style="display: none;">
                             </div>
@@ -433,7 +443,7 @@ const ToolsPage = {
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
                             <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">Spike 1 (PinMAME)</div>
                             <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
-                                Spike 1 tables run on PinMAME, built into VPX — no plugin needed. They need VPX 10.9 or newer and the spike1.vbs script. VPX currently supports Spike 1 and Spike 2 tables; Spike 3 is not supported.
+                                Spike 1 tables use PinMAME built into VPX (no extra plugin needed). Requires VPX 10.9 or newer. Spike 3 tables are not supported yet.
                             </p>
                             <div id="spike1-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5;">
                                 Checking…
@@ -441,19 +451,19 @@ const ToolsPage = {
                         </div>
 
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
-                            <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">Game database</div>
+                            <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">Game Database</div>
                             <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
-                                Stern game code definitions (updates automatically in the background).
+                                Helps VPX Manager recognize Stern game code. Updates automatically in the background.
                             </p>
                             <div id="sets-db-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
                                 Checking…
                             </div>
-                            <button class="btn btn-primary" id="btn-check-sets-db">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <button class="btn btn-secondary" id="btn-check-sets-db">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <polyline points="23 4 23 10 17 10"></polyline>
                                     <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
                                 </svg>
-                                Check now
+                                Check again
                             </button>
                             <div id="sets-db-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
                         </div>
@@ -489,12 +499,12 @@ const ToolsPage = {
                 <div class="detail-panel-body" id="ht-card-body">
                     <div style="padding: 0.5rem;">
                         <p style="color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.5; font-size: 0.9rem;">
-                            Head-tracked 3D view for VPX using a webcam or Kinect. Updates keep your tuning settings intact.
+                            Adds head-tracked 3D camera movement to VPX using a webcam or Kinect. Your existing settings are kept when you update.
                         </p>
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
-                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Head Tracking plugin</div>
-                                <button class="btn btn-secondary" id="btn-ht-recheck" style="font-size: 0.75rem; padding: 0.25rem 0.6rem;">Check again</button>
+                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Head Tracking Plugin</div>
+                                <span id="pill-ht" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
                             </div>
                             <div id="ht-update-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
                                 Checking…
@@ -514,13 +524,20 @@ const ToolsPage = {
                                     </svg>
                                     <span id="btn-ht-update-label">Download and install</span>
                                 </button>
+                                <button class="btn btn-secondary" id="btn-ht-recheck">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <polyline points="23 4 23 10 17 10"></polyline>
+                                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                                    </svg>
+                                    Check again
+                                </button>
                                 <button class="btn btn-secondary" id="btn-ht-rollback" style="display: none;">
                                     Roll back
                                 </button>
                             </div>
                             <div id="ht-update-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
                             <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5;">
-                                Prefer to install by hand? Download from
+                                Need a different version? Download it directly from
                                 <a href="https://github.com/Le-Syl21/headtracking/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">official releases</a>.
                             </div>
                         </div>
@@ -555,14 +572,24 @@ const ToolsPage = {
                 <div class="detail-panel-body" id="vpxsa-card-body">
                     <div style="padding: 0.5rem;">
                         <p style="color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.5; font-size: 0.9rem;">
-                            Visual Pinball X for macOS and Linux, installed and kept up to date from the official project. Your tables, ROMs, and VPX settings are never touched.
+                            Install or update Visual Pinball X for macOS and Linux. Your tables, ROMs, and settings are never touched.
                         </p>
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
-                            <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">Installed</div>
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
+                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Installed</div>
+                                <span id="pill-vpxsa-installed" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                            </div>
                             <div id="vpxsa-installed-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5;">
                                 Checking…
                             </div>
                             <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 0.85rem;">
+                                <button class="btn btn-secondary" id="btn-vpxsa-recheck">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <polyline points="23 4 23 10 17 10"></polyline>
+                                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                                    </svg>
+                                    Check again
+                                </button>
                                 <button class="btn btn-secondary" id="btn-vpxsa-rollback" style="display: none;">
                                     Roll back
                                 </button>
@@ -611,10 +638,10 @@ const ToolsPage = {
                                 </button>
                             </div>
                             <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5;">
-                                Two ways to get the nightly build: Install downloads it in one click via nightly.link, or download the artifact from the <a id="vpxsa-run-link" href="https://github.com/vpinball/vpinball/actions" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">run page on GitHub</a> and drop the zip below.
+                                Click Download and install above, or download a build from <a id="vpxsa-run-link" href="https://github.com/vpinball/vpinball/actions" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">GitHub Actions</a> and drop the zip below.
                             </div>
                             <div id="vpxsa-drop-zone" style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 0.75rem; padding: 0.75rem; border: 1px dashed var(--glass-border); border-radius: 10px; line-height: 1.5; cursor: pointer; transition: border-color 0.2s;">
-                                Drop an Actions artifact zip (or a release .dmg / .tar.gz) here, or click to choose a file.
+                                Manual install: drop a VPX zip, .dmg, or .tar.gz file here, or click to browse.
                                 <input type="file" id="vpxsa-file-tools" accept=".zip,.dmg,.tar.gz,.tgz" style="display: none;">
                             </div>
                         </div>
@@ -662,12 +689,12 @@ const ToolsPage = {
                 <div class="detail-panel-body" id="esde-app-card-body">
                     <div style="padding: 0.5rem;">
                         <p style="color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.5; font-size: 0.9rem;">
-                            The ES-DE frontend application itself, downloaded from the official ES-DE releases. This is separate from ES-DE Integration, which configures ES-DE to launch VPX tables.
+                            Install or update the ES-DE app from the official releases. Your settings, ROMs, and scraped media are never touched.
                         </p>
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
-                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">ES-DE application</div>
-                                <button class="btn btn-secondary" id="btn-esde-app-recheck" style="font-size: 0.75rem; padding: 0.25rem 0.6rem;">Check again</button>
+                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">ES-DE App</div>
+                                <span id="pill-esde-app" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
                             </div>
                             <div id="esde-app-update-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
                                 Checking…
@@ -687,21 +714,26 @@ const ToolsPage = {
                                     </svg>
                                     <span id="btn-esde-app-update-label">Download and install</span>
                                 </button>
+                                <button class="btn btn-secondary" id="btn-esde-app-recheck">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <polyline points="23 4 23 10 17 10"></polyline>
+                                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                                    </svg>
+                                    Check again
+                                </button>
                                 <button class="btn btn-secondary" id="btn-esde-app-rollback" style="display: none;">
                                     Roll back
                                 </button>
                             </div>
                             <div id="esde-app-update-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
                             <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5;">
-                                Prefer to install by hand? Download from
+                                Need a different version? Download it directly from
                                 <a href="https://es-de.org/" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">es-de.org</a>.
                             </div>
                         </div>
                         <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.6;">
-                            <div>On macOS the app installs to /Applications; on Linux the AppImage installs to ~/Applications.</div>
-                            <div>Your ES-DE settings, ROMs and scraped media live in ~/ES-DE — installing, updating and removing the app never touches them.</div>
-                            <div>On first launch ES-DE creates that folder and offers to create the ROM directory structure.</div>
-                            <div>ES-DE doesn't publish checksums for its downloads, so each download is verified by its exact size against the official server.</div>
+                            <div>Installs to /Applications on macOS or ~/Applications on Linux.</div>
+                            <div>Your settings, ROMs, and media in ~/ES-DE are kept safe when you install, update, or remove the app.</div>
                         </div>
                         <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1.25rem; text-align: center;">
                             Frontend by <a href="https://es-de.org/" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">ES-DE © the ES-DE project</a> (GPLv3+)
@@ -1058,6 +1090,10 @@ const ToolsPage = {
         if (btnVpxsaRemove) {
             btnVpxsaRemove.onclick = () => this.removeVpxStandalone();
         }
+        const btnVpxsaRecheck = document.getElementById('btn-vpxsa-recheck');
+        if (btnVpxsaRecheck) {
+            btnVpxsaRecheck.onclick = () => this.loadVpxStandaloneStatus();
+        }
         this._bindVpxsaDrop();
         const btnEsdeAppUpdate = document.getElementById('btn-esde-app-update');
         if (btnEsdeAppUpdate) {
@@ -1230,31 +1266,31 @@ const ToolsPage = {
         let showBtn = false;
         let label = 'Download and install';
         if (info.state === 'update_available') {
-            main = `VPMU <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong> available — you have <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong>.`;
+            main = `Version <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong> is available. You currently have <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong>.`;
             showBtn = true;
         } else if (info.state === 'not_installed') {
             main = info.latest_version
-                ? `VPMU is not installed. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`
-                : 'VPMU is not installed.';
+                ? `VPMU is not installed yet. Latest version: <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`
+                : 'VPMU is not installed yet.';
             label = `Download and install VPMU ${info.latest_version || ''}`.trim();
             showBtn = !!info.latest_version;
         } else if (info.state === 'unknown_version') {
-            main = `VPMU is installed, but its version could not be determined. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`;
+            main = `VPMU is installed, but its version couldn't be read. Latest version: <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`;
             showBtn = true;
         } else if (info.state === 'up_to_date') {
-            main = `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> — you're up to date.`;
+            main = `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is up to date.`;
         } else if (info.state === 'disabled') {
             main = info.installed_version
-                ? `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Update checks are turned off.`
-                : 'VPMU update checks are turned off.';
+                ? `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Automatic update checks are turned off.`
+                : 'Automatic update checks are turned off.';
         } else {
             main = info.installed_version
-                ? `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. New releases couldn't be checked right now.`
-                : "VPMU releases couldn't be checked right now.";
+                ? `VPMU <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Couldn't check for updates right now.`
+                : "Couldn't check for VPMU updates right now.";
             showBtn = !!info.latest_version && info.state !== 'error';
         }
         if (showBtn && info.asset_supported === false) {
-            main += ' Automatic install is not available for this system — use the official releases link below, or drop a package file in.';
+            main += " Automatic install isn't available for this system. Download a package from the official releases link below and drop it here.";
             showBtn = false;
         }
         el.innerHTML = `
@@ -1280,15 +1316,23 @@ const ToolsPage = {
         if (removeFooter) {
             removeFooter.style.display = info.remnants ? 'flex' : 'none';
         }
+        let pillText = '';
+        let pillTone = '';
         if (info.state === 'update_available') {
-            this._setToolCardBadge('badge-card-spike', `Update ${info.latest_version || ''}`.trim(), 'blue');
+            pillText = `Update ${info.latest_version || ''}`.trim();
+            pillTone = 'blue';
+        } else if (info.state === 'up_to_date' && info.installed_version) {
+            pillText = `v${info.installed_version}`;
+            pillTone = 'emerald';
         } else if (info.installed_version) {
-            this._setToolCardBadge('badge-card-spike', `v${info.installed_version}`, 'emerald');
+            pillText = `v${info.installed_version}`;
+            pillTone = 'muted';
         } else if (info.state === 'not_installed') {
-            this._setToolCardBadge('badge-card-spike', 'Not installed', 'muted');
-        } else {
-            this._setToolCardBadge('badge-card-spike', '', '');
+            pillText = 'Not installed';
+            pillTone = 'muted';
         }
+        this._setToolCardBadge('badge-card-spike', pillText, pillTone);
+        this._setToolCardBadge('pill-vpmu', pillText, pillTone);
         // An update may already be running (e.g. the page was reloaded).
         if (info.task && info.task.status === 'running') {
             this._pollVpmuProgress();
@@ -1314,7 +1358,7 @@ const ToolsPage = {
             return;
         }
         if (readiness.ready) {
-            el.textContent = `Ready — VPX ${readiness.vpx_version || ''} with spike1.vbs present.`.replace('  ', ' ');
+            el.textContent = `Ready. VPX ${readiness.vpx_version || ''} with spike1.vbs found.`.replace('  ', ' ');
             return;
         }
         el.textContent = readiness.message || 'Spike 1 is not ready yet.';
@@ -1650,27 +1694,27 @@ const ToolsPage = {
         let showBtn = false;
         let label = 'Download and install';
         if (info.state === 'update_available') {
-            main = `Head Tracking <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong> available — you have <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong>.`;
+            main = `Version <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong> is available. You currently have <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong>.`;
             showBtn = true;
         } else if (info.state === 'not_installed') {
             main = info.latest_version
-                ? `Head Tracking is not installed. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`
-                : 'Head Tracking is not installed.';
+                ? `Head Tracking is not installed yet. Latest version: <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`
+                : 'Head Tracking is not installed yet.';
             label = `Download and install Head Tracking ${info.latest_version || ''}`.trim();
             showBtn = !!info.latest_version && info.asset_supported !== false;
         } else if (info.state === 'unknown_version') {
-            main = `Head Tracking is installed, but VPX Manager didn't install it, so its version isn't known. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`;
+            main = `Head Tracking is installed, but its version couldn't be read. Latest version: <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`;
             showBtn = true;
         } else if (info.state === 'up_to_date') {
-            main = `Head Tracking <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> — you're up to date.`;
+            main = `Head Tracking <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is up to date.`;
         } else if (info.state === 'disabled') {
             main = info.installed_version
-                ? `Head Tracking <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Update checks are turned off.`
-                : 'Head Tracking update checks are turned off.';
+                ? `Head Tracking <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Automatic update checks are turned off.`
+                : 'Automatic update checks are turned off.';
         } else {
             main = info.installed_version
-                ? `Head Tracking <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. New releases couldn't be checked right now.`
-                : "Head Tracking releases couldn't be checked right now.";
+                ? `Head Tracking <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Couldn't check for updates right now.`
+                : "Couldn't check for Head Tracking updates right now.";
             showBtn = !!info.latest_version && info.state !== 'error';
         }
         if (showBtn && info.asset_supported === false) {
@@ -1680,7 +1724,7 @@ const ToolsPage = {
             main += ` ${esc(info.unsupported_reason)}`;
         }
         const shadowNote = info.app_copy_present
-            ? `<div style="color: var(--text-secondary); margin-top: 0.35rem;">Another copy of the plugin sits in VPX's own plugins folder, which VPX loads first — remove that copy, or it will shadow the one managed here.</div>`
+            ? `<div style="color: var(--text-secondary); margin-top: 0.35rem;">Another copy of this plugin is inside VPX's own plugins folder and loads first. Remove that copy if updates here don't take effect.</div>`
             : '';
         el.innerHTML = `
             <div>${main}</div>
@@ -1706,15 +1750,23 @@ const ToolsPage = {
         if (removeFooter) {
             removeFooter.style.display = info.remnants ? 'flex' : 'none';
         }
+        let pillText = '';
+        let pillTone = '';
         if (info.state === 'update_available') {
-            this._setToolCardBadge('badge-card-ht', `Update ${info.latest_version || ''}`.trim(), 'blue');
+            pillText = `Update ${info.latest_version || ''}`.trim();
+            pillTone = 'blue';
+        } else if (info.state === 'up_to_date' && info.installed_version) {
+            pillText = `v${info.installed_version}`;
+            pillTone = 'emerald';
         } else if (info.installed_version) {
-            this._setToolCardBadge('badge-card-ht', `v${info.installed_version}`, 'emerald');
+            pillText = `v${info.installed_version}`;
+            pillTone = 'muted';
         } else if (info.state === 'not_installed') {
-            this._setToolCardBadge('badge-card-ht', 'Not installed', 'muted');
-        } else {
-            this._setToolCardBadge('badge-card-ht', '', '');
+            pillText = 'Not installed';
+            pillTone = 'muted';
         }
+        this._setToolCardBadge('badge-card-ht', pillText, pillTone);
+        this._setToolCardBadge('pill-ht', pillText, pillTone);
         // An update may already be running (e.g. the page was reloaded).
         if (info.task && info.task.status === 'running') {
             this._pollHeadTrackingProgress();
@@ -1969,23 +2021,33 @@ const ToolsPage = {
         const installedEl = document.getElementById('vpxsa-installed-status');
         if (installedEl) {
             if (!info.install_exists) {
-                installedEl.innerHTML = `<div>VPX Standalone is not installed${info.install_path ? ` at <strong style="color: var(--text-primary);">${esc(info.install_path)}</strong>` : ''}.</div>`;
+                installedEl.innerHTML = `<div>VPX Standalone is not installed yet${info.install_path ? ` at <strong style="color: var(--text-primary);">${esc(info.install_path)}</strong>` : ''}.</div>`;
             } else {
                 const trackLabel = info.track === 'release' ? 'Release track'
-                    : info.track === 'nightly' ? 'Nightly track' : 'Track unknown';
-                let line = `VPX Standalone <strong style="color: var(--text-primary);">${esc(info.installed_display || info.installed_version || 'unknown version')}</strong> — ${trackLabel}.`;
+                    : info.track === 'nightly' ? 'Nightly track' : 'Unknown track';
+                let line = `VPX Standalone <strong style="color: var(--text-primary);">${esc(info.installed_display || info.installed_version || 'unknown version')}</strong> (${trackLabel}).`;
                 if (info.installed_source === 'actions' && info.installed_head_sha) {
                     line += ` Commit ${esc(String(info.installed_head_sha).slice(0, 7))}${info.installed_run_date ? `, ${esc(new Date(info.installed_run_date).toLocaleDateString())}` : ''}.`;
                 }
                 if (!info.managed) {
-                    line += ` <span style="color: var(--text-tertiary);">This copy was not installed by VPX Manager; its version is read from the app itself, and it can be updated or removed here.</span>`;
+                    line += ` <span style="color: var(--text-tertiary);">Installed outside VPX Manager. You can still update or remove it here.</span>`;
                 }
                 installedEl.innerHTML = `
                     <div>${line}</div>
                     ${info.install_path ? `<div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">${esc(info.install_path)}</div>` : ''}
-                    ${info.separate_install ? `<div style="color: var(--text-secondary); margin-top: 0.35rem;">Your Settings point VPX at a different copy (${esc(info.separate_install)}), which is the one ES-DE launches.</div>` : ''}
+                    ${info.separate_install ? `<div style="color: var(--text-secondary); margin-top: 0.35rem;">Your Settings point ES-DE to a different copy (${esc(info.separate_install)}).</div>` : ''}
                 `;
             }
+        }
+        const rel = info.release || null;
+        const nightly = info.nightly || null;
+        if (!info.install_exists) {
+            this._setToolCardBadge('pill-vpxsa-installed', 'Not installed', 'muted');
+        } else {
+            const isCurrent = (rel && rel.relation === 'up_to_date') || (nightly && nightly.relation === 'up_to_date');
+            const hasUpdate = (rel && rel.relation === 'update_available') || (nightly && nightly.relation === 'update_available');
+            const verText = info.installed_display || (info.installed_version ? `v${info.installed_version}` : 'Installed');
+            this._setToolCardBadge('pill-vpxsa-installed', verText, isCurrent ? 'emerald' : (hasUpdate ? 'blue' : 'muted'));
         }
         const rollbackBtn = document.getElementById('btn-vpxsa-rollback');
         if (rollbackBtn) {
@@ -1998,7 +2060,6 @@ const ToolsPage = {
         }
 
         // ── Release row ──
-        const rel = info.release || null;
         const relEl = document.getElementById('vpxsa-release-status');
         const relBtn = document.getElementById('btn-vpxsa-install-release');
         const relBtnLabel = document.getElementById('btn-vpxsa-install-release-label');
@@ -2010,13 +2071,13 @@ const ToolsPage = {
             let showBtn = false;
             let label = 'Download and install';
             if (info.state === 'disabled') {
-                main = 'Update checks are turned off.';
+                main = 'Automatic update checks are turned off.';
             } else if (!rel) {
                 main = info.check_error
-                    ? "Releases couldn't be checked right now."
+                    ? "Couldn't check for releases right now."
                     : 'No VPX 10.9 or newer release was found.';
             } else if (rel.relation === 'update_available') {
-                main = `VPX <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}) is available — you have <strong style="color: var(--text-primary);">${esc(info.installed_display)}</strong>.`;
+                main = `Version <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}) is available. You currently have <strong style="color: var(--text-primary);">${esc(info.installed_display)}</strong>.`;
                 label = `Update to ${rel.display}`;
                 showBtn = true;
                 relPill = [`Update ${rel.display || ''}`.trim(), 'blue'];
@@ -2024,12 +2085,12 @@ const ToolsPage = {
                 main = `You're on the latest release: <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}).`;
                 relPill = [rel.display || '', 'emerald'];
             } else if (rel.relation === 'not_installed') {
-                main = `The latest release is <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}). On macOS it installs to /Applications; on Linux, to ~/.local/share/VPXStandalone.`;
+                main = `Latest release: <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}). Installs to /Applications on macOS or ~/.local/share/VPXStandalone on Linux.`;
                 label = `Download and install ${rel.display}`;
                 showBtn = true;
                 relPill = [rel.display || '', 'muted'];
             } else {
-                main = `Latest release: <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}). You're on the nightly track; installing this switches you to releases.`;
+                main = `Latest release: <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}). Installing this switches from nightly builds to releases.`;
                 label = `Switch to ${rel.display}`;
                 showBtn = true;
                 relPill = [rel.display || '', 'muted'];
@@ -2059,7 +2120,6 @@ const ToolsPage = {
         this._setToolCardBadge('pill-vpxsa-release', relPill[0], relPill[1]);
 
         // ── Nightly row ──
-        const nightly = info.nightly || null;
         const nightEl = document.getElementById('vpxsa-nightly-status');
         const nightBtn = document.getElementById('btn-vpxsa-install-nightly');
         const nightBtnLabel = document.getElementById('btn-vpxsa-install-nightly-label');
@@ -2069,29 +2129,29 @@ const ToolsPage = {
             let showBtn = false;
             let label = 'Download and install nightly';
             if (info.state === 'disabled') {
-                main = 'Update checks are turned off.';
+                main = 'Automatic update checks are turned off.';
             } else if (!nightly) {
                 main = info.check_error
-                    ? "Nightly builds couldn't be checked right now."
-                    : 'No recent successful nightly build was found.';
+                    ? "Couldn't check for nightly builds right now."
+                    : 'No recent nightly build was found.';
             } else {
                 const when = nightly.created_at ? new Date(nightly.created_at).toLocaleDateString() : '';
                 const runLine = `Nightly build ${esc(nightly.display || '')} · ${esc(when)} · commit ${esc(nightly.short_sha || '')}`;
                 if (nightly.relation === 'update_available') {
-                    main = `${runLine} is available — you have the nightly from ${esc(info.installed_run_date ? new Date(info.installed_run_date).toLocaleDateString() : 'earlier')}.`;
+                    main = `${runLine} is available. You currently have the build from ${esc(info.installed_run_date ? new Date(info.installed_run_date).toLocaleDateString() : 'earlier')}.`;
                     label = 'Update nightly';
                     showBtn = true;
                     nightPill = [`Update · ${nightly.short_sha || ''}`.trim(), 'blue'];
                 } else if (nightly.relation === 'up_to_date') {
-                    main = `You're on the latest nightly: ${runLine}.`;
+                    main = `You're on the latest nightly build: ${runLine}.`;
                     nightPill = [nightly.short_sha || '', 'emerald'];
                 } else if (nightly.relation === 'not_installed') {
-                    main = `${runLine}. The newest build of VPX from the project's master branch — expect rough edges.`;
+                    main = `${runLine}. Latest development build of VPX (may have rough edges).`;
                     label = 'Download and install nightly';
                     showBtn = true;
                     nightPill = [nightly.short_sha || '', 'muted'];
                 } else {
-                    main = `${runLine}. You're on the release track; installing this switches you to nightly builds.`;
+                    main = `${runLine}. Installing this switches from releases to nightly builds.`;
                     label = 'Switch to nightly';
                     showBtn = true;
                     nightPill = [nightly.short_sha || '', 'muted'];
@@ -2290,27 +2350,27 @@ const ToolsPage = {
         let showBtn = false;
         let label = 'Download and install';
         if (info.state === 'update_available') {
-            main = `ES-DE <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong> available — you have <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong>.`;
+            main = `Version <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong> is available. You currently have <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong>.`;
             showBtn = true;
         } else if (info.state === 'not_installed') {
             main = info.latest_version
-                ? `ES-DE is not installed. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`
-                : 'ES-DE is not installed.';
+                ? `ES-DE is not installed yet. Latest version: <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`
+                : 'ES-DE is not installed yet.';
             label = `Download and install ES-DE ${info.latest_version || ''}`.trim();
             showBtn = !!info.latest_version && info.asset_supported !== false;
         } else if (info.state === 'unknown_version') {
-            main = `ES-DE is installed, but VPX Manager didn't install it, so its version isn't known. The latest release is <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`;
+            main = `ES-DE is installed, but its version couldn't be read. Latest version: <strong style="color: var(--text-primary);">${esc(info.latest_version)}</strong>.`;
             showBtn = true;
         } else if (info.state === 'up_to_date') {
-            main = `ES-DE <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> — you're up to date.`;
+            main = `ES-DE <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is up to date.`;
         } else if (info.state === 'disabled') {
             main = info.installed_version
-                ? `ES-DE <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Update checks are turned off.`
-                : 'ES-DE update checks are turned off.';
+                ? `ES-DE <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Automatic update checks are turned off.`
+                : 'Automatic update checks are turned off.';
         } else {
             main = info.installed_version
-                ? `ES-DE <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. New releases couldn't be checked right now.`
-                : "ES-DE releases couldn't be checked right now.";
+                ? `ES-DE <strong style="color: var(--text-primary);">${esc(info.installed_version)}</strong> is installed. Couldn't check for updates right now.`
+                : "Couldn't check for ES-DE updates right now.";
             showBtn = !!info.latest_version && info.state !== 'error';
         }
         if (showBtn && info.asset_supported === false) {
@@ -2346,15 +2406,23 @@ const ToolsPage = {
         if (removeFooter) {
             removeFooter.style.display = info.remnants ? 'flex' : 'none';
         }
+        let pillText = '';
+        let pillTone = '';
         if (info.state === 'update_available') {
-            this._setToolCardBadge('badge-card-esde-app', `Update ${info.latest_version || ''}`.trim(), 'blue');
+            pillText = `Update ${info.latest_version || ''}`.trim();
+            pillTone = 'blue';
+        } else if (info.state === 'up_to_date' && info.installed_version) {
+            pillText = `v${info.installed_version}`;
+            pillTone = 'emerald';
         } else if (info.installed_version) {
-            this._setToolCardBadge('badge-card-esde-app', `v${info.installed_version}`, 'emerald');
+            pillText = `v${info.installed_version}`;
+            pillTone = 'muted';
         } else if (info.state === 'not_installed') {
-            this._setToolCardBadge('badge-card-esde-app', 'Not installed', 'muted');
-        } else {
-            this._setToolCardBadge('badge-card-esde-app', '', '');
+            pillText = 'Not installed';
+            pillTone = 'muted';
         }
+        this._setToolCardBadge('badge-card-esde-app', pillText, pillTone);
+        this._setToolCardBadge('pill-esde-app', pillText, pillTone);
         // An update may already be running (e.g. the page was reloaded).
         if (info.task && info.task.status === 'running') {
             this._pollEsdeAppProgress();
@@ -2489,7 +2557,7 @@ const ToolsPage = {
     removeEsdeApp() {
         Modal.confirm(
             'Remove ES-DE App',
-            'This deletes the ES-DE application and any roll-back backups VPX Manager made. Your ES-DE data — settings, ROMs and scraped media in ~/ES-DE — is not touched, so reinstalling later picks your setup back up. To use ES-DE again you would install it again.',
+            'This removes the ES-DE app and any rollback backups VPX Manager saved. Your settings, ROMs, and scraped media in ~/ES-DE will not be touched, so reinstalling later keeps your setup intact.',
             async () => {
                 const outcome = document.getElementById('esde-app-update-outcome');
                 const btn = document.getElementById('btn-esde-app-remove');
