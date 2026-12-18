@@ -2034,16 +2034,16 @@ const ToolsPage = {
                 showBtn = true;
                 relPill = [rel.display || '', 'muted'];
             }
-            if (showBtn && rel.asset_supported === false) showBtn = false;
-            if (rel.asset_supported === false && info.unsupported_reason) {
+            if (showBtn && rel && rel.asset_supported === false) showBtn = false;
+            if (rel && rel.asset_supported === false && info.unsupported_reason) {
                 main += ` ${esc(info.unsupported_reason)}`;
             }
             relEl.innerHTML = `<div>${main}</div>`;
             if (relBtn) relBtn.style.display = showBtn ? '' : 'none';
             if (relBtnLabel) relBtnLabel.textContent = label;
-            this._vpxsaReleaseChannel = rel.channel || null;
+            this._vpxsaReleaseChannel = (rel && rel.channel) || null;
             // The other channel (stable vs beta) as a secondary choice.
-            const other = rel.channel === 'beta' ? info.stable : info.beta;
+            const other = rel ? (rel.channel === 'beta' ? info.stable : info.beta) : null;
             if (relAltBtn && relAltLabel) {
                 if (other && other.asset_supported !== false) {
                     relAltBtn.style.display = '';
