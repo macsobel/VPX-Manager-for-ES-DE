@@ -750,10 +750,6 @@ const ToolsPage = {
                                 <a href="https://es-de.org/" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">es-de.org</a>.
                             </div>
                         </div>
-                        <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.6;">
-                            <div>Installs to /Applications on macOS or ~/Applications on Linux.</div>
-                            <div>Your settings, ROMs, and media in ~/ES-DE are kept safe when you install, update, or remove the app.</div>
-                        </div>
                         <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1.25rem; text-align: center;">
                             Frontend by <a href="https://es-de.org/" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">ES-DE © the ES-DE project</a> (GPLv3+)
                         </div>
