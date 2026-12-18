@@ -285,3 +285,21 @@ def test_unknown_version_spk_explains(tmp_path):
     assert not result["success"]
     assert "doesn't match any Spike 1 set" in result["error"]
     assert "1.00.0" in result["error"]  # the known version is named
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+def test_build_set_from_spk_zip(tmp_path, compression):
+    raw_spk = build_spk(tmp_path / "testgame_le-1_00_0.spk",
+                        [_system_group(), _game_group()])
+    zip_path = tmp_path / "testgame_le-1_00_0.spk.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=compression) as zf:
+        zf.write(raw_spk, arcname="testgame_le-1_00_0.spk")
+    assert spk.is_spk(zip_path)
+    info = set_builder.identify_source(zip_path, db=_fake_db())
+    assert info["source"] == "spk"
+    assert info["matched_set"] == "tgame_100h"
+    out_dir = tmp_path / "out"
+    result = set_builder.build_set(zip_path, out_dir, db=_fake_db())
+    assert result["success"], result["error"]
+    assert result["set"] == "tgame_100h"
+    assert (out_dir / "tgame_100h.zip").is_file()

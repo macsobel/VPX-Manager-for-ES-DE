@@ -22,7 +22,11 @@ reported through :attr:`SpkEntry.compressed` and the set builder
 refuses it rather than guessing.
 """
 
+import os
+import re
 import struct
+import tempfile
+import zipfile
 from pathlib import Path
 
 from .diskimg import FoundFile
@@ -34,7 +38,10 @@ __all__ = [
     "SpkPackage",
     "is_spk",
     "find_spks_header",
+    "zip_spk_entry",
 ]
+
+_SPLIT_SPK_RE = re.compile(r"\.spk\.\d+(?:\.\d+)*$", re.IGNORECASE)
 
 _HEADER_SCAN_BYTES = 16 << 20  # SPKS may sit past an installer stub
 _MAX_GROUPS = 64
@@ -54,6 +61,93 @@ def _u32(buf, off):
     return struct.unpack_from("<I", buf, off)[0]
 
 
+def _zip_stored_data_offset(fileobj, info):
+    """Byte offset of a stored zip entry's data within the zip file."""
+    fileobj.seek(info.header_offset)
+    header = fileobj.read(30)
+    if len(header) < 30 or header[:4] != b"PK\x03\x04":
+        raise SpkError("bad zip local header")
+    name_len, extra_len = struct.unpack_from("<HH", header, 26)
+    return info.header_offset + 30 + name_len + extra_len
+
+
+class _FileSlice:
+    """Seekable read-only window over a byte range of an open file."""
+
+    def __init__(self, fileobj, base, size):
+        self._f = fileobj
+        self._base = base
+        self._size = size
+        self._pos = 0
+
+    def seekable(self):
+        return True
+
+    def seek(self, offset, whence=0):
+        if whence == 0:
+            new_pos = offset
+        elif whence == 1:
+            new_pos = self._pos + offset
+        elif whence == 2:
+            new_pos = self._size + offset
+        else:
+            raise ValueError(f"invalid whence: {whence}")
+        if new_pos < 0:
+            raise ValueError("negative seek position")
+        self._pos = new_pos
+        return self._pos
+
+    def tell(self):
+        return self._pos
+
+    def read(self, n=-1):
+        if self._pos >= self._size:
+            return b""
+        remaining = self._size - self._pos
+        to_read = remaining if (n is None or n < 0) else min(n, remaining)
+        self._f.seek(self._base + self._pos)
+        data = self._f.read(to_read)
+        self._pos += len(data)
+        return data
+
+    def close(self):
+        self._f.close()
+
+
+def zip_spk_entry(path):
+    """Inspect a .zip for a .spk (or split .spk.002.000) entry.
+
+    Returns ``(ZipInfo, is_split)`` for the largest matching entry,
+    or ``(None, False)`` if the path is not a zip or holds no .spk
+    entries.
+    """
+    path = Path(path)
+    if path.suffix.lower() != ".zip":
+        return None, False
+    try:
+        with zipfile.ZipFile(path) as zf:
+            spk_entries = []
+            split_entries = []
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                parts = [p for p in info.filename.replace("\\", "/").split("/") if p]
+                if not parts or parts[0] == "__MACOSX":
+                    continue
+                low = parts[-1].lower()
+                if low.endswith(".spk"):
+                    spk_entries.append(info)
+                elif _SPLIT_SPK_RE.search(low):
+                    split_entries.append(info)
+    except (zipfile.BadZipFile, OSError):
+        return None, False
+    if spk_entries:
+        return max(spk_entries, key=lambda i: i.file_size), False
+    if split_entries:
+        return max(split_entries, key=lambda i: i.file_size), True
+    return None, False
+
+
 def find_spks_header(fileobj, size):
     """Offset of the ``SPKS`` header in the first 16 MiB, or -1.
 
@@ -62,7 +156,8 @@ def find_spks_header(fileobj, size):
     whole scan window matters — a header at offset 0 is common but
     not guaranteed.
     """
-    fileobj.seek(0)
+    if getattr(fileobj, "seekable", lambda: True)():
+        fileobj.seek(0)
     remaining = min(size, _HEADER_SCAN_BYTES)
     tail = b""
     base = 0
@@ -86,7 +181,18 @@ def find_spks_header(fileobj, size):
 
 
 def is_spk(path):
-    """True when ``path`` is a readable file with an SPKS header."""
+    """True when ``path`` is a readable .spk (or .spk.zip) with an SPKS header."""
+    path = Path(path)
+    if path.suffix.lower() == ".zip":
+        info, is_split = zip_spk_entry(path)
+        if info is None or is_split:
+            return False
+        try:
+            with zipfile.ZipFile(path) as zf:
+                with zf.open(info) as stream:
+                    return find_spks_header(stream, info.file_size) >= 0
+        except (zipfile.BadZipFile, OSError):
+            return False
     try:
         with open(path, "rb") as f:
             f.seek(0, 2)
@@ -142,10 +248,43 @@ class SpkPackage:
 
     def __init__(self, path):
         self.path = Path(path)
-        self._f = open(self.path, "rb")
+        self._f = None
+        self._cleanup_path = None
         try:
-            self._f.seek(0, 2)
-            self.size = self._f.tell()
+            if self.path.suffix.lower() == ".zip":
+                info, is_split = zip_spk_entry(self.path)
+                if info is None or is_split:
+                    raise SpkError("no SPKS .spk package found in zip")
+                if info.compress_type == zipfile.ZIP_STORED:
+                    raw_f = open(self.path, "rb")
+                    try:
+                        data_offset = _zip_stored_data_offset(raw_f, info)
+                    except Exception:
+                        raw_f.close()
+                        raise
+                    self._f = _FileSlice(raw_f, data_offset, info.file_size)
+                    self.size = info.file_size
+                else:
+                    tmp = tempfile.NamedTemporaryFile(
+                        prefix="spike-spk-", suffix=".spk", delete=False
+                    )
+                    self._cleanup_path = tmp.name
+                    try:
+                        with zipfile.ZipFile(self.path) as zf:
+                            with zf.open(info) as src:
+                                while True:
+                                    chunk = src.read(_CHUNK)
+                                    if not chunk:
+                                        break
+                                    tmp.write(chunk)
+                    finally:
+                        tmp.close()
+                    self._f = open(self._cleanup_path, "rb")
+                    self.size = info.file_size
+            else:
+                self._f = open(self.path, "rb")
+                self._f.seek(0, 2)
+                self.size = self._f.tell()
             header_at = find_spks_header(self._f, self.size)
             if header_at < 0:
                 raise SpkError("no SPKS header found in the first 16 MiB")
@@ -153,14 +292,22 @@ class SpkPackage:
             if not self.groups:
                 raise SpkError("no SPK0 groups found in the package")
         except Exception:
-            self._f.close()
+            self.close()
             raise
 
     def close(self):
-        try:
-            self._f.close()
-        except Exception:
-            pass
+        if self._f is not None:
+            try:
+                self._f.close()
+            except Exception:
+                pass
+            self._f = None
+        if self._cleanup_path is not None:
+            try:
+                os.unlink(self._cleanup_path)
+            except OSError:
+                pass
+            self._cleanup_path = None
 
     def __enter__(self):
         return self

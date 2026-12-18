@@ -32,6 +32,8 @@ CORPUS_ZIP = Path.home() / "workspace" / "spike1-test" / "gbust_117h.zip"
     ("ghostbusters_le-1_17.iso", "ghostbusters", "le", "1.17.0"),
     ("ghostbusters_le-1_17.iso.zip", "ghostbusters", "le", "1.17.0"),
     ("Ghostbusters_le-1_17_0.spk", "ghostbusters", "le", "1.17.0"),
+    ("Ghostbusters_le-1_17_0.spk.zip", "ghostbusters", "le", "1.17.0"),
+    ("uncanny_xmen_pro-0_98_0.spk.zip", "uncanny_xmen", "pro", "0.98.0"),
     ("GOT_LE-1_37_0.spk", "got", "le", "1.37.0"),
     ("WN-1_55_0.spk", "wn", None, "1.55.0"),
     ("KISS_LE-1_41_0.spk", "kiss", "le", "1.41.0"),
@@ -213,6 +215,53 @@ def test_classify_delta_spk(tmp_path):
     result = spike_service.classify_game_code_file(path, "gbust_117h")
     assert result["state"] == "unrecognized"
     assert "update-only (delta)" in result["detail"]
+
+
+def test_classify_spike2_split_spk_zip_rejected_with_sdcard_hint(tmp_path):
+    path = _write_zip(tmp_path / "uncanny_xmen_pro-0_98_0.spk.zip", {
+        "uncanny_xmen_pro-0_98_0.spk.002.000": b"hsqs" + b"\x00" * 64,
+        "uncanny_xmen_pro-0_98_0.spk.002.001": b"\x00" * 64,
+    })
+    info = spike_service.inspect_spike_file(path)
+    assert info["kind"] == "spk"
+    assert info["system"] == "spike2"
+    assert info["game"] == "uncanny_xmen"
+    assert info["edition"] == "pro"
+    assert info["version"] == "0.98.0"
+
+    result = spike_service.classify_game_code_file(path, "uxm_098")
+    assert result["state"] == "incompatible"
+    assert result["set"] is None
+    assert "USB update" in result["detail"]
+    assert "uncanny_xmen_pro-0_98_0.Release.*G.sdcard.raw.zip" in result["detail"]
+
+
+def test_classify_spike2_loose_squashfs_spk_rejected(tmp_path):
+    path = tmp_path / "uncanny_xmen_pro-0_98_0.spk"
+    path.write_bytes(b"hsqs" + b"\x00" * 64)
+    info = spike_service.inspect_spike_file(path)
+    assert info["kind"] == "spk"
+    assert info["system"] == "spike2"
+    result = spike_service.classify_game_code_file(path, "uxm_098")
+    assert result["state"] == "incompatible"
+    assert "SD-card image" in result["detail"]
+
+
+def test_inspect_spike1_spk_zip(tmp_path):
+    groups = [("ghostbusters_le", [
+        ("ghostbusters_le/game", b"g" * 10, None),
+        ("ghostbusters_le/image.bin", b"i" * 10, None),
+    ])]
+    raw_spk = build_spk(tmp_path / "Ghostbusters_le-1_17_0.spk", groups)
+    zip_path = tmp_path / "Ghostbusters_le-1_17_0.spk.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.write(raw_spk, arcname="Ghostbusters_le-1_17_0.spk")
+    info = spike_service.inspect_spike_file(zip_path)
+    assert info["kind"] == "spk"
+    assert info["system"] == "spike1"
+    assert info["game"] == "ghostbusters"
+    assert info["edition"] == "le"
+    assert info["version"] == "1.17.0"
 
 
 @pytest.mark.skipif(not CORPUS_ZIP.is_file(),

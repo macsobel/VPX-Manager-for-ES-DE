@@ -811,7 +811,7 @@ const TablesPage = {
 
                 <div style="margin-top: var(--space-md); padding-top: var(--space-md); border-top: 1px solid var(--glass-border);">
                     <div class="input-label" style="margin-bottom: var(--space-sm);">File Information</div>
-                    <div style="font-size: 0.82rem; color: var(--text-tertiary); display: grid; gap: var(--space-xs);">
+                    <div style="font-size: 0.82rem; color: var(--text-tertiary); display: grid; gap: var(--space-xs); overflow-wrap: anywhere; word-break: break-word;">
                         <div><strong>File:</strong> ${t.filename}</div>
                         <div><strong>Version:</strong> <span class="badge ${t.version ? (t.latest_vps_version && window.isVersionNewer(t.latest_vps_version, t.version) && (!t.ignored_version || window.isVersionNewer(t.latest_vps_version, t.ignored_version)) ? 'badge-warning' : 'badge-success') : 'badge-neutral'}">${t.version || 'Unknown'}</span></div>
                         
@@ -1171,12 +1171,12 @@ const TablesPage = {
         const action = this._spikeActionFor(status);
         const files = status.spike_files || [];
         const row = (label, value) => `
-            <div style="display: flex; gap: var(--space-md); font-size: 0.88rem; line-height: 1.5;">
+            <div style="display: flex; gap: var(--space-md); font-size: 0.88rem; line-height: 1.5; min-width: 0;">
                 <span style="color: var(--text-muted); min-width: 92px; flex-shrink: 0;">${label}</span>
-                <span style="color: var(--text-primary);">${value}</span>
+                <span style="color: var(--text-primary); flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word;">${value}</span>
             </div>`;
         return `
-            <div style="display: grid; gap: var(--space-xs); margin-bottom: var(--space-md);">
+            <div style="display: grid; gap: var(--space-xs); margin-bottom: var(--space-md); min-width: 0;">
                 ${gameLabel ? row('Game', `<strong>${this.escHtml(gameLabel)}</strong>${version ? ` <span style="color: var(--text-muted);">· game code ${this.escHtml(version)}</span>` : ''}`) : ''}
                 ${status.system ? row('System', status.system === 'spike1' ? 'Spike 1 (PinMAME)' : 'Spike 2 (VPMU)') : ''}
                 ${script.c_game_name ? row('Script', `<code>${this.escHtml(script.c_game_name)}</code>`) : ''}
@@ -1186,14 +1186,14 @@ const TablesPage = {
                 ${row('Wiring', this.escHtml(this._spikeWiringText(status)))}
                 ${status.conversion && status.conversion.stored_original ? row('Stored original', this.escHtml(status.conversion.stored_original)) : ''}
             </div>
-            ${files.length ? `<div style="font-size: 0.78rem; color: var(--text-muted); line-height: 1.5; margin-bottom: var(--space-md);">${files.map(f => `<div>${this.escHtml(f.filename || '')}${f.kind ? ` <span style="color: var(--text-tertiary);">(${this.escHtml(f.kind)})</span>` : ''}</div>`).join('')}</div>` : ''}
+            ${files.length ? `<div style="font-size: 0.78rem; color: var(--text-muted); line-height: 1.5; margin-bottom: var(--space-md); overflow-wrap: anywhere; word-break: break-word;">${files.map(f => `<div>${this.escHtml(f.filename || '')}${f.kind ? ` <span style="color: var(--text-tertiary);">(${this.escHtml(f.kind)})</span>` : ''}</div>`).join('')}</div>` : ''}
             ${(status.game_code || []).filter(g => g && (g.state === 'incompatible' || g.state === 'unrecognized')).map(g => `
-                <div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: ${g.state === 'incompatible' ? '#f87171' : 'var(--text-muted)'};">${this.escHtml(g.detail || (g.state === 'incompatible' ? 'This file is Stern game code for a different game or version than this table needs.' : 'This file could not be recognized as the game code this table needs.'))}</div>
+                <div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: ${g.state === 'incompatible' ? '#f87171' : 'var(--text-muted)'}; overflow-wrap: anywhere; word-break: break-word;">${this.escHtml(g.detail || (g.state === 'incompatible' ? 'This file is Stern game code for a different game or version than this table needs.' : 'This file could not be recognized as the game code this table needs.'))}</div>
             `).join('')}
-            ${status.system === 'spike1' && status.spike1_readiness && !status.spike1_readiness.ready ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171;">${this.escHtml(status.spike1_readiness.message || 'Spike 1 is not ready yet.')}</div>` : ''}
-            ${status.system === 'spike1' && status.video_key && status.set_status === 'present' ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b;">This set needs its video key file: ${this.escHtml(status.required_set || '')}.txt goes beside the set zip in pinmame/roms.</div>` : ''}
-            ${status.is_spike2 && status.nix && !status.nix.valid ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b;">ScoreView layout (.nix) for the Stern LCD is missing or incomplete — click Fix automatically to set it up for your DMD screen.</div>` : ''}
-            ${status.is_spike2 && status.scoreview_priority && !status.scoreview_priority.ok && status.scoreview_priority.message ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171;">${this.escHtml(status.scoreview_priority.message)}</div>` : ''}
+            ${status.system === 'spike1' && status.spike1_readiness && !status.spike1_readiness.ready ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171; overflow-wrap: anywhere; word-break: break-word;">${this.escHtml(status.spike1_readiness.message || 'Spike 1 is not ready yet.')}</div>` : ''}
+            ${status.system === 'spike1' && status.video_key && status.set_status === 'present' ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b; overflow-wrap: anywhere; word-break: break-word;">This set needs its video key file: ${this.escHtml(status.required_set || '')}.txt goes beside the set zip in pinmame/roms.</div>` : ''}
+            ${status.is_spike2 && status.nix && !status.nix.valid ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b; overflow-wrap: anywhere; word-break: break-word;">ScoreView layout (.nix) for the Stern LCD is missing or incomplete — click Fix automatically to set it up for your DMD screen.</div>` : ''}
+            ${status.is_spike2 && status.scoreview_priority && !status.scoreview_priority.ok && status.scoreview_priority.message ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171; overflow-wrap: anywhere; word-break: break-word;">${this.escHtml(status.scoreview_priority.message)}</div>` : ''}
             ${action && action.type === 'convert' ? `<p style="margin-bottom: var(--space-md); color: var(--text-secondary); line-height: 1.5; font-size: 0.88rem;">Conversion replaces this file with a VPMU-wired copy under the same name. Your original is kept in this folder as a stored <strong>(Original).zip</strong> and comes back automatically if the converted file is removed.</p>` : ''}
         `;
     },
@@ -1207,9 +1207,14 @@ const TablesPage = {
         if (wiring === 'convertible' && status.set_status === 'present') return true;
         if (status.is_spike2 && status.nix && !status.nix.valid) return true;
         if (status.set_status === 'needs_build' || status.set_status === 'missing') {
-            const fromGameCode = Array.isArray(status.game_code) && status.game_code.length > 0;
-            const fromFiles = (status.spike_files || []).some(f => f && (f.kind === 'sd_image' || f.kind === 'set_zip' || f.kind === 'spk'));
-            return fromGameCode || fromFiles;
+            if (Array.isArray(status.game_code) && status.game_code.length > 0) {
+                return status.game_code.some(g => g && g.state === 'match');
+            }
+            return (status.spike_files || []).some(f => f && (
+                f.kind === 'sd_image'
+                || f.kind === 'set_zip'
+                || (f.kind === 'spk' && f.system !== 'spike2')
+            ));
         }
         return false;
     },
@@ -1283,9 +1288,9 @@ const TablesPage = {
         const items = stages.map(s => {
             const icon = s.status === 'ok' ? '✓' : (s.status === 'error' ? '✕' : '–');
             const color = s.status === 'ok' ? 'var(--accent-emerald)' : (s.status === 'error' ? '#f87171' : 'var(--text-muted)');
-            return `<div style="display: flex; gap: 0.45rem; font-size: 0.8rem; line-height: 1.45;">
+            return `<div style="display: flex; gap: 0.45rem; font-size: 0.8rem; line-height: 1.45; min-width: 0;">
                 <span style="color: ${color}; font-weight: 700; flex-shrink: 0;">${icon}</span>
-                <span><strong style="color: var(--text-primary);">${this.escHtml(s.name || '')}:</strong> <span style="color: ${s.status === 'error' ? '#f87171' : 'var(--text-secondary)'};">${this.escHtml(s.detail || '')}</span></span>
+                <span style="min-width: 0; overflow-wrap: anywhere; word-break: break-word;"><strong style="color: var(--text-primary);">${this.escHtml(s.name || '')}:</strong> <span style="color: ${s.status === 'error' ? '#f87171' : 'var(--text-secondary)'};">${this.escHtml(s.detail || '')}</span></span>
             </div>`;
         }).join('');
         return `<div style="border-top: 1px solid var(--glass-border); margin-top: var(--space-sm); padding-top: var(--space-sm); display: grid; gap: 0.25rem;">${items}</div>`;

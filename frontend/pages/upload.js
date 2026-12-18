@@ -1828,7 +1828,7 @@ const UploadPage = {
         if (!filename) return null;
         let stem = String(filename).split(/[\\/]/).pop().trim().toLowerCase();
         if (stem.includes('.sdcard')) return null;
-        stem = stem.replace(/\.(zip|iso|spk|raw|img)$/i, '').replace(/\.iso$/i, '');
+        stem = stem.replace(/\.(zip|iso|spk|raw|img)$/i, '').replace(/\.(iso|spk)$/i, '');
         const m = stem.match(/^([a-z0-9]+(?:_[a-z0-9]+)*)-(\d+(?:_\d+)+)$/);
         if (!m) return null;
         const parts = m[2].split('_');
@@ -1854,6 +1854,12 @@ const UploadPage = {
         const name = String(file.name).split(/[\\/]/).pop().trim();
         if (!/\.(zip|raw|spk|iso)$/i.test(name)) return null;
         const index = Array.isArray(this._state.spikeIndex) ? this._state.spikeIndex : [];
+
+        // Spike 2 tables need the full SD-card image (.sdcard.raw.zip);
+        // Stern's .spk / .spk.zip USB update packages cannot build a Spike 2 set.
+        if (expected.system === 'spike2' && /\.spk(\.zip)?$/i.test(name)) {
+            return 'incompatible_spk';
+        }
 
         // Spike 1 downloads (.spk packages and .iso card images) match
         // by folder + version, with the index's mixed-case Spike 1
@@ -1903,7 +1909,8 @@ const UploadPage = {
         const files = Array.isArray(this._state.romFiles) ? this._state.romFiles : [];
         const states = files.map(f => this._classifyRomFile(f)).filter(Boolean);
         if (states.length === 0) { clear(); return; }
-        const worst = states.includes('incompatible') ? 'incompatible'
+        const worst = states.includes('incompatible_spk') ? 'incompatible_spk'
+            : states.includes('incompatible') ? 'incompatible'
             : states.includes('unrecognized') ? 'unrecognized' : 'match';
 
         if (!note) {
@@ -1911,9 +1918,14 @@ const UploadPage = {
             note.id = 'rom-match-note';
             desc.after(note);
         }
-        note.style.cssText = 'margin-top: 4px; font-size: 0.82rem; line-height: 1.45;';
+        note.style.cssText = 'margin-top: 4px; font-size: 0.82rem; line-height: 1.45; overflow-wrap: anywhere; word-break: break-word;';
         if (worst === 'match') {
             note.innerHTML = `<span style="color: var(--accent-emerald); font-weight: 600;">✓ looks correct</span>`;
+        } else if (worst === 'incompatible_spk') {
+            const imgHint = this._state.spikeExpected.image_display
+                ? ` (${this._esc(this._state.spikeExpected.image_display)})`
+                : ' (.sdcard.raw.zip)';
+            note.innerHTML = `<span style="color: #f87171;">✕ This is a Stern .spk USB update package, which can't build a Spike 2 ROM set — use the full SD-card image${imgHint} instead.</span>`;
         } else if (worst === 'incompatible') {
             note.innerHTML = `<span style="color: #f87171;">✕ This file is Stern game code for a different game or version than this table needs.</span>`;
         } else {

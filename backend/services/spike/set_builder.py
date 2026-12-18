@@ -64,7 +64,7 @@ __all__ = [
 
 _NO_SET_ERROR = "no set for this code version"
 _ZIMAGE_11 = b"ZIMAGE     "  # raw 8.3 name of the boot kernel
-_VERSION_RE = re.compile(r"(\d+\.\d+\.\d+)\s*$")
+_VERSION_RE = re.compile(r"\b(\d+\.\d+\.\d+)\b")
 _SAFE_SET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 

@@ -162,8 +162,10 @@ def parse_spike1_filename(name):
         if stem.endswith(suffix):
             stem = stem[: -len(suffix)]
             break
-    if stem.endswith(".iso"):
-        stem = stem[: -len(".iso")]
+    for suffix in (".iso", ".spk"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
     m = _SPIKE1_NAME_RE.match(stem)
     if not m:
         return None
@@ -320,6 +322,35 @@ def _sniff_card_image(path):
     return None
 
 
+def _is_squashfs_file(path):
+    """True when ``path`` begins with a SquashFS magic header (Spike 2 .spk)."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"hsqs"
+    except OSError:
+        return False
+
+
+def _folder_from_parsed(parsed):
+    if not parsed:
+        return ""
+    folder = parsed.get("game") or ""
+    if parsed.get("edition"):
+        folder = f"{folder}_{parsed['edition']}"
+    return folder
+
+
+def _is_spike2_only_folder(folder):
+    if not folder:
+        return False
+    low = folder.lower()
+    rows = [
+        r for r in _sets_db_index()
+        if (r.get("folder") or "").lower() == low
+    ]
+    return bool(rows) and all(r.get("system") == "spike2" for r in rows)
+
+
 def inspect_spike_file(path):
     """Classify one file as a Spike set, SD image, .spk package, plain
     ROM zip, or other.
@@ -367,12 +398,23 @@ def inspect_spike_file(path):
         return info
 
     if path.suffix.lower() == ".spk":
+        parsed = parse_spike1_filename(path.name)
         if spk.is_spk(path):
             info["kind"] = "spk"
             info["system"] = "spike1"
-            parsed = parse_spike1_filename(path.name)
             if parsed is not None:
                 info.update(parsed)
+            return info
+        if _is_squashfs_file(path) or _is_spike2_only_folder(
+                _folder_from_parsed(parsed)):
+            info["kind"] = "spk"
+            info["system"] = "spike2"
+            if parsed is not None:
+                info.update(parsed)
+            info["detail"] = (
+                "This .spk file is a Stern Spike 2 USB update package, "
+                "which can't build a Spike 2 ROM set — use the full "
+                "SD-card image (.sdcard.raw.zip) instead.")
             return info
         info["detail"] = (
             "This .spk file has no SPKS package header — it may be "
@@ -395,6 +437,38 @@ def inspect_spike_file(path):
                 info["kind"] = "set_zip"
                 info["system"] = "spike1"
                 info["spike1"] = s1_info
+                return info
+            spk_entry, is_split_spk = spk.zip_spk_entry(path)
+            if spk_entry is not None or name_lower.endswith(".spk.zip"):
+                parsed = spike1_name
+                if parsed is None and spk_entry is not None:
+                    entry_name = Path(spk_entry.filename).name
+                    entry_name = re.sub(
+                        r"\.spk\.\d+(?:\.\d+)*$", ".spk",
+                        entry_name, flags=re.IGNORECASE)
+                    parsed = parse_spike1_filename(entry_name)
+                if not is_split_spk and spk.is_spk(path):
+                    info["kind"] = "spk"
+                    info["system"] = "spike1"
+                    if parsed is not None:
+                        info.update(parsed)
+                    return info
+                info["kind"] = "spk"
+                if parsed is not None:
+                    info.update(parsed)
+                if is_split_spk or _is_spike2_only_folder(
+                        _folder_from_parsed(parsed)):
+                    info["system"] = "spike2"
+                    info["detail"] = (
+                        "This .spk.zip is a Stern Spike 2 USB update "
+                        "package, which can't build a Spike 2 ROM set — "
+                        "use the full SD-card image (.sdcard.raw.zip) "
+                        "instead.")
+                else:
+                    info["detail"] = (
+                        "This .spk.zip has no SPKS package header — it "
+                        "may be a Spike 2 USB update or not a valid "
+                        "Spike 1 .spk package.")
                 return info
             if stern is not None:
                 info["kind"] = "sd_image"
@@ -838,8 +912,51 @@ def _set_for_folder_version(index, folder, version):
 
 
 def _classify_spk(path, info, index, required_set):
-    """Classify a .spk package: identify by content, explain plainly
-    when the version can't be built."""
+    """Classify a .spk (or .spk.zip) package: identify by content,
+    explain plainly when it's a Spike 2 USB update or the version can't
+    be built."""
+    folder = info.get("game") or ""
+    if info.get("edition"):
+        folder = f"{folder}_{info['edition']}"
+    required_is_spike2 = bool(
+        required_set and _system_for_set(required_set) == "spike2"
+    )
+    folder_rows = [
+        row for row in index
+        if folder and (row.get("folder") or "").lower() == folder.lower()
+    ]
+    is_spike2_spk = (
+        info.get("system") == "spike2"
+        or (folder_rows and all(r.get("system") == "spike2" for r in folder_rows))
+    )
+    if is_spike2_spk or (required_is_spike2 and not spk.is_spk(path)):
+        expected = (
+            set_builder.expected_image(required_set)
+            if required_is_spike2 else None
+        )
+        img_hint = (
+            f" ({expected['image_display']})"
+            if expected and expected.get("image_display")
+            else " (.sdcard.raw.zip)"
+        )
+        return {
+            "state": "incompatible",
+            "set": None,
+            "detail": (
+                f"{path.name} is a Stern .spk USB update package, which "
+                "can't build a Spike 2 ROM set — use the full SD-card "
+                f"image{img_hint} instead."
+            ),
+        }
+    if not spk.is_spk(path):
+        return {
+            "state": "unrecognized",
+            "set": None,
+            "detail": info.get("detail") or (
+                f"{path.name} has no SPKS package header — it may be "
+                "a Spike 2 USB update or corrupt."
+            ),
+        }
     try:
         ident = set_builder.identify_source(path)
     except Exception:
@@ -1184,7 +1301,8 @@ def _scan_spike_files(table_folder: Path):
                 continue
             info = inspect_spike_file(entry)
             matched_set = None
-            if info["kind"] in ("sd_image", "spk"):
+            if info["kind"] == "sd_image" or (
+                    info["kind"] == "spk" and info.get("system") != "spike2"):
                 matched_set = _matched_set_for_image(info)
             elif info["kind"] == "set_zip":
                 matched_set = info["game_id"] or (
@@ -1328,7 +1446,8 @@ def table_spike_status(table_folder):
                         "pinmame/roms.")
         else:
             image_match = any(
-                f["kind"] in ("sd_image", "spk")
+                (f["kind"] == "sd_image"
+                 or (f["kind"] == "spk" and f.get("system") != "spike2"))
                 and f["matched_set"] == required
                 for f in spike_files
             )
@@ -2048,11 +2167,18 @@ def _run_spike1_pipeline(table_folder, status, result, staged_files):
             blockers[0])
         if blocker["state"] == "incompatible":
             if required:
-                other = blocker["set"] or blocker["detail"]
-                error = (
-                    f"The game code file {blocker['file']} is for {other}, "
-                    f"not the {required} this table needs."
-                )
+                if blocker.get("set"):
+                    error = (
+                        f"The game code file {blocker['file']} is for "
+                        f"{blocker['set']}, not the {required} this table needs."
+                    )
+                elif blocker.get("detail"):
+                    error = blocker["detail"]
+                else:
+                    error = (
+                        f"The game code file {blocker['file']} is not "
+                        f"compatible with the {required} set this table needs."
+                    )
             else:
                 error = (
                     f"The game code file {blocker['file']} is Stern game "
@@ -2258,11 +2384,18 @@ def run_spike_pipeline(table_folder, extra_files=None):
         )
         if blocker["state"] == "incompatible":
             if required:
-                other = blocker["set"] or blocker["detail"]
-                error = (
-                    f"The game code file {blocker['file']} is for {other}, "
-                    f"not the {required} this table needs."
-                )
+                if blocker.get("set"):
+                    error = (
+                        f"The game code file {blocker['file']} is for "
+                        f"{blocker['set']}, not the {required} this table needs."
+                    )
+                elif blocker.get("detail"):
+                    error = blocker["detail"]
+                else:
+                    error = (
+                        f"The game code file {blocker['file']} is not "
+                        f"compatible with the {required} set this table needs."
+                    )
             else:
                 error = (
                     f"The game code file {blocker['file']} is Stern game "

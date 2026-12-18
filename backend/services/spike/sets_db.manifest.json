@@ -4,12 +4,12 @@
   "fh2_roms": 2,
   "spike1_sets": 18,
   "spike2_root": 25,
-  "spike2_sets": 69
+  "spike2_sets": 73
  },
  "data_file": "sets_db.json",
- "db_version": "2026-12-14",
+ "db_version": "2026-12-18",
  "format_version": 1,
- "sha256": "5380e7880c0f1b2a7d6ac521d16f6767d1c12e8aec527fc430278acf01a4b7e4",
- "size": 228287,
- "upstream_commit": null
+ "sha256": "130d0481a54bc5d3d7450bc88f444dd8543e336ec92f2792d80b62b6a34807d9",
+ "size": 235401,
+ "upstream_commit": "de9ff1a726162c9bf36ded6c793ea20bda750fb6"
 }
