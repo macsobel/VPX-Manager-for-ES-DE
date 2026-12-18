@@ -72,6 +72,29 @@ rm -rf "${ROOT_DIR}/build"
 rm -rf "${DIST_DIR}/VPX_Manager"
 rm -rf "${DIST_DIR}/VPX_Manager.AppDir"
 
+# 5b. Stage Sparkle distribution (macOS only)
+if [ "${PLATFORM}" == "macOS" ]; then
+    SPARKLE_VERSION="2.11.0"
+    SPARKLE_SHA256="34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e"
+    SPARKLE_DIST_DIR="${SPARKLE_DIST_DIR:-${ROOT_DIR}/build_staging/Sparkle-${SPARKLE_VERSION}}"
+    export SPARKLE_DIST_DIR
+
+    if [ ! -d "${SPARKLE_DIST_DIR}/Sparkle.framework" ]; then
+        echo "Downloading Sparkle ${SPARKLE_VERSION}..."
+        mkdir -p "${ROOT_DIR}/build_staging" "${SPARKLE_DIST_DIR}"
+        SPARKLE_TARBALL="${ROOT_DIR}/build_staging/Sparkle-${SPARKLE_VERSION}.tar.xz"
+        curl -fSL \
+            "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz" \
+            -o "${SPARKLE_TARBALL}"
+        echo "${SPARKLE_SHA256}  ${SPARKLE_TARBALL}" | shasum -a 256 -c -
+        tar -xJf "${SPARKLE_TARBALL}" -C "${SPARKLE_DIST_DIR}"
+        if [ ! -d "${SPARKLE_DIST_DIR}/Sparkle.framework" ]; then
+            echo "ERROR: Sparkle.framework missing after extraction into ${SPARKLE_DIST_DIR}" >&2
+            exit 1
+        fi
+    fi
+fi
+
 # 6. Build with PyInstaller
 echo "Running PyInstaller..."
 cd "${ROOT_DIR}"
@@ -82,7 +105,47 @@ if [ "${PLATFORM}" == "macOS" ]; then
     APP_BUNDLE="${DIST_DIR}/VPX Manager for ES-DE.app"
     echo "Signing and clearing quarantine (macOS specific)..."
     xattr -rc "${APP_BUNDLE}"
-    codesign --force --deep --sign - "${APP_BUNDLE}"
+
+    # 7a. Ensure Sparkle.framework is present with intact symlink layout
+    FW="${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework"
+    if [ ! -d "${FW}" ] || [ ! -L "${FW}/Versions/Current" ]; then
+        echo "Re-copying Sparkle.framework with ditto to preserve symlinks..."
+        rm -rf "${FW}"
+        mkdir -p "${APP_BUNDLE}/Contents/Frameworks"
+        ditto "${SPARKLE_DIST_DIR}/Sparkle.framework" "${FW}"
+    fi
+    if [ ! -d "${FW}" ] || [ ! -L "${FW}/Versions/Current" ]; then
+        echo "ERROR: Sparkle.framework missing or invalid symlink layout at ${FW}" >&2
+        exit 1
+    fi
+
+    # 7b. Inside-out ad-hoc signing for Sparkle nested code
+    codesign --force --sign - "${FW}/Versions/B/XPCServices/Downloader.xpc"
+    codesign --force --sign - "${FW}/Versions/B/XPCServices/Installer.xpc"
+    codesign --force --sign - "${FW}/Versions/B/Updater.app"
+    codesign --force --sign - "${FW}/Versions/B/Autoupdate"
+    codesign --force --sign - "${FW}"
+
+    # 7c. Sign remaining nested code (deepest paths first, skipping symlinks)
+    while IFS= read -r item; do
+        [ -n "${item}" ] || continue
+        [ -L "${item}" ] && continue
+        codesign --force --sign - "${item}"
+    done < <(
+        find "${APP_BUNDLE}/Contents" \
+            -path "${FW}" -prune -o \
+            \( -name "*.framework" -o -name "*.app" -o -name "*.xpc" -o -name "*.dylib" -o -name "*.so" \) \
+            -print \
+        | awk '{ n = gsub(/\//, "/"); printf "%06d %s\n", n, $0 }' \
+        | sort -rn \
+        | cut -d' ' -f2-
+    )
+    codesign --force --sign - "${APP_BUNDLE}/Contents/MacOS/VPX_Manager"
+
+    # 7d. Sign the app bundle itself (no --deep) and verify strictly
+    codesign --force --sign - "${APP_BUNDLE}"
+    codesign --verify --strict --verbose=2 "${APP_BUNDLE}"
+    codesign --verify --strict "${FW}"
     
     echo ""
     echo "=== Build Complete ==="

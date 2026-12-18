@@ -4,6 +4,7 @@ import sys
 block_cipher = None
 
 import os
+import platform
 
 # Helper to read VERSION without importing the whole module
 def get_version():
@@ -23,6 +24,22 @@ def get_version():
     return "Dev Build"
 
 VERSION = get_version()
+
+# SPARKLE: production EdDSA public key for Sparkle update verification.
+# The matching private key lives ONLY in the GitHub Actions secret
+# SPARKLE_ED_PRIVATE_KEY (and the maintainer's password-manager backup).
+# Never commit a private key.
+SPARKLE_PUBLIC_ED_KEY = "mEWgGQJxoVS/6kmTKRdUgh3BTd6/HF1GeMZ/y6VHo5I="
+SPARKLE_VERSION = "2.11.0"
+
+
+def sparkle_feed_url():
+    arch = platform.machine().strip().lower()
+    if arch in ("arm64", "aarch64"):
+        return "https://raw.githubusercontent.com/macsobel/VPX-Manager-for-ES-DE/main/appcast/appcast-arm64.xml"
+    if arch == "x86_64":
+        return "https://raw.githubusercontent.com/macsobel/VPX-Manager-for-ES-DE/main/appcast/appcast-x86_64.xml"
+    return None
 
 # Define absolute path to project root relative to this spec file
 spec_dir = os.path.dirname(os.path.abspath(SPEC))
@@ -53,10 +70,26 @@ _crypto_datas, _crypto_binaries, _crypto_hidden = collect_all('Crypto')
 datas.extend(_crypto_datas)
 datas.extend(collect_data_files('certifi'))
 
+binaries = list(_crypto_binaries)
+if sys.platform == 'darwin':
+    sparkle_dist_dir = os.environ.get(
+        'SPARKLE_DIST_DIR',
+        os.path.join(root_dir, 'build_staging', f'Sparkle-{SPARKLE_VERSION}'),
+    )
+    sparkle_framework = os.path.join(sparkle_dist_dir, 'Sparkle.framework')
+    if os.path.isdir(sparkle_framework):
+        print(f"[SPEC] Found Sparkle.framework at {sparkle_framework} -- bundling.")
+        binaries.append((sparkle_framework, 'Sparkle.framework'))
+    else:
+        print(
+            f"[SPEC] WARNING: Sparkle.framework not found at {sparkle_framework} "
+            "-- Sparkle will not be bundled by PyInstaller."
+        )
+
 a = Analysis(
     [os.path.join(root_dir, 'main.py')],
     pathex=[],
-    binaries=_crypto_binaries,
+    binaries=binaries,
     datas=datas,
     hiddenimports=['uvicorn', 'fastapi', 'aiosqlite', 'pydantic', 'httpx', 'certifi', 'olefile', 'Crypto', 'Crypto.Hash', 'Crypto.Hash.MD2', 'PIL', 'setproctitle', 'rumps', 'pystray', 'pygame', 'gi', 'gi._gi', 'gi.repository.Gtk', 'gi.repository.Gdk', 'gi.repository.GLib', 'gi.repository.GObject', 'gi.repository.Gio', 'gi.repository.GdkPixbuf', 'gi.repository.Pango', 'gi.repository.AyatanaAppIndicator3', 'jaraco', 'platformdirs'] + _crypto_hidden,
     hookspath=[],
@@ -96,19 +129,25 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=True,
-    upx_exclude=[],
+    upx_exclude=['Sparkle', 'Autoupdate', 'Updater', 'Downloader', 'Installer'],
     name='VPX_Manager',
 )
+
+info_plist = {
+    'CFBundleShortVersionString': VERSION,
+    'CFBundleVersion': VERSION,
+    'NSHumanReadableCopyright': 'Aaron Sobel, 2026',
+    'LSUIElement': True,
+    'SUPublicEDKey': SPARKLE_PUBLIC_ED_KEY,
+}
+_sparkle_feed = sparkle_feed_url()
+if _sparkle_feed:
+    info_plist['SUFeedURL'] = _sparkle_feed
 
 app = BUNDLE(
     coll,
     name='VPX Manager for ES-DE.app',
     icon=os.path.join(root_dir, 'resources/icon.icns') if sys.platform == 'darwin' else os.path.join(root_dir, 'resources/icon.png'),
     bundle_identifier='com.macsobel.vpxmanager',
-    info_plist={
-        'CFBundleShortVersionString': VERSION,
-        'CFBundleVersion': VERSION,
-        'NSHumanReadableCopyright': 'Aaron Sobel, 2026',
-        'LSUIElement': True,
-    },
+    info_plist=info_plist,
 )

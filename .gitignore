@@ -11,6 +11,7 @@ venv/
 # Build/Dist
 /build/
 /dist/
+build_staging/
 
 # Application Specific
 app_data/
