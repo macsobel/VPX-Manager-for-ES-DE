@@ -455,16 +455,6 @@ const ToolsPage = {
                         </div>
 
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
-                            <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">Spike 1 (PinMAME)</div>
-                            <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
-                                Spike 1 tables use PinMAME built into VPX (no extra plugin needed) and require VPX 10.9 or newer. VPX currently supports Spike 1 and Spike 2 tables. Spike 3 is not supported yet.
-                            </p>
-                            <div id="spike1-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5;">
-                                Checking…
-                            </div>
-                        </div>
-
-                        <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
                                 <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Game Database</div>
                                 <span id="pill-sets-db" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
@@ -483,6 +473,16 @@ const ToolsPage = {
                                 Check again
                             </button>
                             <div id="sets-db-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
+                        </div>
+
+                        <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
+                            <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">Spike 1 (PinMAME)</div>
+                            <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
+                                Spike 1 tables use PinMAME built into VPX (no extra plugin needed) and require VPX 10.9 or newer. VPX currently supports Spike 1 and Spike 2 tables. Spike 3 is not supported yet.
+                            </p>
+                            <div id="spike1-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5;">
+                                Checking…
+                            </div>
                         </div>
 
                         <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 1.25rem; text-align: center;">
