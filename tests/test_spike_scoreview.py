@@ -546,6 +546,40 @@ def test_check_scoreview_priority_cases(tmp_path):
     assert vpmu_setup.check_scoreview_priority(ini)["ok"] is True
 
 
+def test_fix_scoreview_priority_cases(tmp_path, monkeypatch):
+    _user_dir, ini_path, _support, overrides = _make_home(tmp_path)
+    monkeypatch.setattr(vpmu_setup, "vpx_running", lambda: False)
+
+    # Disabled Nixie (-1) -> raised to 0 with backup
+    vpmu_setup.ini_set(ini_path, "ScoreView", "Priority.Nixie", "-1")
+    res = vpmu_setup.fix_scoreview_priority(**overrides)
+    assert res["success"] is True and res["changed"] is True
+    assert res["value"] == 0
+    assert vpmu_setup.ini_get(ini_path, "ScoreView", "Priority.Nixie") == "0"
+    assert vpmu_setup.check_scoreview_priority(ini_path)["ok"] is True
+
+    # Already OK -> no-op
+    res_noop = vpmu_setup.fix_scoreview_priority(**overrides)
+    assert res_noop["success"] is True and res_noop["changed"] is False
+
+    # B2S outranking Nixie -> raised to B2S + 1 while keeping B2S untouched
+    vpmu_setup.ini_set(ini_path, "ScoreView", "Priority.B2S", "5")
+    res2 = vpmu_setup.fix_scoreview_priority(**overrides)
+    assert res2["success"] is True and res2["changed"] is True
+    assert res2["value"] == 6
+    assert vpmu_setup.ini_get(ini_path, "ScoreView", "Priority.Nixie") == "6"
+    assert vpmu_setup.ini_get(ini_path, "ScoreView", "Priority.B2S") == "5"
+    assert vpmu_setup.check_scoreview_priority(ini_path)["ok"] is True
+
+    # Refuses when VPX is running
+    vpmu_setup.ini_set(ini_path, "ScoreView", "Priority.Nixie", "-1")
+    monkeypatch.setattr(vpmu_setup, "vpx_running", lambda: True)
+    res_running = vpmu_setup.fix_scoreview_priority(**overrides)
+    assert res_running["success"] is False
+    assert "running" in res_running["error"].lower()
+    assert vpmu_setup.ini_get(ini_path, "ScoreView", "Priority.Nixie") == "-1"
+
+
 def test_pipeline_writes_nix_for_spike2_and_skips_cgc(tmp_path, monkeypatch):
     # Wired Spike 2 table gets a .nix sidecar automatically.
     folder, vpx = _make_wired_spike2_table(tmp_path)

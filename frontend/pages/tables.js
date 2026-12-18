@@ -1193,7 +1193,7 @@ const TablesPage = {
             ${status.system === 'spike1' && status.spike1_readiness && !status.spike1_readiness.ready ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171; overflow-wrap: anywhere; word-break: break-word;">${this.escHtml(status.spike1_readiness.message || 'Spike 1 is not ready yet.')}</div>` : ''}
             ${status.system === 'spike1' && status.video_key && status.set_status === 'present' ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b; overflow-wrap: anywhere; word-break: break-word;">This set needs its video key file: ${this.escHtml(status.required_set || '')}.txt goes beside the set zip in pinmame/roms.</div>` : ''}
             ${status.is_spike2 && status.nix && !status.nix.valid ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b; overflow-wrap: anywhere; word-break: break-word;">ScoreView layout (.nix) for the Stern LCD is missing or incomplete — click Fix automatically to set it up for your DMD screen.</div>` : ''}
-            ${status.is_spike2 && status.scoreview_priority && !status.scoreview_priority.ok && status.scoreview_priority.message ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171; overflow-wrap: anywhere; word-break: break-word;">${this.escHtml(status.scoreview_priority.message)}</div>` : ''}
+            ${status.is_spike2 && status.scoreview_priority && !status.scoreview_priority.ok && status.scoreview_priority.message ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171; overflow-wrap: anywhere; word-break: break-word;"><div>${this.escHtml(status.scoreview_priority.message)}</div><button type="button" class="btn btn-secondary btn-sm" id="btn-spike-fix-priority" style="margin-top: 0.45rem;">Fix in VPinballX.ini</button></div>` : ''}
             ${action && action.type === 'convert' ? `<p style="margin-bottom: var(--space-md); color: var(--text-secondary); line-height: 1.5; font-size: 0.88rem;">Conversion replaces this file with a VPMU-wired copy under the same name. Your original is kept in this folder as a stored <strong>(Original).zip</strong> and comes back automatically if the converted file is removed.</p>` : ''}
         `;
     },
@@ -1338,7 +1338,34 @@ const TablesPage = {
         if (fixBtn) {
             fixBtn.onclick = () => this._runSpikeBuild(tableId);
         }
+        const fixPriorityBtn = document.getElementById('btn-spike-fix-priority');
+        if (fixPriorityBtn) {
+            fixPriorityBtn.onclick = () => this._fixScoreviewPriority(tableId);
+        }
         if (showReadiness) this._bindVpmuDrop(tableId);
+    },
+
+    async _fixScoreviewPriority(tableId) {
+        const btn = document.getElementById('btn-spike-fix-priority');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Updating...';
+        }
+        try {
+            const res = await fetch('/api/tools/spike/fix-scoreview-priority', { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.success === false) {
+                throw new Error(data.error || data.detail || 'Could not update VPinballX.ini');
+            }
+            Toast.success(data.message || 'Updated VPinballX.ini');
+            await this._loadSpikeCard(tableId);
+        } catch (e) {
+            Toast.error(e.message);
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Fix in VPinballX.ini';
+            }
+        }
     },
 
     async _runSpikeBuild(tableId) {

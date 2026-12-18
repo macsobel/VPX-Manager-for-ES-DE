@@ -807,6 +807,14 @@ async def build_spike_table(req: SpikeBuildRequest):
     )
 
 
+@router.post("/spike/fix-scoreview-priority")
+def fix_spike_scoreview_priority():
+    """Raise Priority.Nixie in VPinballX.ini [ScoreView] while VPX is closed."""
+    from backend.services.vpmu_setup import fix_scoreview_priority
+
+    return fix_scoreview_priority()
+
+
 # ── Spike set-database updates ──────────────────────────────────────
 # The game database section of the Tools page's "Spike (VPMU)" card:
 # which database version (a YYYY-MM-DD date) is in use, whether it is

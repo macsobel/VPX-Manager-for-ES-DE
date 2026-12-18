@@ -838,6 +838,67 @@ def check_scoreview_priority(ini_path):
         return result
 
 
+def fix_scoreview_priority(**overrides):
+    """Raise ``Priority.Nixie`` in ``[ScoreView]`` of ``VPinballX.ini`` so
+    Nixie can render the Stern LCD on the DMD monitor.
+
+    Only edits ``VPinballX.ini`` while VPX is closed (since VPX overwrites
+    it on exit), and creates a timestamped backup first. Never raises.
+    """
+    try:
+        env = _resolve(overrides)
+        ini_path = (
+            _find_ini(env["user_dir"], env["app"])
+            if (env["user_dir"] or env["app"])
+            else None
+        )
+        if not ini_path or not Path(ini_path).is_file():
+            return {"success": False, "error": "Could not locate VPinballX.ini."}
+
+        check = check_scoreview_priority(ini_path)
+        if check["ok"]:
+            return {
+                "success": True,
+                "changed": False,
+                "ini_path": str(ini_path),
+                "message": "VPinballX.ini already allows Nixie to render the DMD screen.",
+            }
+
+        if vpx_running():
+            return {
+                "success": False,
+                "error": (
+                    "Visual Pinball X is currently running. Close VPX first so "
+                    "it doesn't overwrite VPinballX.ini when it exits."
+                ),
+            }
+
+        priorities = check.get("priorities") or {}
+        max_other = max(
+            (val for name, val in priorities.items() if name != "nixie"),
+            default=-1,
+        )
+        target = max(0, max_other + 1)
+
+        backup = _backup_ini(ini_path)
+        ini_set(ini_path, "ScoreView", "Priority.Nixie", str(target))
+        logger.info(
+            f"VPMU ScoreView priority fix: set Priority.Nixie = {target} "
+            f"in {ini_path} (backup: {backup.name})"
+        )
+        return {
+            "success": True,
+            "changed": True,
+            "value": target,
+            "ini_path": str(ini_path),
+            "backup": str(backup),
+            "message": f"Updated Priority.Nixie to {target} in VPinballX.ini.",
+        }
+    except Exception as e:
+        logger.warning(f"VPMU ScoreView priority fix failed: {e}")
+        return {"success": False, "error": str(e)}
+
+
 # ── Resolution of the install layout ────────────────────────────────
 
 
