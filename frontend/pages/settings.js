@@ -872,7 +872,9 @@ const SettingsPage = {
                 const res = await fetch('/api/updates/check?force=true');
                 const result = await res.json();
 
-                if (result.update_available) {
+                if (result.managed_by === 'sparkle') {
+                    Toast.success('Updates are managed automatically on macOS. Current version: ' + result.current_version);
+                } else if (result.update_available) {
                     Modal.confirm(
                         'Update Available',
                         `A new version (${result.latest_version}) is available. Would you like to open the release page?\n\n${(result.body || '').substring(0, 200)}${(result.body || '').length > 200 ? '...' : ''}`,

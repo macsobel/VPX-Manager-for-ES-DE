@@ -428,7 +428,7 @@ if __name__ == "__main__":
                     self.status_item.set_callback(None)
 
                     self.update_item = rumps.MenuItem(
-                        "Check for Updates...", callback=self.check_for_updates
+                        "Check for Updates…", callback=self.check_for_updates
                     )
                     
                     # Set icon for Check for Updates
@@ -476,6 +476,14 @@ if __name__ == "__main__":
                         rumps.MenuItem("Quit", callback=self.quit_app),
                     ]
 
+                    self._sparkle_controller = None
+                    try:
+                        from backend.services import sparkle_service
+
+                        self._sparkle_controller = sparkle_service.init_updater()
+                    except Exception as e:
+                        logger.warning(f"Failed to initialize Sparkle updater: {e}")
+
                 def toggle_focus_esde(self, sender):
                     from backend.core.config import config, save_config
                     from backend.services.esde_focus_service import sync_focus_flag
@@ -515,6 +523,10 @@ if __name__ == "__main__":
                     )
 
                 def check_for_updates(self, sender):
+                    if getattr(self, "_sparkle_controller", None) is not None:
+                        self._sparkle_controller.checkForUpdates_(sender)
+                        return
+
                     from backend.services.update_service import update_service
 
                     try:

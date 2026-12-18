@@ -1,4 +1,5 @@
 import logging
+import sys
 import time
 from datetime import datetime, timedelta
 
@@ -24,6 +25,13 @@ class UpdateService:
         Returns a dict with update status and details.
         Uses a 12-hour cache by default.
         """
+        if sys.platform == "darwin":
+            return {
+                "update_available": False,
+                "managed_by": "sparkle",
+                "current_version": VERSION,
+            }
+
         now = datetime.now()
         if not force and self._cached_result and self._last_check_time:
             if now - self._last_check_time < self._cache_duration:

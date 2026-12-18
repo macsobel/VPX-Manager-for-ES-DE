@@ -154,7 +154,16 @@ const DashboardPage = {
                    </div>`;
 
             let softUpdateHtml = '';
-            if (softUpdate.update_available) {
+            if (softUpdate.managed_by === 'sparkle') {
+                softUpdateHtml = `
+                    <div style="margin-top: 8px;">
+                        <div style="font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+                            Updates are managed automatically on macOS
+                        </div>
+                    </div>
+                `;
+            } else if (softUpdate.update_available) {
                 softUpdateHtml = `
                     <div style="margin-top: 12px; padding: 12px; background: rgba(79, 140, 255, 0.1); border: 1px solid rgba(79, 140, 255, 0.2); border-radius: 8px;">
                         <div style="font-weight: 700; color: var(--text-primary); font-size: 0.85rem; margin-bottom: 4px; display: flex; align-items: center; gap: 6px;">
