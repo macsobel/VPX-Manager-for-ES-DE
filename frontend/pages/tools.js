@@ -232,7 +232,10 @@ const ToolsPage = {
                             <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                         </svg>
                         Spike (VPMU)
-                        <span id="badge-card-spike" class="badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 600;"></span>
+                        <span style="margin-left: auto; display: flex; gap: 0.4rem;">
+                            <span id="badge-card-spike" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                            <span id="badge-card-sets-db" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                        </span>
                     </div>
                     <div class="card">
                         <div class="card-body">
@@ -454,7 +457,7 @@ const ToolsPage = {
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
                             <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">Spike 1 (PinMAME)</div>
                             <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
-                                Spike 1 tables use PinMAME built into VPX (no extra plugin needed). Requires VPX 10.9 or newer. Spike 3 tables are not supported yet.
+                                Spike 1 tables use PinMAME built into VPX (no extra plugin needed) and require VPX 10.9 or newer. VPX currently supports Spike 1 and Spike 2 tables. Spike 3 is not supported yet.
                             </p>
                             <div id="spike1-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5;">
                                 Checking…
@@ -462,7 +465,10 @@ const ToolsPage = {
                         </div>
 
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
-                            <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.5rem;">Game Database</div>
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
+                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Game Database</div>
+                                <span id="pill-sets-db" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                            </div>
                             <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
                                 Helps VPX Manager recognize Stern game code. Updates automatically in the background.
                             </p>
@@ -2636,6 +2642,14 @@ const ToolsPage = {
             <div>Game database: <strong style="color: var(--text-primary);">${this._pacEsc(version)}</strong> (${source}${upstream})</div>
             <div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">${lastChecked}</div>
         `;
+        if (info.db_version) {
+            const dbTone = info.outcome === 'error' ? 'muted' : 'emerald';
+            this._setToolCardBadge('badge-card-sets-db', `DB ${info.db_version}`, dbTone);
+            this._setToolCardBadge('pill-sets-db', info.db_version, dbTone);
+        } else {
+            this._setToolCardBadge('badge-card-sets-db', '', '');
+            this._setToolCardBadge('pill-sets-db', '', '');
+        }
     },
 
     async loadSetsDbStatus() {

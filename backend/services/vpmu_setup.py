@@ -239,9 +239,26 @@ def find_vpx_user_dir(home=None, os_name=None):
 
 
 def find_vpx_app(home=None, os_name=None):
-    """The VPinballX .app bundle (macOS), or None."""
+    """The VPinballX .app bundle (macOS), or None.
+
+    Checks the user's configured ``vpx_standalone_app_path`` first (when
+    running against the live environment rather than an isolated test
+    ``home``), then falls back to ``/Applications`` and ``~/Applications``.
+    """
     if _norm_os(os_name) != "Darwin":
         return None
+    if home is None:
+        try:
+            from backend.core.config import config as _app_config
+
+            raw = getattr(_app_config, "vpx_standalone_app_path", None)
+            if raw:
+                p = Path(os.path.expanduser(str(raw)))
+                for cand in (p, *p.parents):
+                    if cand.suffix.lower() == ".app" and cand.is_dir():
+                        return cand
+        except Exception:
+            pass
     roots = [Path("/Applications")]
     home = Path(home) if home else Path.home()
     roots.append(home / "Applications")
@@ -433,7 +450,14 @@ def script_locations(name, user_dir, app):
     folders = []
     if app:
         app = Path(app)
-        folders.extend([app, app / "user", app / "scripts", app / "tables"])
+        folders.extend([
+            app,
+            app / "user",
+            app / "scripts",
+            app / "tables",
+            app / "Contents" / "Resources" / "scripts",
+            app / "Contents" / "Resources",
+        ])
     if user_dir:
         user_dir = Path(user_dir)
         folders.extend([user_dir, user_dir / "user", user_dir / "scripts"])
@@ -485,7 +509,14 @@ def _all_script_copies(name, user_dir, app):
     folders = []
     if app:
         app = Path(app)
-        folders.extend([app, app / "user", app / "scripts", app / "tables"])
+        folders.extend([
+            app,
+            app / "user",
+            app / "scripts",
+            app / "tables",
+            app / "Contents" / "Resources" / "scripts",
+            app / "Contents" / "Resources",
+        ])
     if user_dir:
         user_dir = Path(user_dir)
         folders.extend([user_dir, user_dir / "user", user_dir / "scripts"])
