@@ -433,10 +433,21 @@ const ToolsPage = {
                                 </button>
                             </div>
                             <div id="vpmu-update-outcome" style="font-size: 0.88rem; margin-top: 0.75rem;"></div>
-                            <div id="vpmu-drop-zone" style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; padding: 0.75rem; border: 1px dashed var(--glass-border); border-radius: 10px; line-height: 1.5; cursor: pointer; transition: border-color 0.2s;">
-                                Manual install: drop a VPMU package (.tar.gz) here, or click to browse.
-                                <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;" onclick="event.stopPropagation()">Official releases</a>
+                            <div id="vpmu-drop-zone" style="margin-top: 1rem; padding: 1.15rem 1rem; border: 2px dashed rgba(59, 130, 246, 0.45); border-radius: 12px; background: rgba(59, 130, 246, 0.03); text-align: center; cursor: pointer; transition: border-color 0.2s, background 0.2s;">
+                                <div style="width: 36px; height: 36px; background: rgba(59, 130, 246, 0.12); border-radius: 10px; display: flex; align-items: center; justify-content: center; margin: 0 auto 0.55rem; color: var(--accent-blue);">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="17 8 12 3 7 8"></polyline>
+                                        <line x1="12" y1="3" x2="12" y2="15"></line>
+                                    </svg>
+                                </div>
+                                <div style="font-size: 0.9rem; font-weight: 600; color: var(--text-primary);">Drop a VPMU package here, or click to browse</div>
+                                <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 0.25rem;">Accepts .tar.gz packages</div>
                                 <input type="file" id="vpmu-file-tools" accept=".tar.gz,.tgz" style="display: none;">
+                            </div>
+                            <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 0.65rem; text-align: center;">
+                                Need a specific version? Download from
+                                <a href="https://github.com/VPMUnleashed/vpmu/releases" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">official releases</a>.
                             </div>
                         </div>
 
@@ -637,12 +648,20 @@ const ToolsPage = {
                                     <span id="btn-vpxsa-install-nightly-label">Download and install</span>
                                 </button>
                             </div>
-                            <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 1rem; line-height: 1.5;">
-                                Click Download and install above, or download a build from <a id="vpxsa-run-link" href="https://github.com/vpinball/vpinball/actions" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">GitHub Actions</a> and drop the downloaded file below.
-                            </div>
-                            <div id="vpxsa-drop-zone" style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 0.75rem; padding: 0.75rem; border: 1px dashed var(--glass-border); border-radius: 10px; line-height: 1.5; cursor: pointer; transition: border-color 0.2s;">
-                                Manual install: drop a VPX zip, .dmg, or .tar.gz file here, or click to browse.
+                            <div id="vpxsa-drop-zone" style="margin-top: 1rem; padding: 1.15rem 1rem; border: 2px dashed rgba(59, 130, 246, 0.45); border-radius: 12px; background: rgba(59, 130, 246, 0.03); text-align: center; cursor: pointer; transition: border-color 0.2s, background 0.2s;">
+                                <div style="width: 36px; height: 36px; background: rgba(59, 130, 246, 0.12); border-radius: 10px; display: flex; align-items: center; justify-content: center; margin: 0 auto 0.55rem; color: var(--accent-blue);">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="17 8 12 3 7 8"></polyline>
+                                        <line x1="12" y1="3" x2="12" y2="15"></line>
+                                    </svg>
+                                </div>
+                                <div style="font-size: 0.9rem; font-weight: 600; color: var(--text-primary);">Drop a VPX build here, or click to browse</div>
+                                <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 0.25rem;">Accepts .dmg, .zip, or .tar.gz</div>
                                 <input type="file" id="vpxsa-file-tools" accept=".zip,.dmg,.tar.gz,.tgz" style="display: none;">
+                            </div>
+                            <div style="font-size: 0.8rem; color: var(--text-tertiary); margin-top: 0.65rem; text-align: center;">
+                                Download a build from <a id="vpxsa-run-link" href="https://github.com/vpinball/vpinball/actions" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">GitHub Actions</a> and drop it above.
                             </div>
                         </div>
 
@@ -1238,16 +1257,19 @@ const ToolsPage = {
             e.preventDefault();
             e.stopPropagation();
             zone.style.borderColor = 'var(--accent-blue)';
+            zone.style.background = 'rgba(59, 130, 246, 0.1)';
         });
         zone.addEventListener('dragleave', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            zone.style.borderColor = 'var(--glass-border)';
+            zone.style.borderColor = 'rgba(59, 130, 246, 0.45)';
+            zone.style.background = 'rgba(59, 130, 246, 0.03)';
         });
         zone.addEventListener('drop', async (e) => {
             e.preventDefault();
             e.stopPropagation();
-            zone.style.borderColor = 'var(--glass-border)';
+            zone.style.borderColor = 'rgba(59, 130, 246, 0.45)';
+            zone.style.background = 'rgba(59, 130, 246, 0.03)';
             await install(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
         });
     },
@@ -1988,16 +2010,19 @@ const ToolsPage = {
             e.preventDefault();
             e.stopPropagation();
             zone.style.borderColor = 'var(--accent-blue)';
+            zone.style.background = 'rgba(59, 130, 246, 0.1)';
         });
         zone.addEventListener('dragleave', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            zone.style.borderColor = 'var(--glass-border)';
+            zone.style.borderColor = 'rgba(59, 130, 246, 0.45)';
+            zone.style.background = 'rgba(59, 130, 246, 0.03)';
         });
         zone.addEventListener('drop', async (e) => {
             e.preventDefault();
             e.stopPropagation();
-            zone.style.borderColor = 'var(--glass-border)';
+            zone.style.borderColor = 'rgba(59, 130, 246, 0.45)';
+            zone.style.background = 'rgba(59, 130, 246, 0.03)';
             await install(e.dataTransfer.files && e.dataTransfer.files[0]);
         });
     },
@@ -2920,9 +2945,16 @@ const ToolsPage = {
                 <!-- Drop Section -->
                 <div style="background: var(--bg-surface); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1.5rem;">
                     <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 0.6rem;">Add a Color File</div>
-                    <div id="dmd-dropzone" style="border: 2px dashed var(--glass-border); border-radius: 12px; padding: 1.1rem 1rem; text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s;">
-                        <div style="font-size: 0.9rem; color: var(--text-secondary);">Drop a color file here, or click to choose one</div>
-                        <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 0.25rem;">.pac, .cRZ, or a .zip holding one</div>
+                    <div id="dmd-dropzone" style="border: 2px dashed rgba(59, 130, 246, 0.45); border-radius: 12px; background: rgba(59, 130, 246, 0.03); padding: 1.15rem 1rem; text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s;">
+                        <div style="width: 36px; height: 36px; background: rgba(59, 130, 246, 0.12); border-radius: 10px; display: flex; align-items: center; justify-content: center; margin: 0 auto 0.55rem; color: var(--accent-blue);">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                <polyline points="17 8 12 3 7 8"></polyline>
+                                <line x1="12" y1="3" x2="12" y2="15"></line>
+                            </svg>
+                        </div>
+                        <div style="font-size: 0.9rem; font-weight: 600; color: var(--text-primary);">Drop a color file here, or click to browse</div>
+                        <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 0.25rem;">Accepts .pac, .cRZ, or .zip</div>
                     </div>
                     <input type="file" id="dmd-file-input" accept=".pac,.crz,.zip,.pal,.vni,.fsq,.cromc" style="display: none;">
                     <div id="dmd-drop-file-row" style="display: none; margin-top: 0.75rem; font-size: 0.88rem; color: var(--text-primary);"></div>
@@ -2983,8 +3015,8 @@ const ToolsPage = {
         }));
         ['dragleave', 'drop'].forEach(evt => dropzone.addEventListener(evt, (e) => {
             e.preventDefault();
-            dropzone.style.borderColor = 'var(--glass-border)';
-            dropzone.style.background = 'transparent';
+            dropzone.style.borderColor = 'rgba(59, 130, 246, 0.45)';
+            dropzone.style.background = 'rgba(59, 130, 246, 0.03)';
         }));
         dropzone.addEventListener('drop', (e) => {
             const files = e.dataTransfer && e.dataTransfer.files;
