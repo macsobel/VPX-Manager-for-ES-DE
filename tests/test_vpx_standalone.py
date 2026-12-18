@@ -858,3 +858,20 @@ def test_separate_install_note_ignores_deleted_macos_bundle(tmp_path):
     )
     assert det_present["exists"] is True
     assert det_present["path"] == str(deleted_bundle)
+
+
+def test_find_app_in_tree_ignores_symlinks_and_non_vpx_apps(tmp_path):
+    # A DMG mount containing an Applications symlink + an unrelated .app
+    # must NOT follow the symlink or accept a non-VPinballX bundle.
+    external = tmp_path / "ExternalApps"
+    (external / "VPinballX_BGFX.app").mkdir(parents=True)
+    mount = tmp_path / "dmg-mount"
+    mount.mkdir()
+    (mount / "Applications").symlink_to(external)
+    (mount / "VPX Manager for ES-DE.app").mkdir()
+    assert setup.find_app_in_tree(mount) is None
+
+    # A genuine VPinballX .app inside the mount IS found.
+    real = mount / "VPinballX_BGFX.app"
+    real.mkdir()
+    assert setup.find_app_in_tree(mount) == real

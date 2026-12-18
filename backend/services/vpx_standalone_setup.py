@@ -573,12 +573,19 @@ def _extract_tarball(tar_path, dest):
 
 def find_app_in_tree(root):
     """A VPinballX .app in a tree (the app itself, at the top, or
-    one folder down — the release DMG's layout), or None."""
+    one folder down — the release DMG's layout), or None.
+
+    Never follows symlinks (so an Applications drop-link inside a DMG
+    can never escape into /Applications) and rejects unrelated .app
+    bundles that are not VPinballX.
+    """
     if not root:
         return None
     root = Path(root)
+    if root.is_symlink():
+        return None
     if root.suffix == ".app" and root.is_dir():
-        return root
+        return root if _is_vpx_app_bundle(root) else None
     if not root.is_dir():
         return None
     candidates = []
@@ -589,8 +596,11 @@ def find_app_in_tree(root):
         except OSError:
             return
         for entry in entries:
+            if entry.is_symlink():
+                continue
             if entry.is_dir() and entry.suffix == ".app":
-                candidates.append(entry)
+                if _is_vpx_app_bundle(entry):
+                    candidates.append(entry)
             elif entry.is_dir() and depth < 2:
                 _scan(entry, depth + 1)
 
@@ -601,6 +611,15 @@ def find_app_in_tree(root):
         if cand.name.startswith("VPinballX"):
             return cand
     return candidates[0]
+
+
+def _is_vpx_app_bundle(app_path):
+    """True when ``app_path`` looks like a VPinballX .app bundle."""
+    p = Path(app_path)
+    if p.name.startswith("VPinballX"):
+        return True
+    exe = _bundle_executable(p)
+    return bool(exe and exe.name.startswith("VPinballX"))
 
 
 def find_linux_tree(root):
