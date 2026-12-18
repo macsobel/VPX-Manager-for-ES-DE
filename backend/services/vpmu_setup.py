@@ -805,9 +805,10 @@ def check_scoreview_priority(ini_path):
             result["ok"] = False
             result["blocking"] = ["nixie"]
             result["message"] = (
-                "ScoreView renderer priority in VPinballX.ini has "
-                f"Priority.Nixie = {nixie_val} (disabled), which prevents the "
-                "Stern LCD from showing on your DMD screen."
+                "VPX's DMD screen renderer (Nixie) is turned off in "
+                f"VPinballX.ini (Priority.Nixie = {nixie_val}), so the Stern "
+                "screen won't show on your DMD monitor. Set Priority.Nixie to "
+                "0 or higher in VPinballX.ini or VPX's ScoreView settings."
             )
             return result
 
@@ -820,18 +821,16 @@ def check_scoreview_priority(ini_path):
                 blocking.append((name, val))
         if blocking:
             names = ", ".join(
-                f"{name.upper() if len(name) <= 3 else name.title()} ({val})"
-                for name, val in blocking
-            )
-            nixie_desc = (
-                f"Nixie ({nixie_val})" if nixie_val is not None else "Nixie (default)"
+                name.upper() if len(name) <= 3 else name.title()
+                for name, _val in blocking
             )
             result["ok"] = False
             result["blocking"] = [name for name, _ in blocking]
             result["message"] = (
-                "ScoreView renderer priority in VPinballX.ini gives "
-                f"{names} higher priority than {nixie_desc}, which can block "
-                "the Stern LCD from showing on your DMD screen."
+                f"In VPX's ScoreView settings, {names} takes priority over "
+                "Nixie, which can hide the Stern screen on your DMD monitor. "
+                f"Raise Nixie above {names} in VPX's ScoreView settings or "
+                "VPinballX.ini."
             )
         return result
     except Exception as e:
