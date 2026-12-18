@@ -58,6 +58,7 @@ _SET_NAME_RE = re.compile(r"^[a-z0-9]+_\d+[a-z]?$")
 
 _CGAME_RE = re.compile(r'^\s*(?:Const\s+)?cGameName\s*=\s*"([^"]*)"', re.I | re.M)
 _LOAD_ALT_RE = re.compile(r"\bLoadVPMALT\b", re.I)
+_VPMU_CONTROLLER_RE = re.compile(r"""CreateObject\s*\(\s*["']VPMU\.Controller["']\s*\)""", re.I)
 _SYSTEM_VBS_RE = re.compile(r"""["'](?:spike2|cgc)\.vbs["']""", re.I)
 _SPIKE2_VBS_RE = re.compile(r"""["']spike2\.vbs["']""", re.I)
 _SPIKE1_VBS_RE = re.compile(r"""["']spike1\.vbs["']""", re.I)
@@ -685,7 +686,8 @@ def check_wiring(script_text):
     ``wiring`` is ``spike1`` when the script loads PinMAME's Spike 1
     way (a ``spike1.vbs`` reference, in any loader form) or its
     ``cGameName`` is a Spike 1 set; ``wired`` when it already loads
-    VPMU's way (LoadVPMALT, or spike2.vbs / cgc.vbs); ``convertible``
+    VPMU's way (LoadVPMALT, or spike2.vbs / cgc.vbs, or making
+    ``VPMU.Controller`` directly, VPMU 1.2.16's way); ``convertible``
     when a vendored map matches its detect words; else
     ``unsupported``. ``map`` is the matched map dict for convertible
     scripts, else None. Comments are stripped before the cGameName
@@ -707,11 +709,13 @@ def check_wiring(script_text):
         result["wiring"] = "spike1"
         result["system"] = "spike1"
         return result
-    if _LOAD_ALT_RE.search(code) or _SYSTEM_VBS_RE.search(code):
+    if _LOAD_ALT_RE.search(code) or _SYSTEM_VBS_RE.search(code) \
+            or _VPMU_CONTROLLER_RE.search(code):
         result["wiring"] = "wired"
         result["system"] = _system_for_set(cg) or (
             "spike2" if (_SPIKE2_VBS_RE.search(code)
-                         or _LOAD_ALT_RE.search(code)) else None)
+                         or _LOAD_ALT_RE.search(code)
+                         or _VPMU_CONTROLLER_RE.search(code)) else None)
         return result
     matched = _match_map(script_text)
     if matched is not None:

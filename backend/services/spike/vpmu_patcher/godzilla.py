@@ -1,9 +1,9 @@
 """marty02's "Godzilla Limited Edition" 2.6, moved from Sega's 1998 ROM to Stern's Godzilla on VPMU.
 
 Upstream's patch_godzilla.py rewires the table for its own controller. This module runs it
-unchanged, then moves the result to VPMU: spike2.vbs, the machine's own switch, coil and lamp
-numbers, and the things upstream's controller did itself (the shield motor) or that VPMU leaves
-to the table (flipper end-of-stroke switches, the building's up and down switches).
+unchanged, then moves the result to VPMU: its plugin controller, the machine's own switch, coil
+and lamp numbers, and the things upstream's controller did itself (the shield motor) or that
+VPMU leaves to the table (flipper end-of-stroke switches, the building's up and down switches).
 """
 import re
 
@@ -46,7 +46,7 @@ def to_vpmu(script, m, devices, set_name):
 
     script = renumber(script.replace("\r\n", "\n"), devices)
 
-    # the header: controller.vbs and spike2.vbs, and the set's name
+    # the header: controller.vbs, VPMU's controller, and the set's name
     script = once(script, r'ExecuteGlobal GetTextFile\("PADSPIKE2\.vbs"\)',
                   'ExecuteGlobal GetTextFile("controller.vbs")', "the controller script")
     script = once(script, r'If Err Then MsgBox "You need PADSPIKE2[^\n]*',
@@ -55,11 +55,11 @@ def to_vpmu(script, m, devices, set_name):
     script = once(script, r'^Const cGameName="godzilla_le"[^\n]*\n(?:PadB2SName = [^\n]*\n)?',
                   'Const cGameName = "%s"\n'
                   'Const B2ScGameName = "%s"   \' the backglass and DOF name\n'
-                  'Const Spike2UseVPMU = True\n'
                   'Const UseSolenoids = 1, UseLamps = 0, UseGI = 0, SCoin = "coin"\n'
                   % (set_name, backglass[1] if backglass else "godzilla"), "cGameName")
     script = once(script, r'^LoadVPM "01000000","PADSPIKE2\.vbs",3\.10',
-                  'LoadVPMALT "", "spike2.vbs", 3.61', "LoadVPM")
+                  'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName',
+                  "LoadVPM")
 
     # the controller's start: lamps as levels, and the building's mech left on
     script = once(script, r"^[ \t]*On Error Resume Next[ \t]*\n[ \t]*With Controller\b.*?"
@@ -85,7 +85,7 @@ def to_vpmu(script, m, devices, set_name):
                   "Sub Table1_Exit\n\tController.Stop\n\tIf B2SOnALT Then B2SController.Stop\nEnd Sub",
                   "Table1_Exit")
 
-    # keys: spike2.vbs's handlers do the rest; the lockbar is the Action Button
+    # keys: the system script's handlers do the rest; the lockbar is the Action Button
     for event, state in (("KeyDown", "True"), ("KeyUp", "False")):
         script = once(script, r"^Sub Table1_%s\(ByVal KeyCode\)\n" % event,
                       "Sub Table1_%s(ByVal KeyCode)\n"

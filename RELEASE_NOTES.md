@@ -1,3 +1,9 @@
+## What's New in v88
+
+- **Aligned with VPMU 1.2.16**: VPMU 1.2.16 moved the Spike 2 and CGC system scripts inside the plugin, and tables now start it by making the plugin's controller directly. The table converter writes that new start, so converted tables no longer get VPMU's update notice each time they launch.
+- **New-style tables recognized**: The Spike (VPMU) tool now recognizes tables that already use the new controller start as wired for VPMU, alongside tables using the older form.
+- Tables converted by earlier versions keep working under VPMU 1.2.16 with no changes needed.
+
 ## What's New in v87
 
 - **First Automatic Update**: This release is delivered through the new macOS updater. If you are running v86, pick **Check for Updates...** in the menu bar and v87 downloads, verifies, and installs itself. No manual download needed.

@@ -171,6 +171,20 @@ def test_check_wiring_already_wired():
     assert result["wiring"] == "wired"
 
 
+def test_check_wiring_vpmu_controller_form_is_wired():
+    # VPMU 1.2.16's way: the table makes the plugin's controller and names
+    # its game; no system script file is loaded at all.
+    script = (
+        'Const cGameName = "tmnt_159"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName\n'
+    )
+    result = check_wiring(script)
+    assert result["wiring"] == "wired"
+    assert result["system"] == "spike2"
+    assert result["c_game_name"] == "tmnt_159"
+
+
 def test_check_wiring_unsupported_random_script():
     script = "' A table with nothing Spike about it\nConst SomeNumber = 42\n"
     result = check_wiring(script)

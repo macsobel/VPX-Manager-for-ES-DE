@@ -4,7 +4,7 @@ The matching of table objects to the machine, and the script generator, are Pinb
 Decryptor's (see upstream/). That generator targets its own controller, so this module:
 
   * translates its switch, coil and lamp numbers to the machine's own, read from the ROM;
-  * replaces its controller start-up with spike2.vbs, as VPMU's README describes;
+  * replaces its controller start-up with VPMU's plugin controller (VPMU 1.2.16's way);
   * replaces its lamp handling with a loop over VPMU's per-lamp levels.
 """
 import json
@@ -19,8 +19,8 @@ import vpxsounds
 from vpmu_patcher import rom
 
 MARKER = "'==== PAD: the Spike 2 emulator drives this table (vpxshadow.py) ===="
-# the map's service switch -> spike2.vbs's name for it. The CPU board's numbers differ by game
-# (109-112 on some, 1009-1012 on others), and spike2.vbs knows which.
+# the map's service switch -> the system script's name for it. The CPU board's numbers differ by game
+# (109-112 on some, 1009-1012 on others), and the system script knows which.
 SERVICE = {9008: "swEnter", 9009: "swUp", 9010: "swDown", 9011: "swCancel"}
 # map settings that depend on work the upstream controller does itself
 UNSUPPORTED = ("switch_fakes", "switch_rewrite", "raw_lamp_rewrite", "mechs", "encoder_lamps")
@@ -256,38 +256,38 @@ def lamp_script(m, devices):
 
 
 def edit_table_part(head, set_name):
-    """The table's own script: name the set and load spike2.vbs."""
+    """The table's own script: name the set and make VPMU's controller."""
     lines = head.split("\n")
     name = re.compile(r'^\s*(?:Const\s+)?cGameName\s*=\s*"([^"]*)"', re.I)
     at = next((i for i, ln in enumerate(lines) if name.match(ln)), None)
     if at is None:
         raise ConvertError("the table's script has no cGameName")
     lines[at:at + 1] = ['Const cGameName = "%s"' % set_name,
-                        'Const B2ScGameName = "%s"   \' the backglass and DOF name' % name.match(lines[at])[1],
-                        "Const Spike2UseVPMU = True"]
+                        'Const B2ScGameName = "%s"   \' the backglass and DOF name' % name.match(lines[at])[1]]
 
-    # spike2.vbs loads core.vbs itself, and LoadEM would put B2S.Server in `Controller`
+    # the system script loads core.vbs itself, and LoadEM would put B2S.Server in `Controller`
     core_at = None
     for i, line in enumerate(lines):
         if re.match(r'\s*ExecuteGlobal\s+GetTextFile\(\s*"core\.vbs"', line, re.I):
             core_at = i
-            lines[i] = "' core.vbs comes with spike2.vbs"
+            lines[i] = "' core.vbs comes with the system script"
             if i + 1 < len(lines) and re.match(r"\s*If\s+Err\b", lines[i + 1], re.I):
                 lines[i + 1] = ""
         elif re.match(r"\s*(?:Pad)?LoadEM\b", line, re.I):
-            lines[i] = "' LoadEM: LoadVPMALT started B2S beside VPMU"
+            lines[i] = "' LoadEM: VPMU's controller starts B2S beside it"
 
-    # LoadVPMALT comes from controller.vbs, so it goes after that is loaded
+    # the controller is made after controller.vbs is loaded, and the game must be named first:
+    # VPMU adds the system script to the table's script when the game is named
     loads = re.compile(r'^[^\']*GetTextFile\(\s*"controller\.vbs"', re.I)
     at = next((i for i, ln in enumerate(lines) if loads.match(ln)), None)
-    call = 'LoadVPMALT "", "spike2.vbs", 3.61'
+    call = 'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName'
     if at is None:
         own = _own_loader(lines)
         if own is None or core_at is None:
             raise ConvertError("the table does not load controller.vbs")
         # the table carries controller.vbs's loader subs and loads core.vbs where its global code starts, so
-        # spike2.vbs takes that place
-        named = lines.index("Const Spike2UseVPMU = True")
+        # making the controller takes that place
+        named = lines.index('Const cGameName = "%s"' % set_name)
         if core_at < named:
             raise ConvertError("the table loads core.vbs before it names its game")
         lines[core_at] = "On Error Goto 0\n" + call   # not inside the sub's On Error Resume Next
@@ -308,24 +308,26 @@ def edit_table_part(head, set_name):
     else:
         while at + 1 < len(lines) and re.match(r"\s*(If\s+Err\b|On\s+Error\s+Goto\s+0)", lines[at + 1], re.I):
             at += 1
-    # spike2.vbs reads cGameName and Spike2UseVPMU as it loads, so it also goes after those
-    named = lines.index("Const Spike2UseVPMU = True")
+    # the game must be named before the controller is made, so it also goes after the cGameName line
+    named = lines.index('Const cGameName = "%s"' % set_name)
     lines.insert(max(at, named) + 1, call)
     return "\n".join(lines)
 
 
 def _own_loader(lines):
-    """True, with the table's own LoadVPinMAME made over for spike2.vbs, when it carries its own loader subs
+    """True, with the table's own LoadVPinMAME renamed out of the way, when it carries its own loader subs
     (LoadVPMALT, LoadController) instead of loading controller.vbs; None when it does not."""
     if not any(re.match(r"\s*Sub\s+LoadVPMALT\b", ln, re.I) for ln in lines):
         return None
-    # spike2.vbs defines LoadVPinMAME(VPMver, VBSfile, VBSver), which the table's own would clash with
+    # the system script defines LoadVPinMAME(VPMver, VBSfile, VBSver), which the table's own would clash with
     for i, ln in enumerate(lines):
         if re.match(r"\s*Sub\s+LoadVPinMAME\s*(?:\(\s*\))?\s*$", ln, re.I):
             lines[i] = ln.replace("LoadVPinMAME", "PadOldLoadVPinMAME")
     for i, ln in enumerate(lines):
         if re.match(r"\s*LoadVPinMAME\s*$", ln, re.I):
-            lines[i] = re.sub(r"LoadVPinMAME", 'LoadVPinMAME "", "spike2.vbs", 3.61', ln, flags=re.I)
+            lines[i] = re.sub(r"LoadVPinMAME\s*$",
+                              'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName',
+                              ln, flags=re.I)
     return True
 
 
@@ -385,7 +387,7 @@ def to_vpmu(script, m, devices, set_name):
                         "\tIf B2SOnALT Then B2SController.Stop\n", "the shutdown")
     # the upstream test hook reads key presses from a file in %TEMP%
     tail = replace_once(tail, r"^Sub PadTestTimer_Timer\b.*?^End Sub\n", "", "the test hook")
-    # the coin door (End), as spike2.vbs's own key handlers work it: the service buttons need it open
+    # the coin door (End), as the system script's own key handlers work it: the service buttons need it open
     tail = replace_once(tail, r"^Sub Table1_KeyDown\(ByVal KeyCode\)\n",
                         "Sub Table1_KeyDown(ByVal KeyCode)\n"
                         "\tIf KeyCode = keyCoinDoor Then\n"
