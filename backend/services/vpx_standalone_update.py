@@ -1077,17 +1077,19 @@ def _download_actions_artifact(run, dest, opener=None, progress=None):
             first_hosts={NIGHTLY_HOST},
         )
     except Exception as e:
+        logger.warning(f"VPX nightly download via nightly.link failed: {e}")
         raise _ActionsDownloadFailed(
-            f"Automatic nightly download via nightly.link failed ({e}). "
-            "Nightly builds currently need to be downloaded from GitHub while signed in."
+            "Automatic nightly downloads aren't available right now because "
+            "GitHub requires a sign-in to download nightly builds."
         )
     unpack_dir = Path(dest) / "actions-unzipped"
     try:
         setup._extract_zip(zip_path, unpack_dir)
     except Exception as e:
+        logger.warning(f"VPX nightly package extraction failed: {e}")
         raise _ActionsDownloadFailed(
-            f"Could not open the downloaded nightly package ({e}). "
-            "Try downloading the build directly from GitHub Actions instead."
+            "That nightly file couldn't be opened. Try downloading it again "
+            "from GitHub."
         )
     payloads = [
         p for p in unpack_dir.rglob("*")

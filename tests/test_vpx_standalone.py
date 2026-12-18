@@ -517,8 +517,8 @@ def test_nightly_link_failure_surfaces_plainly(tmp_path):
         track="nightly", opener=opener, **overrides
     )
     assert result["status"] == "actions_download_failed"
-    assert "nightly.link" in result["error"]
     assert "GitHub" in result["error"]
+    assert "HTTP Error" not in result["error"]
     assert not Path(overrides["install_root"]).exists()
 
 

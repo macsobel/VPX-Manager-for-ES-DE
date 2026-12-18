@@ -2244,11 +2244,18 @@ const ToolsPage = {
                         outcome.style.color = 'var(--text-secondary)';
                         outcome.textContent = task.message || 'Close Visual Pinball X, then try again.';
                     } else {
-                        outcome.style.color = '#ef4444';
                         const result = task.result || {};
-                        outcome.textContent = task.error || task.message || 'VPX Standalone install failed.';
                         if (result.status === 'actions_download_failed' && result.run_url) {
-                            outcome.innerHTML = `${this._pacEsc(outcome.textContent)} <a href="${this._pacEsc(result.run_url)}" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">Open the GitHub build page</a>, download the file for your system, and drop it into the Nightly box above.`;
+                            outcome.style.color = 'var(--text-secondary)';
+                            outcome.innerHTML = `
+                                <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 10px; padding: 0.75rem 0.9rem; line-height: 1.5;">
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 0.25rem;">Manual download needed for nightly builds</div>
+                                    <div>GitHub requires a free GitHub account to download nightly builds. <a href="${this._pacEsc(result.run_url)}" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">Open the GitHub build page</a>, download the file for your computer, and drop it into the box above.</div>
+                                </div>
+                            `;
+                        } else {
+                            outcome.style.color = '#ef4444';
+                            outcome.textContent = task.error || task.message || 'VPX Standalone install failed.';
                         }
                     }
                 }
