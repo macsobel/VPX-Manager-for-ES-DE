@@ -18,9 +18,6 @@ It automates scraping metadata and media from sources like [ScreenScraper](https
   <a href="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases">
     <img src="https://img.shields.io/badge/license-GPL--3.0-orange" alt="GPL-3.0 License">
   </a>
-  <a href="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases">
-    <img src="https://img.shields.io/github/v/release/macsobel/VPX-Manager-for-ES-DE" alt="Current release">
-  </a>
 </p>
 
 ---
