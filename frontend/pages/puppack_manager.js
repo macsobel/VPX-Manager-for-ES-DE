@@ -248,7 +248,7 @@ const PupPackManagerPage = {
                                         <div style="min-width: 0; flex: 1;">
                                             <div class="pup-element-labels">
                                                 <span class="badge" style="background: var(--accent-blue-subtle); color: var(--accent-blue); font-weight: 700; font-size: 0.7rem; padding: 2px 8px; border-radius: 4px; text-transform: uppercase; white-space: nowrap;">${this.escHtml(s.description || 'Unnamed')}</span>
-                                                <span style="font-weight: 600; font-size: 0.9rem; color: ${(isAudioOnly || physIdx !== null) ? 'var(--text-primary)' : 'var(--accent-red)'}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                <span class="pup-element-screen-label" style="font-weight: 600; font-size: 0.9rem; color: ${(isAudioOnly || physIdx !== null) ? 'var(--text-primary)' : 'var(--accent-red)'}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                                                     ${this.escHtml(physIdx !== null || isAudioOnly ? screenLabel : `${effScreenName} (Unassigned / No Monitor)`)}
                                                 </span>
                                             </div>
@@ -304,7 +304,7 @@ const PupPackManagerPage = {
                                 <div class="card-body" style="padding: 1.25rem; display: flex; flex-direction: column; justify-content: space-between; gap: 1rem; height: 100%;">
                                     <div>
                                         <h4 style="margin: 0 0 0.25rem 0; color: var(--text-primary); font-size: 1rem;">${this.escHtml(cleanName)}</h4>
-                                        <div style="font-family: monospace; font-size: 0.72rem; color: var(--text-tertiary);">${this.escHtml(opt.file)}</div>
+                                        <div style="font-family: monospace; font-size: 0.72rem; color: var(--text-tertiary); overflow-wrap: anywhere;">${this.escHtml(opt.file)}</div>
                                     </div>
                                     <button class="btn btn-primary btn-sm" style="width: 100%; justify-content: center;" onclick="PupPackManagerPage.applyOption('${this.escHtml(opt.file.replace(/\\/g, '\\\\').replace(/'/g, "\\'"))}')">
                                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
@@ -335,13 +335,13 @@ const PupPackManagerPage = {
 
         panel.innerHTML = `
             <div style="padding: 1.5rem; border-bottom: 1px solid var(--border-color); background: var(--bg-tertiary); display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem;">
-                <div style="display: flex; gap: 1rem; align-items: center;">
+                <div style="display: flex; gap: 1rem; align-items: center; min-width: 0;">
                     <button class="mobile-back-btn" onclick="PupPackManagerPage.closeDetail()">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
                     </button>
-                    <div>
-                        <h2 style="margin: 0 0 0.5rem 0; font-size: 1.25rem;">${this.escHtml(t.name || t.filename)}</h2>
-                        <div style="color: var(--text-secondary); font-size: 0.85rem; font-family: monospace;">pupvideos/${this.escHtml(pupDir)}/</div>
+                    <div style="min-width: 0;">
+                        <h2 style="margin: 0 0 0.5rem 0; font-size: 1.25rem; overflow-wrap: anywhere;">${this.escHtml(t.name || t.filename)}</h2>
+                        <div style="color: var(--text-secondary); font-size: 0.85rem; font-family: monospace; overflow-wrap: anywhere;">pupvideos/${this.escHtml(pupDir)}/</div>
                     </div>
                 </div>
                 <div style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">

@@ -29,7 +29,7 @@ VERSION = get_version()
 # The matching private key lives ONLY in the GitHub Actions secret
 # SPARKLE_ED_PRIVATE_KEY (and the maintainer's password-manager backup).
 # Never commit a private key.
-SPARKLE_PUBLIC_ED_KEY = "mEWgGQJxoVS/6kmTKRdUgh3BTd6/HF1GeMZ/y6VHo5I="
+SPARKLE_PUBLIC_ED_KEY = "mEWgGQJxoVS/6kmTKRdUgh3BTd6/HFlGeMZ/y6VHo5I="
 SPARKLE_VERSION = "2.11.0"
 
 

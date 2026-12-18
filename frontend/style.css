@@ -3386,6 +3386,12 @@ input:checked + .slider:before {
     border-radius: var(--radius-md);
     gap: 1rem;
     transition: all var(--transition-fast);
+    /* The row is a flex item in the screens column, and its unwrapped
+       nowrap playlist/label text otherwise sizes it to its content width
+       (stretch does not clamp it), forcing the row and everything in it
+       wider than the screen on narrow viewports. Cap it to the column. */
+    min-width: 0;
+    max-width: 100%;
 }
 
 .pup-element-info {
@@ -3402,6 +3408,23 @@ input:checked + .slider:before {
     gap: 8px;
     min-width: 0;
     flex-wrap: wrap;
+}
+
+/* Long pack text (descriptions, screen labels, .bat filenames) must be
+   allowed to shrink/wrap inside its flex/grid cell instead of forcing
+   the row or card wider than the viewport on narrow screens. */
+.pup-element-labels .badge {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pup-element-screen-label {
+    min-width: 0;
+}
+
+.pup-options-grid > .card {
+    min-width: 0;
 }
 
 @media (max-width: 1300px) {
