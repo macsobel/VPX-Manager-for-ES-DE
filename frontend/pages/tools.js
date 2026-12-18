@@ -2738,15 +2738,16 @@ const ToolsPage = {
                     </button>
                 </div>
 
-                <div id="nvram-dropzone" class="file-slot file-slot-emerald" style="padding: 1.5rem 1rem; border: 2px dashed var(--accent-emerald); border-radius: 16px; text-align: center; cursor: pointer; transition: all 0.2s; background: rgba(16, 185, 129, 0.02); margin-bottom: 1.5rem;">
-                    <div style="width: 40px; height: 40px; background: rgba(16, 185, 129, 0.1); border-radius: 10px; display: flex; align-items: center; justify-content: center; margin: 0 auto 0.75rem; color: var(--accent-emerald);">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <div id="nvram-dropzone" style="padding: 1.15rem 1rem; border: 2px dashed rgba(59, 130, 246, 0.45); border-radius: 12px; text-align: center; cursor: pointer; transition: border-color 0.2s, background 0.2s; background: rgba(59, 130, 246, 0.03); margin-bottom: 1.5rem;">
+                    <div style="width: 36px; height: 36px; background: rgba(59, 130, 246, 0.12); border-radius: 10px; display: flex; align-items: center; justify-content: center; margin: 0 auto 0.55rem; color: var(--accent-blue);">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                             <polyline points="17 8 12 3 7 8"/>
                             <line x1="12" y1="3" x2="12" y2="15"/>
                         </svg>
                     </div>
-                    <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-primary);">Drop .nv or .zip files here</div>
+                    <div style="font-weight: 600; font-size: 0.9rem; color: var(--text-primary);">Drop NVRAM files here, or click to browse</div>
+                    <div style="font-size: 0.78rem; color: var(--text-tertiary); margin-top: 0.25rem;">Accepts .nv or .zip</div>
                     <input type="file" id="nvram-file-input" accept=".nv,.zip" multiple style="display: none;">
                 </div>
 
@@ -2780,17 +2781,20 @@ const ToolsPage = {
 
         dropzone.addEventListener('dragover', (e) => {
             e.preventDefault();
-            dropzone.style.background = 'rgba(16, 185, 129, 0.1)';
+            dropzone.style.borderColor = 'var(--accent-blue)';
+            dropzone.style.background = 'rgba(59, 130, 246, 0.1)';
         });
 
         dropzone.addEventListener('dragleave', (e) => {
             e.preventDefault();
-            dropzone.style.background = 'transparent';
+            dropzone.style.borderColor = 'rgba(59, 130, 246, 0.45)';
+            dropzone.style.background = 'rgba(59, 130, 246, 0.03)';
         });
 
         dropzone.addEventListener('drop', (e) => {
             e.preventDefault();
-            dropzone.style.background = 'transparent';
+            dropzone.style.borderColor = 'rgba(59, 130, 246, 0.45)';
+            dropzone.style.background = 'rgba(59, 130, 246, 0.03)';
             if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
                 ToolsPage.uploadNvramFiles(e.dataTransfer.files);
             }
