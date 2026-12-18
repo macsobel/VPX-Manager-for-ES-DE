@@ -621,7 +621,7 @@ const ToolsPage = {
 
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border);">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
-                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Nightly</div>
+                                <div style="font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary);">Nightly Build</div>
                                 <span id="pill-vpxsa-nightly" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
                             </div>
                             <div id="vpxsa-nightly-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
@@ -2085,7 +2085,7 @@ const ToolsPage = {
                 main = `You're on the latest release: <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}).`;
                 relPill = [rel.display || '', 'emerald'];
             } else if (rel.relation === 'not_installed') {
-                main = `Latest release: <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}). Installs to /Applications on macOS or ~/.local/share/VPXStandalone on Linux.`;
+                main = `Latest release: <strong style="color: var(--text-primary);">${esc(rel.display)}</strong> (${esc(rel.channel === 'beta' ? 'Beta' : 'Stable')}).`;
                 label = `Download and install ${rel.display}`;
                 showBtn = true;
                 relPill = [rel.display || '', 'muted'];
@@ -2146,7 +2146,7 @@ const ToolsPage = {
                     main = `You're on the latest nightly build: ${runLine}.`;
                     nightPill = [nightly.short_sha || '', 'emerald'];
                 } else if (nightly.relation === 'not_installed') {
-                    main = `${runLine}. Latest development build of VPX (may have rough edges).`;
+                    main = `${runLine}.`;
                     label = 'Download and install nightly';
                     showBtn = true;
                     nightPill = [nightly.short_sha || '', 'muted'];
