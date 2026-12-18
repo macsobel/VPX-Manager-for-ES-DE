@@ -654,6 +654,7 @@ const ToolsPage = {
                                     <span id="btn-vpxsa-install-nightly-label">Download and install</span>
                                 </button>
                             </div>
+                            <div id="vpxsa-nightly-notice" style="display: none; margin-top: 0.75rem; font-size: 0.85rem;"></div>
                             <div id="vpxsa-drop-zone" style="margin-top: 1rem; padding: 1.15rem 1rem; border: 2px dashed rgba(59, 130, 246, 0.45); border-radius: 12px; background: rgba(59, 130, 246, 0.03); text-align: center; cursor: pointer; transition: border-color 0.2s, background 0.2s;">
                                 <div style="width: 36px; height: 36px; background: rgba(59, 130, 246, 0.12); border-radius: 10px; display: flex; align-items: center; justify-content: center; margin: 0 auto 0.55rem; color: var(--accent-blue);">
                                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -2272,12 +2273,14 @@ const ToolsPage = {
                         outcome.textContent = task.message || 'Close Visual Pinball X, then try again.';
                     } else {
                         const result = task.result || {};
-                        if (result.status === 'actions_download_failed' && result.run_url) {
-                            outcome.style.color = 'var(--text-secondary)';
-                            outcome.innerHTML = `
-                                <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 10px; padding: 0.75rem 0.9rem; line-height: 1.5;">
+                        const nightlyNotice = document.getElementById('vpxsa-nightly-notice');
+                        if (result.status === 'actions_download_failed' && result.run_url && nightlyNotice) {
+                            outcome.textContent = '';
+                            nightlyNotice.style.display = '';
+                            nightlyNotice.innerHTML = `
+                                <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 10px; padding: 0.75rem 0.9rem; line-height: 1.5; color: var(--text-secondary);">
                                     <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 0.25rem;">Manual download needed for nightly builds</div>
-                                    <div>GitHub requires a free GitHub account to download nightly builds. <a href="${this._pacEsc(result.run_url)}" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">Open the GitHub build page</a>, download the file for your computer, and drop it into the box above.</div>
+                                    <div>GitHub requires a free GitHub account to download nightly builds. <a href="${this._pacEsc(result.run_url)}" target="_blank" rel="noopener" style="color: var(--accent-blue); text-decoration: none;">Open the GitHub build page</a>, download the file for your computer, and drop it into the box below.</div>
                                 </div>
                             `;
                         } else {
@@ -2297,6 +2300,8 @@ const ToolsPage = {
     async installVpxStandalone(track, channel) {
         const outcome = document.getElementById('vpxsa-update-outcome');
         if (outcome) outcome.textContent = '';
+        const nightlyNotice = document.getElementById('vpxsa-nightly-notice');
+        if (nightlyNotice) { nightlyNotice.style.display = 'none'; nightlyNotice.innerHTML = ''; }
         try {
             const res = await fetch('/api/tools/vpx-standalone/update/install', {
                 method: 'POST',
