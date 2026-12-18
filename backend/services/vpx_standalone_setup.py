@@ -632,6 +632,7 @@ def _app_from_dmg(dmg_path, staging):
                 "hdiutil", "attach", "-nobrowse", "-readonly",
                 "-mountpoint", str(mount), str(dmg_path),
             ],
+            input="Y\n",
             capture_output=True, text=True,
         )
         if proc.returncode != 0:

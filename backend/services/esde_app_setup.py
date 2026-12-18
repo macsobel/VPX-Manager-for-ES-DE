@@ -318,21 +318,27 @@ def _extract_app_from_dmg(dmg_path, work_dir):
     mount.mkdir(parents=True, exist_ok=True)
     attached = False
     try:
-        subprocess.run(
+        proc = subprocess.run(
             [
                 "hdiutil", "attach", "-nobrowse", "-readonly",
                 "-mountpoint", str(mount), str(dmg_path),
             ],
-            check=True,
+            input="Y\n",
             capture_output=True,
             text=True,
         )
+        if proc.returncode != 0:
+            detail = (proc.stderr or "").strip()
+            raise RuntimeError(
+                "macOS could not open the ES-DE disk image"
+                + (f": {detail}" if detail else "")
+            )
         attached = True
         apps = sorted(mount.glob("*.app"))
         if not apps:
             raise ValueError("no .app bundle found in the ES-DE .dmg")
         staged = work_dir / apps[0].name
-        shutil.copytree(apps[0], staged)
+        shutil.copytree(apps[0], staged, symlinks=True)
         return staged
     finally:
         if attached:
@@ -350,7 +356,7 @@ def _place_bundle(staged_app, dest):
     tmp = dest.parent / (dest.name + ".tmp-esde")
     if tmp.exists():
         shutil.rmtree(tmp)
-    shutil.copytree(staged_app, tmp)
+    shutil.copytree(staged_app, tmp, symlinks=True)
     if dest.exists():
         shutil.rmtree(dest)
     os.replace(tmp, dest)
