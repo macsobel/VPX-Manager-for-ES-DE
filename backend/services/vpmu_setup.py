@@ -774,9 +774,10 @@ def check_scoreview_priority(ini_path):
     """Check whether Nixie can win the ``[ScoreView]`` renderer priority.
 
     Reads ``Priority.*`` keys under ``[ScoreView]`` in ``VPinballX.ini``.
-    Higher integer priority wins; ``0`` or negative disables a renderer.
-    When all ``Priority.*`` keys are blank/unset, VPX's defaults allow
-    Nixie to render. Never raises.
+    Higher integer priority wins (VPX's default is ``0``, range 0..100);
+    only negative values (``< 0``) disable a renderer. When all
+    ``Priority.*`` keys are blank/unset or ``0``, VPX allows Nixie to
+    render. Never raises.
     """
     result = {"ok": True, "message": "", "priorities": {}, "blocking": []}
     if not ini_path or not Path(ini_path).is_file():
@@ -800,7 +801,7 @@ def check_scoreview_priority(ini_path):
             return result
 
         nixie_val = priorities.get("nixie")
-        if nixie_val is not None and nixie_val <= 0:
+        if nixie_val is not None and nixie_val < 0:
             result["ok"] = False
             result["blocking"] = ["nixie"]
             result["message"] = (
@@ -810,11 +811,12 @@ def check_scoreview_priority(ini_path):
             )
             return result
 
+        nixie_effective = nixie_val if nixie_val is not None else 0
         blocking = []
         for name, val in sorted(priorities.items()):
             if name == "nixie":
                 continue
-            if val > 0 and (nixie_val is None or val > nixie_val):
+            if val > nixie_effective:
                 blocking.append((name, val))
         if blocking:
             names = ", ".join(

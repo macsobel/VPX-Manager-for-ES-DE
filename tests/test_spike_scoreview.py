@@ -525,14 +525,18 @@ def test_check_scoreview_priority_cases(tmp_path):
     ini.write_text("[ScoreView]\nPriority.PUP =\nPriority.Nixie =\nPriority.B2S =\n")
     assert vpmu_setup.check_scoreview_priority(ini)["ok"] is True
 
-    # Nixie explicitly disabled -> flagged
+    # VPX's default priority is 0 (enabled) -> OK
     ini.write_text("[ScoreView]\nPriority.Nixie = 0\n")
+    assert vpmu_setup.check_scoreview_priority(ini)["ok"] is True
+
+    # Nixie explicitly disabled (< 0 in VPX) -> flagged
+    ini.write_text("[ScoreView]\nPriority.Nixie = -1\n")
     res = vpmu_setup.check_scoreview_priority(ini)
     assert res["ok"] is False
     assert "Priority.Nixie" in res["message"]
 
-    # B2S outranks Nixie -> flagged
-    ini.write_text("[ScoreView]\nPriority.Nixie = 1\nPriority.B2S = 2\n")
+    # B2S outranks Nixie (including when Nixie is at default 0) -> flagged
+    ini.write_text("[ScoreView]\nPriority.Nixie = 0\nPriority.B2S = 2\n")
     res = vpmu_setup.check_scoreview_priority(ini)
     assert res["ok"] is False
     assert "B2S" in res["message"]
