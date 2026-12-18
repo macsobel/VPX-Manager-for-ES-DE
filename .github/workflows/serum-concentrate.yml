@@ -134,6 +134,7 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: Serum concentrate helper (${{ steps.tag.outputs.tag }})
+          make_latest: false
           body: |
             Native `serum-concentrate` helpers for the DMD Colorization
             Converter, built from PPUC/libserum v2.8.2 (GPL). The

@@ -3198,26 +3198,30 @@ const ToolsPage = {
 
         list.innerHTML = this.pacItems.map((item) => {
             const last = this.pacResults[item.id];
-            let status;
-            if (last && !last.success) {
-                status = `<span style="font-size: 0.8rem; color: #ef4444; white-space: nowrap; margin-left: 0.75rem;">✗ ${this._pacEsc(last.error || 'Failed')}</span>`;
-            } else {
-                status = `<span style="font-size: 0.8rem; color: var(--text-tertiary); white-space: nowrap; margin-left: 0.75rem;">Not converted yet</span>`;
-            }
+            const failed = Boolean(last && !last.success);
+            const status = failed
+                ? `<span style="font-size: 0.8rem; color: #ef4444; white-space: nowrap; margin-left: 0.75rem; flex-shrink: 0;">✗ Failed</span>`
+                : `<span style="font-size: 0.8rem; color: var(--text-tertiary); white-space: nowrap; margin-left: 0.75rem; flex-shrink: 0;">Not converted yet</span>`;
+            const errorRow = failed
+                ? `<div style="margin-top: 0.4rem; font-size: 0.8rem; line-height: 1.45; color: #ef4444; overflow-wrap: anywhere; word-break: break-word;">${this._pacEsc(last.error || 'Failed')}</div>`
+                : '';
             return `
-            <div style="display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.75rem; background: var(--bg-surface); border-radius: 8px; margin-bottom: 0.4rem; border: 1px solid var(--glass-border);">
-                <div style="display: flex; align-items: center; gap: 0.6rem; overflow: hidden;">
-                    <div style="overflow: hidden;">
-                        <div style="font-size: 0.85rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                            ${this._pacEsc(item.table)}
-                            ${item.zipped ? '<span class="badge" style="background: var(--glass-border); color: var(--text-secondary); margin-left: 0.35rem;">zipped</span>' : ''}
-                        </div>
-                        <div style="font-size: 0.78rem; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                            ${this._pacEsc(item.rom)} / ${this._pacEsc(item.filename)} · ${this._pacFormatBytes(item.size)}
+            <div style="padding: 0.6rem 0.75rem; background: var(--bg-surface); border-radius: 8px; margin-bottom: 0.4rem; border: 1px solid var(--glass-border);">
+                <div style="display: flex; align-items: center; justify-content: space-between; min-width: 0;">
+                    <div style="display: flex; align-items: center; gap: 0.6rem; overflow: hidden; min-width: 0; flex: 1;">
+                        <div style="overflow: hidden; min-width: 0;">
+                            <div style="font-size: 0.85rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                ${this._pacEsc(item.table)}
+                                ${item.zipped ? '<span class="badge" style="background: var(--glass-border); color: var(--text-secondary); margin-left: 0.35rem;">zipped</span>' : ''}
+                            </div>
+                            <div style="font-size: 0.78rem; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                ${this._pacEsc(item.rom)} / ${this._pacEsc(item.filename)} · ${this._pacFormatBytes(item.size)}
+                            </div>
                         </div>
                     </div>
+                    ${status}
                 </div>
-                ${status}
+                ${errorRow}
             </div>`;
         }).join('');
     },
