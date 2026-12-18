@@ -2851,12 +2851,12 @@ const ToolsPage = {
                     </div>
                     <input type="file" id="dmd-file-input" accept=".pac,.crz,.zip,.pal,.vni,.fsq,.cromc" style="display: none;">
                     <div id="dmd-drop-file-row" style="display: none; margin-top: 0.75rem; font-size: 0.88rem; color: var(--text-primary);"></div>
-                    <div style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.75rem;">
+                    <div style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.75rem; min-width: 0;">
                         <select id="dmd-table-select" disabled
-                            style="flex: 1; padding: 0.55rem 0.75rem; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.15); color: var(--text-primary); font-size: 0.9rem;">
-                            <option value="">Choose a file first…</option>
+                            style="flex: 1 1 0; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0.55rem 0.75rem; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.15); color: var(--text-primary); font-size: 0.9rem;">
+                            <option value="">Choose a Table…</option>
                         </select>
-                        <button class="btn btn-primary" id="btn-dmd-place" disabled style="opacity: 0.5;" onclick="ToolsPage.placeDroppedFile()">Convert &amp; Place</button>
+                        <button class="btn btn-primary" id="btn-dmd-place" disabled style="flex-shrink: 0; white-space: nowrap; opacity: 0.5;" onclick="ToolsPage.placeDroppedFile()">Convert &amp; Install</button>
                     </div>
                     <div id="dmd-drop-result" style="font-size: 0.85rem; margin-top: 0.6rem;"></div>
                 </div>
