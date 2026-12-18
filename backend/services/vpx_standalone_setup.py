@@ -515,7 +515,7 @@ def separate_install_note(**overrides):
     configured_raw = _configured_app_path(overrides)
     if os_name == "Darwin":
         configured = _bundle_root(configured_raw)
-        if configured is not None and detected["path"] is None:
+        if configured is not None and configured.exists() and detected["path"] is None:
             return str(configured)
         return None
     if os_name == "Linux":
@@ -918,12 +918,28 @@ def _install_artifact(artifact_path, record, **overrides):
                 apps_dir = _apps_dir(overrides)
                 apps_dir.mkdir(parents=True, exist_ok=True)
                 target = apps_dir / staged.name
+                backup_restore_path = target
                 if target.exists():
                     backup = _make_backup(
                         support,
                         target,
                         _backup_record_for(support, target, os_name),
                     )
+                else:
+                    # If an existing copy was detected elsewhere (e.g.
+                    # /Applications/Games/VPinballX_BGFX.app), move it into
+                    # backup instead of leaving a duplicate on disk.
+                    existing = detect_install(**overrides)
+                    existing_raw = existing.get("path") or separate_install_note(**overrides)
+                    if existing_raw:
+                        existing_path = Path(existing_raw)
+                        if existing_path.exists() and existing_path.resolve() != target.resolve():
+                            backup = _make_backup(
+                                support,
+                                existing_path,
+                                _backup_record_for(support, existing_path, os_name),
+                            )
+                            backup_restore_path = existing_path
                 tmp_dest = apps_dir / (staged.name + ".tmp-vpxsa")
                 if tmp_dest.exists():
                     shutil.rmtree(tmp_dest)
@@ -932,8 +948,8 @@ def _install_artifact(artifact_path, record, **overrides):
                     os.replace(tmp_dest, target)
                 except Exception:
                     shutil.rmtree(tmp_dest, ignore_errors=True)
-                    if backup is not None and not target.exists():
-                        _move_tree(backup / "install", target)
+                    if backup is not None and not backup_restore_path.exists():
+                        _move_tree(backup / "install", backup_restore_path)
                     raise
                 # Clear quarantine so first launch is not blocked
                 # by Gatekeeper's downloaded-file prompt (best effort).

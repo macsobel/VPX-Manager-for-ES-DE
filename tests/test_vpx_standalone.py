@@ -822,3 +822,39 @@ def test_adopted_update_creates_backup_with_probed_meta(tmp_path):
     assert record["track"] == "release" and record["build"] == 7328
     detected = setup.detect_install(**overrides)
     assert detected["managed"] is True
+
+
+def test_separate_install_note_ignores_deleted_macos_bundle(tmp_path):
+    apps_dir = tmp_path / "Applications"
+    apps_dir.mkdir()
+    support_dir = tmp_path / "support"
+    support_dir.mkdir()
+    deleted_bundle = tmp_path / "Games" / "VPinballX_BGFX.app"
+    # Configured path does not exist on disk -> must NOT be reported as found.
+    note = setup.separate_install_note(
+        os_name="Darwin",
+        apps_dir=apps_dir,
+        support_dir=support_dir,
+        configured_app_path=str(deleted_bundle),
+    )
+    assert note is None
+    det_missing = setup.detect_install(
+        os_name="Darwin",
+        home=tmp_path,
+        apps_dir=apps_dir,
+        support_dir=support_dir,
+        configured_app_path=str(deleted_bundle),
+    )
+    assert det_missing["exists"] is False
+
+    # Once it actually exists on disk, detect_install finds it directly.
+    deleted_bundle.mkdir(parents=True)
+    det_present = setup.detect_install(
+        os_name="Darwin",
+        home=tmp_path,
+        apps_dir=apps_dir,
+        support_dir=support_dir,
+        configured_app_path=str(deleted_bundle),
+    )
+    assert det_present["exists"] is True
+    assert det_present["path"] == str(deleted_bundle)

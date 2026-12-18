@@ -740,7 +740,7 @@ class SetupWizard {
         }
     }
 
-    static async _startToolInstall(kind) {
+    static async _startToolInstall(kind, track) {
         const urls = this._toolUrls(kind);
         const ids = this._toolIds(kind);
         const outcome = document.getElementById(ids.outcome);
@@ -749,10 +749,15 @@ class SetupWizard {
         if (retry) retry.style.display = 'none';
         try {
             if (kind === 'vpx') {
+                const chosenTrack = track || this.state.vpxInstallTrack || 'release';
+                this.state.vpxInstallTrack = chosenTrack;
                 await apiFetch(urls.install, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ track: 'release', channel: this.state.vpxInstallChannel || undefined })
+                    body: JSON.stringify({
+                        track: chosenTrack,
+                        channel: chosenTrack === 'release' ? (this.state.vpxInstallChannel || undefined) : undefined
+                    })
                 });
             } else {
                 await apiFetch(urls.install, { method: 'POST' });
@@ -1172,7 +1177,10 @@ class SetupWizard {
                     </div>
                     <div id="wiz-vpx-switch-warning" style="display: none; margin-top: 1rem; background: rgba(234, 179, 8, 0.08); border: 1px solid rgba(234, 179, 8, 0.35); padding: 1rem; border-radius: 8px;">
                         <p id="wiz-vpx-switch-warning-text" style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5; margin: 0 0 0.75rem;"></p>
-                        <button class="btn btn-primary" id="wiz-vpx-switch-confirm" style="font-size: 0.85rem;">Download the managed copy</button>
+                        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                            <button class="btn btn-primary" id="wiz-vpx-switch-release" style="font-size: 0.85rem;">Install Release</button>
+                            <button class="btn btn-secondary" id="wiz-vpx-switch-nightly" style="font-size: 0.85rem;">Install Nightly Build</button>
+                        </div>
                     </div>
                     <div id="wiz-vpx-outcome" style="font-size: 0.9rem; margin-top: 0.75rem;"></div>
                 </div>
@@ -1266,24 +1274,29 @@ class SetupWizard {
         const switchBtn = document.getElementById('wiz-vpx-switch');
         if (switchBtn) {
             switchBtn.onclick = () => {
-                const info = this.state.vpxStatus || {};
                 const warnText = document.getElementById('wiz-vpx-switch-warning-text');
                 if (warnText) {
-                    warnText.textContent = info.separate_install
-                        ? `This downloads a second copy of VPX into the folder VPX Manager manages, and points Settings at it. The copy at ${info.separate_install} stays on disk.`
-                        : 'This downloads a managed copy of VPX so VPX Manager can check it for updates. The copy found here is replaced, and a backup of it is kept.';
+                    warnText.textContent = 'This downloads a managed copy of VPX and replaces your current version (a backup is kept). Your tables, ROMs, and settings are never touched.';
                 }
                 const warn = document.getElementById('wiz-vpx-switch-warning');
                 if (warn) warn.style.display = '';
                 switchBtn.style.display = 'none';
             };
         }
-        const switchConfirm = document.getElementById('wiz-vpx-switch-confirm');
-        if (switchConfirm) {
-            switchConfirm.onclick = () => {
+        const switchRelease = document.getElementById('wiz-vpx-switch-release');
+        if (switchRelease) {
+            switchRelease.onclick = () => {
                 const warn = document.getElementById('wiz-vpx-switch-warning');
                 if (warn) warn.style.display = 'none';
-                this._startToolInstall('vpx');
+                this._startToolInstall('vpx', 'release');
+            };
+        }
+        const switchNightly = document.getElementById('wiz-vpx-switch-nightly');
+        if (switchNightly) {
+            switchNightly.onclick = () => {
+                const warn = document.getElementById('wiz-vpx-switch-warning');
+                if (warn) warn.style.display = 'none';
+                this._startToolInstall('vpx', 'nightly');
             };
         }
         const checkBtn = document.getElementById('wiz-vpx-check');
