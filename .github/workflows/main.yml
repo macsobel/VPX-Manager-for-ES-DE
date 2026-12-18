@@ -230,7 +230,9 @@ jobs:
         fi
 
         if [ "$ACTUAL_KEY" != "$EXPECTED_KEY" ]; then
-          echo "::error::SPARKLE_ED_PRIVATE_KEY secret does not match the app's public key (SUPublicEDKey): got '${ACTUAL_KEY}', expected '${EXPECTED_KEY}'"
+          echo "::error::SPARKLE_ED_PRIVATE_KEY secret does not match the app's public key (SUPublicEDKey)"
+          echo "got:      len=${#ACTUAL_KEY} sha256=$(printf '%s' "$ACTUAL_KEY" | shasum -a 256 | cut -d' ' -f1)"
+          echo "expected: len=${#EXPECTED_KEY} sha256=$(printf '%s' "$EXPECTED_KEY" | shasum -a 256 | cut -d' ' -f1)"
           exit 1
         fi
 
