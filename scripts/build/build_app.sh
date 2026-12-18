@@ -106,14 +106,15 @@ if [ "${PLATFORM}" == "macOS" ]; then
     echo "Signing and clearing quarantine (macOS specific)..."
     xattr -rc "${APP_BUNDLE}"
 
-    # 7a. Ensure Sparkle.framework is present with intact symlink layout
+    # 7a. Install a pristine Sparkle.framework with ditto. The spec does not
+    # let PyInstaller copy the framework: its copy drops real files into the
+    # framework root, which codesign rejects as unsealed contents. Always
+    # replace whatever is in the bundle with the untouched distribution copy.
     FW="${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework"
-    if [ ! -d "${FW}" ] || [ ! -L "${FW}/Versions/Current" ]; then
-        echo "Re-copying Sparkle.framework with ditto to preserve symlinks..."
-        rm -rf "${FW}"
-        mkdir -p "${APP_BUNDLE}/Contents/Frameworks"
-        ditto "${SPARKLE_DIST_DIR}/Sparkle.framework" "${FW}"
-    fi
+    echo "Copying pristine Sparkle.framework with ditto..."
+    rm -rf "${FW}"
+    mkdir -p "${APP_BUNDLE}/Contents/Frameworks"
+    ditto "${SPARKLE_DIST_DIR}/Sparkle.framework" "${FW}"
     if [ ! -d "${FW}" ] || [ ! -L "${FW}/Versions/Current" ]; then
         echo "ERROR: Sparkle.framework missing or invalid symlink layout at ${FW}" >&2
         exit 1

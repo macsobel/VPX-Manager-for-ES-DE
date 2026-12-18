@@ -78,8 +78,13 @@ if sys.platform == 'darwin':
     )
     sparkle_framework = os.path.join(sparkle_dist_dir, 'Sparkle.framework')
     if os.path.isdir(sparkle_framework):
-        print(f"[SPEC] Found Sparkle.framework at {sparkle_framework} -- bundling.")
-        binaries.append((sparkle_framework, 'Sparkle.framework'))
+        # Deliberately NOT added to binaries: PyInstaller's copy drops real
+        # files into the framework root, and codesign then refuses to seal it
+        # ("unsealed contents present in the root directory of an embedded
+        # framework", seen in CI on Dec 18, 2026). build_app.sh ditto-copies
+        # the pristine framework into the bundle after PyInstaller runs.
+        print(f"[SPEC] Found Sparkle.framework at {sparkle_framework} "
+              "-- build_app.sh copies it into the bundle post-build.")
     else:
         print(
             f"[SPEC] WARNING: Sparkle.framework not found at {sparkle_framework} "
