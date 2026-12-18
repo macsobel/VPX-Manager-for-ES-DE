@@ -22,6 +22,17 @@ from dotenv import load_dotenv
 # Load environment variables from .env file for local development
 load_dotenv()
 
+# Ensure bundled macOS/Linux builds find CA certificates for urllib/ssl
+# (PyInstaller bundles OpenSSL without pointing SSL_CERT_FILE at certifi).
+try:
+    import certifi
+    _ca_bundle = certifi.where()
+    if _ca_bundle and os.path.isfile(_ca_bundle):
+        os.environ.setdefault("SSL_CERT_FILE", _ca_bundle)
+        os.environ.setdefault("REQUESTS_CA_BUNDLE", _ca_bundle)
+except Exception:
+    pass
+
 # ── Sub-process Handlers (Prevents recursive app launching in bundled builds) ──
 if len(sys.argv) > 1:
     if "--backglass" in sys.argv:

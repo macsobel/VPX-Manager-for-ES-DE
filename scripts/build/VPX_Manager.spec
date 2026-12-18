@@ -47,10 +47,11 @@ version_txt = os.path.join(root_dir, 'backend/core/version.txt')
 if os.path.exists(version_txt):
     datas.append((version_txt, 'backend/core'))
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_data_files
 
 _crypto_datas, _crypto_binaries, _crypto_hidden = collect_all('Crypto')
 datas.extend(_crypto_datas)
+datas.extend(collect_data_files('certifi'))
 
 a = Analysis(
     [os.path.join(root_dir, 'main.py')],

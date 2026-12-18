@@ -2,6 +2,7 @@ fastapi
 uvicorn[standard]
 python-multipart
 httpx
+certifi
 pydantic
 pydantic-settings
 aiosqlite
