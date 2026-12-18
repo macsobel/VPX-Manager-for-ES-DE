@@ -18,6 +18,9 @@ It automates scraping metadata and media from sources like [ScreenScraper](https
   <a href="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases">
     <img src="https://img.shields.io/badge/license-GPL--3.0-orange" alt="GPL-3.0 License">
   </a>
+  <a href="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases">
+    <img src="https://img.shields.io/github/v/release/macsobel/VPX-Manager-for-ES-DE" alt="Current release">
+  </a>
 </p>
 
 ---
@@ -29,12 +32,14 @@ It automates scraping metadata and media from sources like [ScreenScraper](https
 - Checks your `.vpx` files against the [Visual Pinball Spreadsheet](https://virtualpinballspreadsheet.github.io/) to automatically match and rename your files for consistency.
 - Monitors your table files for available updates.
 - Guides you through importing and updating everything a table needs to run: ROMs, backglass files, PUPacks, AltColor, and AltSound.
+- Builds ROM sets for [VPMU](https://github.com/VPMUnleashed/vpmu) from your own game-code files (SD card images and `.spk` packages), with VPMU installation offered during setup, thanks to the VPMUnleashed team.
 - Downloads artwork for each table automatically (cabinet art, fanart, logos, and marquee images) and allows you to customize what media you want to use for each.
 - Packages tables for Visual Pinball on [iOS](https://apps.apple.com/us/app/visual-pinball/id6547859926) and Android, including AirSync via Safari.
 - Provides an integrated game manual reader for reading the rules and reference material for each table in your collection.
 
-### Emulation Station DE Integration
+### EmulationStation DE Integration
 
+- Installs Visual Pinball X and ES-DE for you, so you can get started from a clean machine.
 - Automates the process of enabling Visual Pinball as a system in ES-DE and keeps your table list current.
 - Provides a custom backglass art screen on a secondary monitor that syncs with whichever table you have selected in ES-DE.
 - Scripts a seamless return to ES-DE as soon as you close a Visual Pinball table.
@@ -43,9 +48,12 @@ It automates scraping metadata and media from sources like [ScreenScraper](https
 
 - Patches table scripts automatically using jsm174's [standalone script repository](https://github.com/jsm174/vpx-standalone-scripts) so older tables work on macOS and Linux.
 - Automatically installs NVRAM files for Bally MPU 6803 and Gottlieb System 3 tables so they boot correctly.
+- Converts Pin2DMD `.pac` colorizations to VNI with [pac2vni](https://github.com/KrakenByteKraken/pac2vni), and Serum `.cRZ` colorizations to `.cROMc` for VPX 10.9.
+- Installs and updates the [headtracking](https://github.com/Le-Syl21/headtracking) plugin by @Le-Syl21, and manages its settings in your VPX config.
 - Built-in settings editor for VPX config files (VBS, INI).
 - Runs natively on macOS and Linux.
-- Interface optimized for desktop and mobile
+- Interface optimized for desktop and mobile.
+- Hides the mouse cursor, for a cleaner cabinet display.
 
 ---
 
@@ -87,10 +95,7 @@ It automates scraping metadata and media from sources like [ScreenScraper](https
 </p>
 
 ---
-## Prerequisites
-VPX Manager requires the following components have been installed and opened at least one time:
-* **[Visual Pinball X \(Standalone\)](https://github.com/vpinball/vpinball)**: Necessary for table execution and VBS script handling.
-* **[EmulationStation Desktop Edition \(ES-DE\)](https://es-de.org/)**: *Optional* but required for frontend integration and media synchronization on the desktop or as a virtual pinball cabinet.
+
 ## Installation
 
 ### 🍏 macOS
@@ -160,7 +165,13 @@ Thanks to the community members who make this hobby possible:
 - **@dekay** for the [Unofficial VPinball Wiki](https://github.com/dekay/vpinball-wiki/wiki).
 - **@MajorFrenchy** for his [virtual pinball tutorials and guides](https://www.majorfrenchy.com/).
 - **The ES-DE Team** for the [EmulationStation Desktop Edition](https://es-de.org/) frontend that ties it all together.
-- **Google AntiGravity** was the main IDE used to build this passion project. I'm a hobbyist, not a professional. I made this for myself and I took the effort to provide this to others in case they may find it useful as well.
+- **The VPMUnleashed Team** for [VPMU](https://github.com/VPMUnleashed/vpmu), the VPX plugin that runs SPIKE 2, Chicago Gaming, and Pedretti Gaming machines in Visual Pinball X, and the source of the set data the VPMU set builder is built on.
+- **The vpmu-patcher contributors** for [vpmu-patcher](https://github.com/stenou/vpmu-patcher), the table conversion code vendored into this project.
+- **@davidvanderburgh** for [Pinball Asset Decryptor](https://github.com/davidvanderburgh/pinball-asset-decryptor), whose VPX file tools and maps ship inside vpmu-patcher.
+- **@Le-Syl21** (Sylvain Gargasson) for [headtracking](https://github.com/Le-Syl21/headtracking), the head-tracked 3D point-of-view plugin for VPX.
+- **@KrakenByteKraken** for [pac2vni](https://github.com/KrakenByteKraken/pac2vni), the Pin2DMD PAC converter vendored into this project.
+- **The PPUC Team** for [libserum](https://github.com/PPUC/libserum), the Serum colorization library the DMD Colorization Converter is built on.
+- **Google Antigravity** was the main IDE used to build this passion project. I'm a hobbyist, not a professional. I made this for myself and I took the effort to provide this to others in case they may find it useful as well.
 
 ---
 ## System Requirements
