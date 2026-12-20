@@ -25,6 +25,8 @@ the watcher is inert. The state machine is platform-independent and
 fully unit-tested with a fake backend, clock, and process list.
 """
 
+from __future__ import annotations
+
 import ctypes
 import ctypes.util
 import logging
@@ -142,6 +144,39 @@ class CoreGraphicsCursor:
             cg.CGDisplayShowCursor.argtypes = [ctypes.c_uint32]
             cf.CFRelease.argtypes = [ctypes.c_void_p]
             cf.CFRelease.restype = None
+
+            # Allow CGDisplayHideCursor/CGDisplayShowCursor to take effect
+            # while VPX Manager is in the background (ES-DE or VPX frontmost).
+            try:
+                cg.CGSMainConnectionID.argtypes = []
+                cg.CGSMainConnectionID.restype = ctypes.c_uint32
+                cg.CGSSetConnectionProperty.argtypes = [
+                    ctypes.c_uint32,
+                    ctypes.c_uint32,
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                ]
+                cg.CGSSetConnectionProperty.restype = ctypes.c_int32
+                cf.CFStringCreateWithCString.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_char_p,
+                    ctypes.c_uint32,
+                ]
+                cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+                cf_true = ctypes.c_void_p.in_dll(cf, "kCFBooleanTrue")
+                key = cf.CFStringCreateWithCString(
+                    None, b"SetsCursorInBackground", 0x08000100
+                )
+                if key:
+                    try:
+                        cid = cg.CGSMainConnectionID()
+                        rc = cg.CGSSetConnectionProperty(cid, cid, key, cf_true)
+                        logger.debug(f"SetsCursorInBackground property rc={rc}")
+                    finally:
+                        cf.CFRelease(key)
+            except Exception as e:
+                logger.debug(f"Could not set SetsCursorInBackground: {e}")
+
             self._cg = cg
             self._cf = cf
             return True
@@ -263,14 +298,19 @@ class CursorHiderWatcher:
             self._backend.hide_cursor(display_id)
         self._hidden_displays = displays
         self._hidden = True
+        logger.info(
+            f"Hid cursor on {len(displays)} display(s) after {self._idle_timeout:.0f}s idle."
+        )
 
     def _show_cursor(self) -> None:
         if not self._hidden:
             return
+        count = len(self._hidden_displays)
         for display_id in self._hidden_displays:
             self._backend.show_cursor(display_id)
         self._hidden_displays = []
         self._hidden = False
+        logger.info(f"Restored cursor on {count} display(s).")
 
     # -- state machine --
 
