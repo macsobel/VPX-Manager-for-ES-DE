@@ -20,6 +20,7 @@ class BackglassMonitor:
         self._companion_process = None
         self._is_monitoring = False
         self._ignored_esde_pid = None
+        self._standby_reason = None
 
     def get_esde_pid(self):
         """Find the REAL ES-DE process, checking multiple possible names."""
@@ -95,30 +96,49 @@ class BackglassMonitor:
 
         python, script = self._get_paths()
         
-        # Determine correct screen index from the global displays array
+        # Determine target screen metadata from the global displays array
         screen_index = 1 # Fallback
+        screen_name = ""
+        screen_size = ""
 
         saved_displays = getattr(config, "displays", [])
         bg_display = next((d for d in saved_displays if d.get("role") == "Backglass"), None)
 
-        if bg_display and "index" in bg_display:
-            screen_index = bg_display["index"]
-            logger.info(f"Matched global Backglass display role to index {screen_index}")
+        if bg_display:
+            if "index" in bg_display:
+                screen_index = bg_display["index"]
+            screen_name = (bg_display.get("name") or "").strip()
+            w = bg_display.get("width")
+            h = bg_display.get("height")
+            if w and h:
+                screen_size = f"{int(w)}x{int(h)}"
+            logger.info(
+                f"Matched global Backglass display role: name='{screen_name}', "
+                f"size='{screen_size}', index={screen_index}"
+            )
         else:
             logger.warning("No Backglass display assigned in global settings, using fallback index 1.")
 
         screen = str(screen_index)
+        self._standby_reason = None
 
         # Pass the user-configured media directory so the companion uses the
         # correct path on all platforms (including portable mode).
         media_dir = str(config.esde_media_base)
 
-        logger.info(f"Starting Backglass Companion on screen {screen} (media_dir={media_dir})...")
+        logger.info(
+            f"Starting Backglass Companion on screen {screen} "
+            f"(name='{screen_name}', size='{screen_size}', media_dir={media_dir})..."
+        )
         try:
             cmd = [python]
             if script:
                 cmd.append(str(script))
             cmd.extend(["--backglass", screen])
+            if screen_name:
+                cmd.extend(["--screen-name", screen_name])
+            if screen_size:
+                cmd.extend(["--screen-size", screen_size])
             if media_dir:
                 cmd.extend(["--media-dir", media_dir])
 
@@ -206,12 +226,22 @@ class BackglassMonitor:
         while not self._stop_event.is_set():
             # Check if companion has died on its own
             if self._companion_process and self._companion_process.poll() is not None:
-                logger.info("Backglass Companion process ended.")
+                exit_code = self._companion_process.returncode
                 self._companion_process = None
                 last_game = None
-                
+
+                if exit_code == 2:
+                    self._standby_reason = "Backglass display not connected"
+                    logger.info(
+                        "Backglass Companion entered standby (configured display not connected). "
+                        "Will auto-resume on next ES-DE launch when reconnected."
+                    )
+                else:
+                    logger.info(f"Backglass Companion process ended (exit code {exit_code}).")
+
                 if cached_esde_pid:
-                    logger.info("Companion was closed while ES-DE is running. Ignoring this ES-DE session until restart.")
+                    if exit_code != 2:
+                        logger.info("Companion was closed while ES-DE is running. Ignoring this ES-DE session until restart.")
                     self._ignored_esde_pid = cached_esde_pid
                     cached_esde_pid = None
 
@@ -234,6 +264,7 @@ class BackglassMonitor:
                     elif new_pid:
                         # New ES-DE session started!
                         self._ignored_esde_pid = None
+                        self._standby_reason = None
                         cached_esde_pid = new_pid
 
                 esde_pid = cached_esde_pid

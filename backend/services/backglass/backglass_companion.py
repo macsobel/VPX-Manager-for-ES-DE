@@ -2,6 +2,8 @@
 import os
 import sys
 import time
+import ctypes
+import ctypes.util
 import random
 import queue
 import tempfile
@@ -9,6 +11,7 @@ import threading
 import platform
 import subprocess
 from pathlib import Path
+from typing import Optional, Tuple, List, Dict
 
 # Completely disable SDL's HID/joystick layer BEFORE importing pygame.
 # Without this, importing pygame loads SDL2, which registers IOHIDManager
@@ -54,6 +57,7 @@ CACHE_DIR      = Path(tempfile.gettempdir()) / "vpx_backglass_companion"
 FADE_DURATION  = 0.25   # seconds for crossfade
 BG_COLOR       = (0, 0, 0)
 POLL_INTERVAL  = 0.05   # 50ms for turbo-polling
+EXIT_CODE_DISPLAY_UNAVAILABLE = 2
 
 if getattr(sys, "frozen", False):
     # PyInstaller bundles files in sys._MEIPASS
@@ -109,12 +113,213 @@ def find_backglass(game_name: str) -> Path:
     return get_random_backglass()
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Display resolution helpers (name-first matching + standby when disconnected)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def parse_screen_size(size_str: Optional[str]) -> Optional[Tuple[int, int]]:
+    """Parse a 'WxH' string like '1920x1080' into (width, height), or None."""
+    if not size_str:
+        return None
+    try:
+        parts = size_str.lower().strip().split("x")
+        if len(parts) == 2:
+            w, h = int(parts[0].strip()), int(parts[1].strip())
+            if w > 0 and h > 0:
+                return (w, h)
+    except (ValueError, TypeError):
+        pass
+    return None
+
+
+def _load_sdl2_for_display_names(expected_count: int):
+    """
+    Locate the already-initialized SDL2 library handle used by pygame so we can
+    query SDL_GetDisplayName(i). Verifies SDL_GetNumVideoDisplays() == expected_count
+    to ensure we don't accidentally talk to an uninitialized duplicate copy of SDL2.
+    """
+    candidates = []
+
+    # 1. Global process symbol table (works when SDL2 symbols are globally visible)
+    candidates.append(None)
+
+    # 2. Bundled SDL2 inside pygame wheel or PyInstaller _MEIPASS
+    search_dirs = []
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        meipass = Path(sys._MEIPASS)
+        search_dirs.extend([meipass, meipass / "pygame" / ".dylibs", meipass / "pygame"])
+    try:
+        pg_dir = Path(pygame.__file__).resolve().parent
+        search_dirs.extend([pg_dir / ".dylibs", pg_dir])
+    except Exception:
+        pass
+
+    if platform.system() == "Darwin":
+        patterns = ("libSDL2*.dylib",)
+    elif platform.system() == "Windows":
+        patterns = ("SDL2.dll", "libSDL2*.dll")
+    else:
+        patterns = ("libSDL2-2.0.so*", "libSDL2*.so*")
+
+    seen_paths = set()
+    for directory in search_dirs:
+        if not directory.exists():
+            continue
+        for pat in patterns:
+            for match in sorted(directory.glob(pat)):
+                real = str(match.resolve())
+                if real not in seen_paths:
+                    seen_paths.add(real)
+                    candidates.append(real)
+
+    # 3. System library lookup fallback
+    sys_sdl = ctypes.util.find_library("SDL2")
+    if sys_sdl and sys_sdl not in seen_paths:
+        candidates.append(sys_sdl)
+
+    for candidate in candidates:
+        try:
+            lib = ctypes.CDLL(candidate)
+            get_num = getattr(lib, "SDL_GetNumVideoDisplays", None)
+            get_name = getattr(lib, "SDL_GetDisplayName", None)
+            if not get_num or not get_name:
+                continue
+            get_num.argtypes = []
+            get_num.restype = ctypes.c_int
+            get_name.argtypes = [ctypes.c_int]
+            get_name.restype = ctypes.c_char_p
+
+            if get_num() == expected_count:
+                return lib
+        except Exception:
+            continue
+
+    return None
+
+
+def get_sdl_display_names(num_displays: int) -> List[Optional[str]]:
+    """Return live SDL2 display names for indices 0..num_displays-1, or None entries if unavailable."""
+    if num_displays <= 0:
+        return []
+    lib = _load_sdl2_for_display_names(num_displays)
+    if lib is None:
+        logger.warning("Could not resolve SDL_GetDisplayName; display matching will fall back to size/index.")
+        return [None] * num_displays
+
+    names: List[Optional[str]] = []
+    for i in range(num_displays):
+        try:
+            raw = lib.SDL_GetDisplayName(i)
+            names.append(raw.decode("utf-8", errors="replace").strip() if raw else None)
+        except Exception:
+            names.append(None)
+    return names
+
+
+def resolve_target_display(
+    sdl_displays: List[Dict],
+    target_name: Optional[str] = None,
+    target_size: Optional[Tuple[int, int]] = None,
+    fallback_index: int = 1,
+) -> Tuple[Optional[int], str]:
+    """
+    Resolve which live SDL display index should host the Backglass Companion.
+
+    Priority:
+      1. If <= 1 display is active, return None (standby — never cover the Playfield).
+      2. If target_name is configured and SDL reported display names:
+         - Unique name match -> use it (survives index swaps and resolution changes).
+         - Duplicate name matches -> tiebreak by target_size, then fallback_index, then first non-primary.
+         - No name match -> return None (configured backglass monitor is unplugged/replaced).
+      3. If target_name is unset OR SDL couldn't report names:
+         - Unique secondary (index != 0) match by target_size -> use it.
+         - Valid fallback_index in range -> use it.
+         - Out of range -> return None (standby).
+    """
+    num_displays = len(sdl_displays)
+    if num_displays <= 1:
+        return None, f"Only {num_displays} display(s) active; entering standby so Playfield is not covered."
+
+    norm_target = (target_name or "").strip()
+    has_any_names = any((d.get("name") or "").strip() for d in sdl_displays)
+
+    if norm_target and has_any_names:
+        target_lower = norm_target.lower()
+        matches = [
+            d for d in sdl_displays
+            if (d.get("name") or "").strip().lower() == target_lower
+        ]
+        # Handle macOS/SDL duplicate display suffixes like "HDMI (1)"
+        if not matches:
+            prefix = target_lower + " ("
+            matches = [
+                d for d in sdl_displays
+                if (d.get("name") or "").strip().lower().startswith(prefix)
+            ]
+
+        if len(matches) == 1:
+            chosen = matches[0]
+            return chosen["index"], f"Matched display '{chosen['name']}' by name (index {chosen['index']})"
+
+        if len(matches) > 1:
+            if target_size:
+                size_matches = [
+                    d for d in matches
+                    if (d.get("width"), d.get("height")) == target_size
+                ]
+                if len(size_matches) == 1:
+                    chosen = size_matches[0]
+                    return (
+                        chosen["index"],
+                        f"Matched duplicate display '{chosen['name']}' by resolution {target_size[0]}x{target_size[1]} (index {chosen['index']})",
+                    )
+
+            idx_match = next((d for d in matches if d["index"] == fallback_index), None)
+            if idx_match is not None:
+                return (
+                    idx_match["index"],
+                    f"Matched duplicate display '{idx_match['name']}' by fallback index {fallback_index}",
+                )
+
+            non_primary = next((d for d in matches if d["index"] != 0), matches[0])
+            return (
+                non_primary["index"],
+                f"Matched duplicate display '{non_primary['name']}' using first non-primary index {non_primary['index']}",
+            )
+
+        # SDL reported real display names, and the configured monitor is not among them.
+        return None, f"Configured Backglass display '{norm_target}' is not connected; entering standby."
+
+    # No target_name configured, or SDL could not report display names.
+    if target_size:
+        secondary_size_matches = [
+            d for d in sdl_displays
+            if d["index"] != 0 and (d.get("width"), d.get("height")) == target_size
+        ]
+        if len(secondary_size_matches) == 1:
+            chosen = secondary_size_matches[0]
+            return (
+                chosen["index"],
+                f"Matched display by resolution {target_size[0]}x{target_size[1]} (index {chosen['index']})",
+            )
+
+    if 0 <= fallback_index < num_displays:
+        return fallback_index, f"Using fallback display index {fallback_index}"
+
+    return (
+        None,
+        f"Fallback display index {fallback_index} out of range ({num_displays} displays); entering standby.",
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # High-Speed lsof Sniffer
 # ─────────────────────────────────────────────────────────────────────────────
 
 class BackglassCompanion:
-    def __init__(self, screen_index=1, media_dir=None):
+    def __init__(self, screen_index=1, media_dir=None, screen_name=None, screen_size=None):
         self.screen_index = screen_index
+        self.screen_name = (screen_name or "").strip() or None
+        self.screen_size = parse_screen_size(screen_size) if isinstance(screen_size, str) else screen_size
         self.last_game = None
         self.display_queue = queue.Queue()
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -156,16 +361,18 @@ class BackglassCompanion:
                 logger.error(f"Stdin read error: {e}")
                 time.sleep(1)
 
-    def run(self):
+    def run(self) -> int:
         # 1. Run display on main thread (required for SDL2/macOS)
+        exit_code = 0
         try:
-            self.run_display()
+            exit_code = self.run_display()
         except KeyboardInterrupt:
             pass
         finally:
             print("\n👋  Shutting down...")
+        return exit_code
 
-    def run_display(self):
+    def run_display(self) -> int:
         try:
             logger.info("Initializing Pygame...")
             idx = self.screen_index
@@ -187,19 +394,40 @@ class BackglassCompanion:
             pygame.display.init()
             logger.info("Pygame initialized (display only, HID disabled).")
             
-            # --- POST-INIT: Get target display dimensions ---
-            # Use SDL2's display enumeration to get the correct resolution for the target monitor.
-            # This works on both X11 and Wayland, and matches the macOS code path.
+            # --- POST-INIT: Resolve target display by name (then size/index) ---
             try:
                 desktop_sizes = pygame.display.get_desktop_sizes()
                 num_displays = len(desktop_sizes)
-                idx = self.screen_index if self.screen_index < num_displays else 0
+                sdl_names = get_sdl_display_names(num_displays)
+                sdl_displays = [
+                    {
+                        "index": i,
+                        "name": sdl_names[i] if i < len(sdl_names) else None,
+                        "width": desktop_sizes[i][0],
+                        "height": desktop_sizes[i][1],
+                    }
+                    for i in range(num_displays)
+                ]
+                logger.info(f"Detected SDL displays: {sdl_displays}")
+
+                resolved_idx, reason = resolve_target_display(
+                    sdl_displays,
+                    target_name=self.screen_name,
+                    target_size=self.screen_size,
+                    fallback_index=self.screen_index,
+                )
+                if resolved_idx is None:
+                    logger.warning(f"⏸️  Backglass Companion standby: {reason}")
+                    pygame.quit()
+                    return EXIT_CODE_DISPLAY_UNAVAILABLE
+
+                idx = resolved_idx
                 W, H = desktop_sizes[idx]
-                logger.info(f"Target display {idx} resolution: {W}x{H} (of {num_displays} displays)")
+                logger.info(f"🎯 {reason} -> live resolution {W}x{H} (of {num_displays} displays)")
             except Exception as e:
-                logger.warning(f"Could not get desktop sizes: {e}")
-                idx = 0
-                W, H = 800, 600
+                logger.warning(f"Could not resolve target display: {e}")
+                pygame.quit()
+                return EXIT_CODE_DISPLAY_UNAVAILABLE
 
             # Try multiple flag combinations for stability
             if platform.system() == "Linux":
@@ -244,7 +472,8 @@ class BackglassCompanion:
 
             if not screen:
                 logger.error("Failed to initialize any display mode.")
-                return
+                pygame.quit()
+                return 1
 
             # Mouse visibility changes on macOS secondary monitors can cause segfaults in SDL2.
             # We skip hiding the mouse cursor to ensure stability.
@@ -310,9 +539,11 @@ class BackglassCompanion:
                 pygame.display.flip()
                 clock.tick(60)
             pygame.quit()
+            return 0
         except Exception as e:
             logger.error(f"Fatal error in display thread: {e}")
             pygame.quit()
+            return 1
 
 
     def _find_backglass(self, game_name: str) -> Path:
@@ -341,10 +572,23 @@ class BackglassCompanion:
 
 
 if __name__ == "__main__":
-    s_idx = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+    s_idx = int(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else 1
     media_dir = None
     if "--media-dir" in sys.argv:
         md_idx = sys.argv.index("--media-dir")
         media_dir = sys.argv[md_idx + 1] if len(sys.argv) > md_idx + 1 else None
-    companion = BackglassCompanion(screen_index=s_idx, media_dir=media_dir)
-    companion.run()
+    screen_name = None
+    if "--screen-name" in sys.argv:
+        sn_idx = sys.argv.index("--screen-name")
+        screen_name = sys.argv[sn_idx + 1] if len(sys.argv) > sn_idx + 1 else None
+    screen_size = None
+    if "--screen-size" in sys.argv:
+        ss_idx = sys.argv.index("--screen-size")
+        screen_size = sys.argv[ss_idx + 1] if len(sys.argv) > ss_idx + 1 else None
+    companion = BackglassCompanion(
+        screen_index=s_idx,
+        media_dir=media_dir,
+        screen_name=screen_name,
+        screen_size=screen_size,
+    )
+    sys.exit(companion.run())

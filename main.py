@@ -39,14 +39,28 @@ if len(sys.argv) > 1:
         from backend.services.backglass.backglass_companion import BackglassCompanion
         bg_idx = sys.argv.index("--backglass")
         s_idx = int(sys.argv[bg_idx + 1]) if len(sys.argv) > bg_idx + 1 else 1
+        # Optional: --screen-name <name> matches the live SDL2 display by name
+        screen_name = None
+        if "--screen-name" in sys.argv:
+            sn_idx = sys.argv.index("--screen-name")
+            screen_name = sys.argv[sn_idx + 1] if len(sys.argv) > sn_idx + 1 else None
+        # Optional: --screen-size <W>x<H> tiebreaks duplicate display names
+        screen_size = None
+        if "--screen-size" in sys.argv:
+            ss_idx = sys.argv.index("--screen-size")
+            screen_size = sys.argv[ss_idx + 1] if len(sys.argv) > ss_idx + 1 else None
         # Optional: --media-dir <path> overrides the hardcoded platform guess
         media_dir = None
         if "--media-dir" in sys.argv:
             md_idx = sys.argv.index("--media-dir")
             media_dir = sys.argv[md_idx + 1] if len(sys.argv) > md_idx + 1 else None
-        companion = BackglassCompanion(screen_index=s_idx, media_dir=media_dir)
-        companion.run()
-        sys.exit(0)
+        companion = BackglassCompanion(
+            screen_index=s_idx,
+            media_dir=media_dir,
+            screen_name=screen_name,
+            screen_size=screen_size,
+        )
+        sys.exit(companion.run())
     
     if "--identify" in sys.argv:
         try:

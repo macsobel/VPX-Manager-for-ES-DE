@@ -113,7 +113,10 @@ async def get_status():
         "running": is_running,
         "pid": pid,
         "enabled": config.backglass_enabled,
-        "screen_index": bg_display.get("index", 0) if bg_display else 0
+        "screen_index": bg_display.get("index", 0) if bg_display else 0,
+        "screen_name": bg_display.get("name", "") if bg_display else "",
+        "standby": bool(not is_running and config.backglass_enabled and backglass_monitor._standby_reason),
+        "standby_reason": backglass_monitor._standby_reason if not is_running else None,
     }
 
 @router.post("/identify")
