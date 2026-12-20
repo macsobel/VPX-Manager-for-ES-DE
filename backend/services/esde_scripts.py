@@ -206,26 +206,20 @@ if [ -f "{focus_flag_path}" ]; then"""
 """
     ) if is_linux else ""
 
-    # Focus logic for macOS using osascript
+    # Focus logic for macOS using LaunchServices (no Accessibility permission required)
     macos_focus_logic = f"""
 # Bring ES-DE back to the front only on macOS, and only when "Focus ES-DE"
 # is enabled in VPX Manager (flag file: {focus_flag_path}).
 if [ "$(uname)" = "Darwin" ] && [ -f "{focus_flag_path}" ]; then
-osascript <<'EOF'
-tell application "System Events"
-    try
-        set frontmost of process "ES-DE" to true
-    on error
-        try
-            set frontmost of process "EmulationStation Desktop Edition" to true
-        on error
-            try
-                tell application "ES-DE" to activate
-            end try
-        end try
-    end try
-end tell
-EOF
+    for _attempt in 1 2 3; do
+        sleep 0.4
+        osascript -e 'if application "ES-DE" is running then activate application "ES-DE"' >/dev/null 2>&1 || true
+        _front_pid=$(lsappinfo info -only pid "$(lsappinfo front 2>/dev/null)" 2>/dev/null | sed -n 's/.*pid = \\([0-9]*\\).*/\\1/p')
+        _esde_pid=$(pgrep -x "ES-DE" 2>/dev/null | head -1)
+        if [ -n "$_esde_pid" ] && [ "$_front_pid" = "$_esde_pid" ]; then
+            break
+        fi
+    done
 fi
 """ if not is_linux else ""
 

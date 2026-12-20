@@ -57,15 +57,16 @@ def test_sync_focus_flag_creates_and_removes(tmp_path, monkeypatch):
 
 
 def _make_watcher(monkeypatch, enabled=True):
-    """Watcher with a scriptable PID provider and a recording activator."""
+    """Watcher with scriptable ES-DE/VPX providers and a recording activator."""
     monkeypatch.setattr(
         focus_service, "config", SimpleNamespace(esde_focus_enabled=enabled)
     )
-    state = {"pid": None}
+    state = {"pid": None, "vpx": False}
     calls = []
     watcher = ESDEFocusWatcher(
         pid_provider=lambda: state["pid"],
         activator=lambda pid: calls.append(pid),
+        vpx_running_provider=lambda: state["vpx"],
         poll_interval=0.01,
     )
     return watcher, state, calls
@@ -142,3 +143,90 @@ def test_generated_launch_script_checks_focus_flag(tmp_path, monkeypatch):
         guard_pos = script.index('-f "')
         focus_pos = script.index("Restored ES-DE focus")
         assert guard_pos < focus_pos
+    else:
+        # macOS script must use LaunchServices activation, not System Events
+        # (which requires Accessibility permission).
+        assert 'System Events' not in script
+        assert 'activate application "ES-DE"' in script
+
+
+# ── Post-VPX return & macOS verified retry logic ──────────────────────
+
+
+def test_watcher_restores_focus_after_vpx_exits_when_enabled(monkeypatch):
+    watcher, state, calls = _make_watcher(monkeypatch, enabled=True)
+
+    state["pid"] = 123
+    watcher._poll_once()  # ES-DE launches -> focus once
+    assert calls == [123]
+
+    state["vpx"] = True
+    watcher._poll_once()  # VPX starts -> must NOT fight VPX
+    watcher._poll_once()  # VPX still running -> must NOT fight VPX
+    assert calls == [123]
+
+    state["vpx"] = False
+    watcher._poll_once()  # VPX exited while ES-DE still open -> restore focus
+    watcher._poll_once()  # stays idle afterward (user can switch apps freely)
+    assert calls == [123, 123]
+
+
+def test_watcher_skips_post_vpx_restore_when_disabled(monkeypatch):
+    watcher, state, calls = _make_watcher(monkeypatch, enabled=False)
+
+    state["pid"] = 123
+    watcher._poll_once()
+    state["vpx"] = True
+    watcher._poll_once()
+    state["vpx"] = False
+    watcher._poll_once()
+    assert calls == []
+
+
+def test_activate_esde_retries_until_frontmost_confirmed(monkeypatch):
+    monkeypatch.setattr(focus_service.platform, "system", lambda: "Darwin")
+    frontmost_seq = iter([999, 999, 999, 555])
+    attempts = []
+
+    ok = focus_service.activate_esde(
+        pid=555,
+        retry_delays=(0.0, 0.0, 0.0),
+        frontmost_pid_provider=lambda: next(frontmost_seq, 555),
+        vpx_running_provider=lambda: False,
+        activator_once=lambda pid: (attempts.append(pid) or True),
+        sleep_fn=lambda _: None,
+    )
+    assert ok is True
+    assert attempts == [555, 555]
+
+
+def test_activate_esde_aborts_immediately_if_vpx_is_running(monkeypatch):
+    monkeypatch.setattr(focus_service.platform, "system", lambda: "Darwin")
+    attempts = []
+
+    ok = focus_service.activate_esde(
+        pid=555,
+        retry_delays=(0.0, 0.0, 0.0),
+        frontmost_pid_provider=lambda: 999,
+        vpx_running_provider=lambda: True,
+        activator_once=lambda pid: (attempts.append(pid) or True),
+        sleep_fn=lambda _: None,
+    )
+    assert ok is False
+    assert attempts == []
+
+
+def test_activate_esde_gives_up_cleanly_after_retries(monkeypatch):
+    monkeypatch.setattr(focus_service.platform, "system", lambda: "Darwin")
+    attempts = []
+
+    ok = focus_service.activate_esde(
+        pid=555,
+        retry_delays=(0.0, 0.0, 0.0),
+        frontmost_pid_provider=lambda: 999,
+        vpx_running_provider=lambda: False,
+        activator_once=lambda pid: (attempts.append(pid) or True),
+        sleep_fn=lambda _: None,
+    )
+    assert ok is False
+    assert len(attempts) == 3

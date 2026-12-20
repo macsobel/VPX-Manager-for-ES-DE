@@ -21,8 +21,11 @@ Activation reuses the app's existing mechanisms:
     PID-based with name/class fallbacks).
 """
 
+from __future__ import annotations
+
 import logging
 import platform
+import re
 import subprocess
 import threading
 import time
@@ -33,6 +36,7 @@ from backend.core.config import config
 logger = logging.getLogger(__name__)
 
 FLAG_FILENAME = "esde_focus_enabled"
+_DEFAULT_MACOS_RETRY_DELAYS = (0.5, 1.0, 1.5, 2.0, 2.5)
 
 
 # ── Flag file bridge (for the generated ES-DE launch script) ─────────
@@ -65,7 +69,7 @@ def sync_focus_flag(enabled: bool | None = None) -> Path:
     return flag
 
 
-# ── Activation ────────────────────────────────────────────────────────
+# ── Process & frontmost inspection helpers ────────────────────────────
 
 
 def _default_pid_provider():
@@ -75,29 +79,183 @@ def _default_pid_provider():
     return backglass_monitor.get_esde_pid()
 
 
-def activate_esde(pid: int | None = None) -> bool:
+def is_vpx_running() -> bool:
+    """Return True if a Visual Pinball X process is currently running."""
+    try:
+        result = subprocess.run(
+            ["ps", "-axo", "comm="],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if result.returncode != 0:
+            return False
+        for line in result.stdout.splitlines():
+            exe = Path(line.strip()).name.lower()
+            if exe.startswith("vpinballx"):
+                return True
+    except Exception as e:
+        logger.debug(f"is_vpx_running check failed: {e}")
+    return False
+
+
+def get_macos_frontmost_pid() -> int | None:
+    """
+    Return the PID of the currently frontmost macOS application via `lsappinfo`.
+
+    Requires no Accessibility or Automation permissions. Returns None if
+    unavailable or off macOS.
+    """
+    if platform.system() != "Darwin":
+        return None
+    try:
+        front = subprocess.run(
+            ["lsappinfo", "front"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        asn = front.stdout.strip()
+        if front.returncode != 0 or not asn:
+            return None
+        info = subprocess.run(
+            ["lsappinfo", "info", "-only", "pid", asn],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if info.returncode != 0:
+            return None
+        match = re.search(r"\bpid\s*=\s*(\d+)", info.stdout)
+        if match:
+            return int(match.group(1))
+    except Exception as e:
+        logger.debug(f"get_macos_frontmost_pid failed: {e}")
+    return None
+
+
+def _activate_macos_once(pid: int | None = None) -> bool:
+    """
+    Attempt a single macOS activation of ES-DE without needing Accessibility
+    permission. Prefers AppKit NSRunningApplication by PID when available,
+    falling back to LaunchServices `osascript` activation.
+    """
+    # 1. Preferred: AppKit NSRunningApplication by PID (no Automation prompt)
+    if pid is not None:
+        try:
+            from AppKit import (  # pyrefly: ignore [missing-import]
+                NSApplicationActivateIgnoringOtherApps,
+                NSRunningApplication,
+            )
+
+            app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+            if app is not None:
+                ok = bool(
+                    app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+                )
+                if ok:
+                    return True
+        except Exception as e:
+            logger.debug(f"AppKit PID activation unavailable/failed: {e}")
+
+    # 2. Fallback: LaunchServices activation via osascript
+    script = (
+        'if application "ES-DE" is running then '
+        'activate application "ES-DE"'
+    )
+    result = subprocess.run(
+        ["osascript", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=5.0,
+        check=False,
+    )
+    if result.returncode != 0:
+        err = (result.stderr or "").strip()
+        logger.warning(f"osascript ES-DE activation failed (rc={result.returncode}): {err}")
+        return False
+    return True
+
+
+# ── Activation ────────────────────────────────────────────────────────
+
+
+def activate_esde(
+    pid: int | None = None,
+    *,
+    retry_delays: tuple[float, ...] = _DEFAULT_MACOS_RETRY_DELAYS,
+    frontmost_pid_provider=None,
+    vpx_running_provider=None,
+    activator_once=None,
+    sleep_fn=None,
+) -> bool:
     """
     Bring ES-DE to the forefront using the platform's existing mechanism.
 
-    Returns True if the activation command ran without error. Never raises.
+    On macOS, retries across a short startup/transition window and verifies
+    with `lsappinfo` that ES-DE actually became frontmost. Stops immediately
+    once confirmed, or aborts immediately if Visual Pinball X is running.
+
+    Returns True if activation succeeded/was confirmed. Never raises.
     """
     try:
         if platform.system() == "Darwin":
-            # Give a freshly launched ES-DE a moment to create its window.
-            # `activate` is delivered by LaunchServices, so this does not
-            # need Accessibility permission (unlike System Events frontmost).
-            time.sleep(1.0)
-            script = (
-                'if application "ES-DE" is running then '
-                'activate application "ES-DE"'
+            frontmost_fn = frontmost_pid_provider or get_macos_frontmost_pid
+            vpx_fn = vpx_running_provider or is_vpx_running
+            activate_fn = activator_once or _activate_macos_once
+            do_sleep = sleep_fn or time.sleep
+
+            for attempt, delay in enumerate(retry_delays, start=1):
+                if delay > 0:
+                    do_sleep(delay)
+
+                if vpx_fn():
+                    logger.info(
+                        "Visual Pinball X is running; aborting ES-DE focus activation."
+                    )
+                    return False
+
+                if pid is not None:
+                    current_front = frontmost_fn()
+                    if current_front == pid:
+                        logger.info(f"ES-DE (PID {pid}) is already frontmost.")
+                        return True
+
+                ok = activate_fn(pid)
+
+                if pid is None:
+                    if ok:
+                        return True
+                    continue
+
+                # Give WindowServer a brief moment to commit focus before verifying.
+                do_sleep(0.15)
+                if vpx_fn():
+                    logger.info(
+                        "Visual Pinball X launched during focus attempt; stopping."
+                    )
+                    return False
+
+                current_front = frontmost_fn()
+                if current_front == pid:
+                    logger.info(
+                        f"Confirmed ES-DE (PID {pid}) is frontmost (attempt {attempt})."
+                    )
+                    return True
+
+                logger.debug(
+                    f"ES-DE focus attempt {attempt}/{len(retry_delays)} "
+                    f"(target PID {pid}, frontmost PID {current_front})."
+                )
+
+            logger.warning(
+                f"ES-DE (PID {pid}) did not become frontmost after "
+                f"{len(retry_delays)} attempts; giving up for this session."
             )
-            result = subprocess.run(
-                ["osascript", "-e", script],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-            return result.returncode == 0
+            return False
         else:
             from backend.services.linux_focus import focus_esde
 
@@ -118,44 +276,75 @@ def activate_esde(pid: int | None = None) -> bool:
 
 class ESDEFocusWatcher:
     """
-    Polls for ES-DE appearances and activates it once per appearance.
+    Polls for ES-DE appearances and Visual Pinball exits, activating ES-DE
+    once per event when AppConfig.esde_focus_enabled is True.
 
-    "Appearance" means a transition from not-running to running (including
-    already running when the watcher starts), or a PID change (ES-DE was
-    restarted). While ES-DE simply keeps running, the watcher does nothing,
-    so it can never steal focus from another app the user is busy in.
+    Triggers:
+      * ES-DE appearance: transition from not-running to running (including
+        already running when the watcher starts), or a PID change (ES-DE was
+        restarted) — skipped if Visual Pinball X is currently running.
+      * Post-VPX return: Visual Pinball X transitions from running to exited
+        while ES-DE is still running.
 
-    pid_provider / activator are injectable for testing.
+    While ES-DE simply keeps running (and VPX is not exiting), the watcher
+    does nothing, so it never steals focus from another app the user switches to.
+
+    pid_provider / activator / vpx_running_provider are injectable for testing.
     """
 
-    def __init__(self, pid_provider=None, activator=None, poll_interval: float = 2.0):
+    def __init__(
+        self,
+        pid_provider=None,
+        activator=None,
+        poll_interval: float = 2.0,
+        vpx_running_provider=None,
+    ):
         self._pid_provider = pid_provider or _default_pid_provider
         self._activator = activator or activate_esde
+        self._vpx_running_provider = vpx_running_provider or is_vpx_running
         self._poll_interval = poll_interval
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._is_watching = False
         self._last_pid: int | None = None
+        self._was_vpx_running: bool = False
 
     def _poll_once(self) -> None:
-        """One detection pass. Acts only on a new ES-DE appearance."""
+        """One detection pass. Acts only on a new ES-DE appearance or VPX exit."""
         try:
             pid = self._pid_provider()
         except Exception as e:
             logger.debug(f"ES-DE PID lookup failed: {e}")
             pid = None
 
-        if pid is not None and pid != self._last_pid:
-            # New appearance (or first sighting at watcher startup).
-            if config.esde_focus_enabled:
-                logger.info(
-                    f"ES-DE appeared (PID {pid}); bringing it to the forefront."
-                )
-                try:
-                    self._activator(pid)
-                except Exception as e:
-                    logger.debug(f"ES-DE activation failed: {e}")
+        try:
+            vpx_running = bool(self._vpx_running_provider())
+        except Exception as e:
+            logger.debug(f"VPX running lookup failed: {e}")
+            vpx_running = False
+
+        should_activate = False
+        reason = ""
+
+        if pid is not None and pid != self._last_pid and not vpx_running:
+            should_activate = True
+            reason = f"ES-DE appeared (PID {pid}); bringing it to the forefront."
+        elif self._was_vpx_running and not vpx_running and pid is not None:
+            should_activate = True
+            reason = (
+                f"Visual Pinball exited while ES-DE (PID {pid}) is running; "
+                "restoring ES-DE focus."
+            )
+
+        if should_activate and config.esde_focus_enabled:
+            logger.info(reason)
+            try:
+                self._activator(pid)
+            except Exception as e:
+                logger.debug(f"ES-DE activation failed: {e}")
+
         self._last_pid = pid
+        self._was_vpx_running = vpx_running
 
     def _watch_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -171,6 +360,7 @@ class ESDEFocusWatcher:
             return
         self._stop_event.clear()
         self._last_pid = None
+        self._was_vpx_running = False
         self._thread = threading.Thread(
             target=self._watch_loop, daemon=True, name="esde-focus-watcher"
         )

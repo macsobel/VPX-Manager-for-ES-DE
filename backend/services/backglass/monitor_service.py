@@ -153,34 +153,48 @@ class BackglassMonitor:
                 bufsize=1 # Line buffered
             )
             
+            display_ready = threading.Event()
+
             def log_companion(proc):
                 try:
                     while proc.poll() is None:
                         line = proc.stdout.readline()
                         if line:
-                            logger.info(f"[Companion] {line.strip()}")
+                            text = line.strip()
+                            logger.info(f"[Companion] {text}")
+                            if "Backglass display active" in text:
+                                display_ready.set()
                         else:
                             time.sleep(0.1)
                 except Exception:
                     pass
+                finally:
+                    # Unblock return_focus if the companion exited early (e.g. standby)
+                    display_ready.set()
             
             threading.Thread(target=log_companion, args=(self._companion_process,), daemon=True).start()
             
             # macOS/Linux: Return focus to ES-DE after the companion window has opened.
-            # Capture the ES-DE PID now so focus_esde() can use PID-based focusing,
-            # which is immune to window title changes across ES-DE updates.
+            # Capture the ES-DE PID now so focus activation can target it by PID.
             esde_pid_snapshot = self.get_esde_pid()
 
             def return_focus():
+                if not getattr(config, "esde_focus_enabled", False):
+                    return
                 if platform.system() == "Darwin":
-                    time.sleep(1.0)
+                    # Wait until the companion actually opens its fullscreen window
+                    # (up to 4s) so we reclaim focus AFTER SDL finishes activating it.
+                    display_ready.wait(timeout=4.0)
+                    if not (self._companion_process and self._companion_process.poll() is None):
+                        return
                     try:
-                        # Only activate if it's already running to prevent unexpected launches
-                        script = 'if application "ES-DE" is running then activate application "ES-DE"'
-                        subprocess.run(["osascript", "-e", script],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    except:
-                        pass
+                        from backend.services.esde_focus_service import activate_esde
+                        activate_esde(
+                            pid=esde_pid_snapshot,
+                            retry_delays=(0.25, 0.75, 1.5, 2.0),
+                        )
+                    except Exception as e:
+                        logger.debug(f"macOS focus return to ES-DE failed: {e}")
                 elif platform.system() == "Linux":
                     try:
                         # Pass the known PID so focus is PID-based (name-change-proof).
