@@ -1,3 +1,8 @@
+## What's New in v90
+
+- **Fixed Backglass Companion & Settings display matching on macOS**: Backglass Companion now reads real macOS monitor names via AppKit `NSScreen.localizedName()` (instead of SDL2 2.28's numeric `'0'`/`'1'`/`'2'` fallback names) and Settings matches saved Cabinet Display Profile roles by monitor name first rather than index placeholders—preventing Backglass/DMD swaps and false standby.
+- **VPMU multi-platform upgrade**: Renamed the tool and catalog entry to **VPMU** (covering Stern Spike 1 & Spike 2, Chicago Gaming, and Pedretti Gaming, while clearly noting Spike 3 is not supported yet), integrated headless `VPMU --build` CLI staging for Chicago Gaming & Pedretti ROM packages (`.code`, `.img`, `.7z`, `.raw`, `.iso`, `.spk`, `.zip`), updated Add & Edit Table ROM slots with platform-aware guidance, switched the GitHub database sync to daily, and chained automatic database checks after VPMU updates.
+
 ## What's New in v89
 
 - **Reliable Backglass Companion monitor locking**: Matches your configured backglass display by live SDL2 display name first (surviving macOS monitor index swaps and resolution changes), with resolution tiebreaking for duplicate names and clean standby mode if the backglass monitor is disconnected instead of covering the playfield.
