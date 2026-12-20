@@ -199,9 +199,39 @@ const SettingsPage = {
 
             const savedDisplays = data.displays || [];
 
+            const isPlaceholderUuid = (u) => !u || /^(?:unknown|linux)-\d+$/i.test(String(u).trim());
+
             const getSavedUuid = (role) => {
-                const found = savedDisplays.find(d => d.role === role);
-                return found ? found.uuid : '';
+                const saved = savedDisplays.find(d => d.role === role);
+                if (!saved) return '';
+
+                // 1. Real hardware UUID match (ignore index-derived placeholders like "unknown-1")
+                if (!isPlaceholderUuid(saved.uuid)) {
+                    const byUuid = sysDisplays.find(d => d.uuid === saved.uuid);
+                    if (byUuid) return byUuid.uuid;
+                }
+
+                // 2. Match by display name (survives macOS display index swaps)
+                const savedName = (saved.name || '').trim().toLowerCase();
+                if (savedName) {
+                    const nameMatches = sysDisplays.filter(
+                        d => (d.name || '').trim().toLowerCase() === savedName
+                    );
+                    if (nameMatches.length === 1) return nameMatches[0].uuid;
+                    if (nameMatches.length > 1) {
+                        const bySize = nameMatches.find(
+                            d => d.width === saved.width && d.height === saved.height
+                        );
+                        if (bySize) return bySize.uuid;
+                        const byIdx = nameMatches.find(d => d.index === saved.index);
+                        if (byIdx) return byIdx.uuid;
+                        return nameMatches[0].uuid;
+                    }
+                }
+
+                // 3. Final fallback: match by saved placeholder uuid/index
+                const fallback = sysDisplays.find(d => d.uuid === saved.uuid);
+                return fallback ? fallback.uuid : '';
             };
 
             const renderDisplayOptions = (selectedUuid) => {

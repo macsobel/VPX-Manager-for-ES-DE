@@ -153,6 +153,23 @@ def test_fallback_to_resolution_when_sdl_names_unavailable():
     assert idx == 2
 
 
+def test_numeric_sdl2_names_fall_back_to_resolution_not_standby():
+    mod = _import_companion()
+    # SDL2 2.28 on macOS returns '0', '1', '2' instead of real monitor names
+    displays = [
+        {"index": 0, "name": "0", "width": 1440, "height": 2560},
+        {"index": 1, "name": "1", "width": 1920, "height": 720},
+        {"index": 2, "name": "2", "width": 1920, "height": 1080},
+    ]
+    idx, _ = mod.resolve_target_display(
+        displays,
+        target_name="FUERAN4K1080",
+        target_size=(1920, 1080),
+        fallback_index=1,
+    )
+    assert idx == 2
+
+
 def test_fallback_out_of_range_enters_standby():
     mod = _import_companion()
     displays = [

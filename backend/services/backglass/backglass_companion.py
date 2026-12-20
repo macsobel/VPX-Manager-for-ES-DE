@@ -196,22 +196,69 @@ def _load_sdl2_for_display_names(expected_count: int):
     return None
 
 
+def _is_generic_sdl_name(name: Optional[str]) -> bool:
+    """Return True if an SDL display name is missing or just a numeric index like '0', '1', '2'."""
+    if not name:
+        return True
+    s = name.strip()
+    return (not s) or s.isdigit()
+
+
+def _get_macos_nsscreen_names(expected_count: int) -> List[Optional[str]]:
+    """
+    Query macOS NSScreen.screens() for real localized monitor names (e.g.
+    'LG ULTRAGEAR', 'FUERAN4K1080', 'HDMI'). SDL2 2.28 on macOS often returns
+    only '0', '1', '2' from SDL_GetDisplayName(), whereas NSScreen.localizedName()
+    returns the actual monitor names in the same active-display order.
+    """
+    if platform.system() != "Darwin":
+        return []
+    try:
+        from AppKit import NSScreen  # pyrefly: ignore [missing-import]
+        screens = list(NSScreen.screens() or [])
+        if len(screens) != expected_count:
+            return []
+        names: List[Optional[str]] = []
+        for s in screens:
+            try:
+                loc = str(s.localizedName() or "").strip()
+                names.append(loc or None)
+            except Exception:
+                names.append(None)
+        return names
+    except Exception as e:
+        logger.debug(f"NSScreen localizedName lookup unavailable: {e}")
+        return []
+
+
 def get_sdl_display_names(num_displays: int) -> List[Optional[str]]:
-    """Return live SDL2 display names for indices 0..num_displays-1, or None entries if unavailable."""
+    """Return live display names for indices 0..num_displays-1, or None entries if unavailable."""
     if num_displays <= 0:
         return []
-    lib = _load_sdl2_for_display_names(num_displays)
-    if lib is None:
-        logger.warning("Could not resolve SDL_GetDisplayName; display matching will fall back to size/index.")
-        return [None] * num_displays
 
-    names: List[Optional[str]] = []
-    for i in range(num_displays):
-        try:
-            raw = lib.SDL_GetDisplayName(i)
-            names.append(raw.decode("utf-8", errors="replace").strip() if raw else None)
-        except Exception:
-            names.append(None)
+    names: List[Optional[str]] = [None] * num_displays
+    lib = _load_sdl2_for_display_names(num_displays)
+    if lib is not None:
+        for i in range(num_displays):
+            try:
+                raw = lib.SDL_GetDisplayName(i)
+                decoded = raw.decode("utf-8", errors="replace").strip() if raw else None
+                # Treat numeric-only SDL2 fallback names ('0', '1', '2') as unset
+                names[i] = None if _is_generic_sdl_name(decoded) else decoded
+            except Exception:
+                names[i] = None
+
+    # On macOS, SDL2 2.28 frequently returns '0', '1', '2' instead of real monitor names;
+    # fill any missing/generic entries from AppKit NSScreen.localizedName().
+    if platform.system() == "Darwin" and any(n is None for n in names):
+        ns_names = _get_macos_nsscreen_names(num_displays)
+        if len(ns_names) == num_displays:
+            for i in range(num_displays):
+                if names[i] is None and not _is_generic_sdl_name(ns_names[i]):
+                    names[i] = ns_names[i]
+
+    if all(n is None for n in names):
+        logger.info("Real display names unavailable from SDL2/AppKit; will match by resolution/index.")
     return names
 
 
@@ -240,7 +287,7 @@ def resolve_target_display(
         return None, f"Only {num_displays} display(s) active; entering standby so Playfield is not covered."
 
     norm_target = (target_name or "").strip()
-    has_any_names = any((d.get("name") or "").strip() for d in sdl_displays)
+    has_any_names = any(not _is_generic_sdl_name(d.get("name")) for d in sdl_displays)
 
     if norm_target and has_any_names:
         target_lower = norm_target.lower()
