@@ -19,292 +19,310 @@ const ToolsPage = {
                 <p class="page-subtitle">Maintenance and tools for your Visual Pinball installation</p>
             </div>
 
-            <div class="settings-grid" id="tools-grid" style="visibility: hidden;">
-                <!-- VBS Manager Card -->
-                <div class="settings-section" data-plugin-card="vbs-manager">
-                    <div class="settings-section-title">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                            <polyline points="14 2 14 8 20 8"></polyline>
-                            <line x1="16" y1="13" x2="8" y2="13"></line>
-                            <line x1="16" y1="17" x2="8" y2="17"></line>
-                            <polyline points="10 9 9 9 8 9"></polyline>
-                        </svg>
-                        VBS Manager
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Extract and patch VBScript files for your tables. Includes a code editor and automatic patched file detection.
-                            </p>
-                            <button class="btn btn-primary" onclick="window.location.hash = 'vbs-manager'">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-                                    <polyline points="15 3 21 3 21 9"></polyline>
-                                    <line x1="10" y1="14" x2="21" y2="3"></line>
+            <div class="tools-groups" id="tools-grid" style="visibility: hidden;">
+                <!-- Group 1: Core Apps & ES-DE -->
+                <div class="tools-group" data-tool-group="core">
+                    <div class="tools-group-header">Core Apps &amp; ES-DE</div>
+                    <div class="settings-grid tools-group-grid">
+                        <!-- VPX Standalone Card -->
+                        <div class="settings-section" data-plugin-card="vpx-standalone">
+                            <div class="settings-section-title" style="display: flex; align-items: center;">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="12" cy="12" r="10"></circle>
+                                    <circle cx="12" cy="12" r="3"></circle>
                                 </svg>
-                                Open VBS Manager
-                            </button>
+                                VPX Standalone
+                                <span style="margin-left: auto; display: flex; gap: 0.4rem;">
+                                    <span id="badge-card-vpxsa-release" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                                    <span id="badge-card-vpxsa-nightly" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                                </span>
+                            </div>
+                            <div class="card">
+                                <div class="card-body">
+                                    <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                        Install and update Visual Pinball X using official releases or nightly builds.
+                                    </p>
+                                    <button class="btn btn-primary" onclick="ToolsPage.openVpxStandalonePanel()">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                        </svg>
+                                        Configure VPX Standalone
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ES-DE App Card -->
+                        <div class="settings-section" data-plugin-card="esde-app">
+                            <div class="settings-section-title" style="display: flex; align-items: center;">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <line x1="6" y1="12" x2="10" y2="12"></line>
+                                    <line x1="8" y1="10" x2="8" y2="14"></line>
+                                    <line x1="15" y1="13" x2="15.01" y2="13"></line>
+                                    <line x1="18" y1="11" x2="18.01" y2="11"></line>
+                                    <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"></path>
+                                </svg>
+                                ES-DE App
+                                <span id="badge-card-esde-app" class="badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 600;"></span>
+                            </div>
+                            <div class="card">
+                                <div class="card-body">
+                                    <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                        Install and update the ES-DE app with automatic update checks.
+                                    </p>
+                                    <button class="btn btn-primary" onclick="ToolsPage.openEsdeAppPanel()">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                        </svg>
+                                        Manage ES-DE App
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ES-DE Integration Card -->
+                        <div class="settings-section" data-plugin-card="esde-integration">
+                            <div class="settings-section-title">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+                                </svg>
+                                Install Emulation Station Integrations
+                            </div>
+                            <div class="card">
+                                <div class="card-body">
+                                    <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                        Configure ES-DE to launch VPX tables and other integrations.
+                                    </p>
+                                    <button class="btn btn-primary" id="btn-apply-esde">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                                            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                                        </svg>
+                                        Apply Integration
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Backglass Companion Card -->
+                        <div class="settings-section" data-plugin-card="backglass-companion">
+                            <div class="settings-section-title">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+                                </svg>
+                                ES-DE Backglass Companion (Beta)
+                            </div>
+                            <div class="card">
+                                <div class="card-body">
+                                    <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                        A custom SDL2 companion script to show the backglass on a secondary monitor while browsing Emulation Station.
+                                    </p>
+                                    <button class="btn btn-primary" onclick="ToolsPage.openBackglassPanel()">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                        </svg>
+                                        Configure Backglass
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- INI Manager Card -->
-                <div class="settings-section" data-plugin-card="ini-manager">
-                    <div class="settings-section-title">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                            <polyline points="14 2 14 8 20 8"></polyline>
-                            <line x1="12" y1="18" x2="12" y2="12"></line>
-                            <line x1="9" y1="15" x2="15" y2="15"></line>
-                        </svg>
-                        INI Manager
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Manage and generate table-specific INI files. Includes a code editor and configuration quick-fixes.
-                            </p>
-                            <button class="btn btn-primary" onclick="window.location.hash = 'ini-manager'">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-                                    <polyline points="15 3 21 3 21 9"></polyline>
-                                    <line x1="10" y1="14" x2="21" y2="3"></line>
+                <!-- Group 2: Table & File Tools -->
+                <div class="tools-group" data-tool-group="tables">
+                    <div class="tools-group-header">Table &amp; File Tools</div>
+                    <div class="settings-grid tools-group-grid">
+                        <!-- INI Manager Card -->
+                        <div class="settings-section" data-plugin-card="ini-manager">
+                            <div class="settings-section-title">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                                    <polyline points="14 2 14 8 20 8"></polyline>
+                                    <line x1="12" y1="18" x2="12" y2="12"></line>
+                                    <line x1="9" y1="15" x2="15" y2="15"></line>
                                 </svg>
-                                Open INI Manager
-                            </button>
+                                INI Manager
+                            </div>
+                            <div class="card">
+                                <div class="card-body">
+                                    <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                        Manage and generate table-specific INI files. Includes a code editor and configuration quick-fixes.
+                                    </p>
+                                    <button class="btn btn-primary" onclick="window.location.hash = 'ini-manager'">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                                            <polyline points="15 3 21 3 21 9"></polyline>
+                                            <line x1="10" y1="14" x2="21" y2="3"></line>
+                                        </svg>
+                                        Open INI Manager
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- VBS Manager Card -->
+                        <div class="settings-section" data-plugin-card="vbs-manager">
+                            <div class="settings-section-title">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                                    <polyline points="14 2 14 8 20 8"></polyline>
+                                    <line x1="16" y1="13" x2="8" y2="13"></line>
+                                    <line x1="16" y1="17" x2="8" y2="17"></line>
+                                    <polyline points="10 9 9 9 8 9"></polyline>
+                                </svg>
+                                VBS Manager
+                            </div>
+                            <div class="card">
+                                <div class="card-body">
+                                    <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                        Extract and patch VBScript files for your tables. Includes a code editor and automatic patched file detection.
+                                    </p>
+                                    <button class="btn btn-primary" onclick="window.location.hash = 'vbs-manager'">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                                            <polyline points="15 3 21 3 21 9"></polyline>
+                                            <line x1="10" y1="14" x2="21" y2="3"></line>
+                                        </svg>
+                                        Open VBS Manager
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- NVRAM Management Card -->
+                        <div class="settings-section" data-plugin-card="nvram">
+                            <div class="settings-section-title">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
+                                </svg>
+                                NVRAM Assistance
+                            </div>
+                            <div class="card">
+                                <div class="card-body">
+                                    <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                        Import and store pre-initialized NVRAM files in a master repository. This helps prevent "Factory Settings Restored" errors on certain tables.
+                                    </p>
+                                    <button class="btn btn-primary" onclick="ToolsPage.openNvramManager()">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                            <polyline points="17 8 12 3 7 8"/>
+                                            <line x1="12" y1="3" x2="12" y2="15"/>
+                                        </svg>
+                                        Open NVRAM Manager
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- PUP Pack Manager Card -->
+                        <div class="settings-section" data-plugin-card="puppack-manager">
+                            <div class="settings-section-title">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+                                </svg>
+                                PUP Pack Manager
+                            </div>
+                            <div class="card">
+                                <div class="card-body">
+                                    <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                        Configure screen layouts and options for installed PUP Packs.
+                                    </p>
+                                    <button class="btn btn-primary" onclick="window.location.hash = 'puppack-manager'">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                                            <polyline points="15 3 21 3 21 9"></polyline>
+                                            <line x1="10" y1="14" x2="21" y2="3"></line>
+                                        </svg>
+                                        Open PUP Pack Manager
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- PUP Pack Manager Card -->
-                <div class="settings-section" data-plugin-card="puppack-manager">
-                    <div class="settings-section-title">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
-                        </svg>
-                        PUP Pack Manager
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Configure screen layouts and options for installed PUP Packs.
-                            </p>
-                            <button class="btn btn-primary" onclick="window.location.hash = 'puppack-manager'">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-                                    <polyline points="15 3 21 3 21 9"></polyline>
-                                    <line x1="10" y1="14" x2="21" y2="3"></line>
+                <!-- Group 3: Add-ons & Hardware -->
+                <div class="tools-group" data-tool-group="addons">
+                    <div class="tools-group-header">Add-ons &amp; Hardware</div>
+                    <div class="settings-grid tools-group-grid" id="tools-group-addons-grid">
+                        <!-- Spike (VPMU) Card (VPMU plugin + Stern game database) -->
+                        <div class="settings-section" data-plugin-card="stern-spike-2">
+                            <div class="settings-section-title" style="display: flex; align-items: center;">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                                 </svg>
-                                Open PUP Pack Manager
-                            </button>
+                                Spike (VPMU)
+                                <span style="margin-left: auto; display: flex; gap: 0.4rem;">
+                                    <span id="badge-card-spike" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                                    <span id="badge-card-sets-db" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
+                                </span>
+                            </div>
+                            <div class="card">
+                                <div class="card-body">
+                                    <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                        Manage the VPMU plugin and game database needed for Stern Spike tables.
+                                    </p>
+                                    <button class="btn btn-primary" onclick="ToolsPage.openSpikePanel()">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                        </svg>
+                                        Configure Spike
+                                    </button>
+                                </div>
+                            </div>
                         </div>
-                    </div>
-                </div>
 
-                <!-- NVRAM Management Card -->
-                <div class="settings-section" data-plugin-card="nvram">
-                    <div class="settings-section-title">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
-                        </svg>
-                        NVRAM Assistance
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Import and store pre-initialized NVRAM files in a master repository. This helps prevent "Factory Settings Restored" errors on certain tables.
-                            </p>
-                            <button class="btn btn-primary" onclick="ToolsPage.openNvramManager()">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                                    <polyline points="17 8 12 3 7 8"/>
-                                    <line x1="12" y1="3" x2="12" y2="15"/>
+                        <!-- DMD Colorization Converter Card -->
+                        <div class="settings-section" data-plugin-card="pac2vni">
+                            <div class="settings-section-title">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
                                 </svg>
-                                Open NVRAM Manager
-                            </button>
+                                DMD Colorization Converter
+                            </div>
+                            <div class="card">
+                                <div class="card-body">
+                                    <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                        Convert DMD color files in your table folders — Pin2DMD .pac and Serum .cRZ — into the formats VPX 10.9 loads, or drop in a new file and pick its table.
+                                    </p>
+                                    <button class="btn btn-primary" onclick="ToolsPage.openPacConverter()">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <polyline points="23 4 23 10 17 10"></polyline>
+                                            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                                        </svg>
+                                        Open DMD Colorization Converter
+                                    </button>
+                                </div>
+                            </div>
                         </div>
-                    </div>
-                </div>
 
-                <!-- DMD Colorization Converter Card -->
-                <div class="settings-section" data-plugin-card="pac2vni">
-                    <div class="settings-section-title">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
-                        </svg>
-                        DMD Colorization Converter
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Convert DMD color files in your table folders — Pin2DMD .pac and Serum .cRZ — into the formats VPX 10.9 loads, or drop in a new file and pick its table.
-                            </p>
-                            <button class="btn btn-primary" onclick="ToolsPage.openPacConverter()">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <polyline points="23 4 23 10 17 10"></polyline>
-                                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                        <!-- Head Tracking Card -->
+                        <div class="settings-section" data-plugin-card="headtracking">
+                            <div class="settings-section-title" style="display: flex; align-items: center;">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="12" cy="12" r="3"></circle>
+                                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"></path>
                                 </svg>
-                                Open DMD Colorization Converter
-                            </button>
+                                Head Tracking
+                                <span id="badge-card-ht" class="badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 600;"></span>
+                            </div>
+                            <div class="card">
+                                <div class="card-body">
+                                    <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
+                                        Add head-tracked 3D view to VPX using a webcam or Kinect.
+                                    </p>
+                                    <button class="btn btn-primary" onclick="ToolsPage.openHeadTrackingPanel()">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                                        </svg>
+                                        Configure Head Tracking
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
-
-                <!-- ES-DE Integration Card -->
-                <div class="settings-section" data-plugin-card="esde-integration">
-                    <div class="settings-section-title">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
-                        </svg>
-                        Install Emulation Station Integrations
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Configure ES-DE to launch VPX tables and other integrations.
-                            </p>
-                            <button class="btn btn-primary" id="btn-apply-esde">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-                                    <polyline points="22 4 12 14.01 9 11.01"></polyline>
-                                </svg>
-                                Apply Integration
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- ES-DE App Card -->
-                <div class="settings-section" data-plugin-card="esde-app">
-                    <div class="settings-section-title" style="display: flex; align-items: center;">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <line x1="6" y1="12" x2="10" y2="12"></line>
-                            <line x1="8" y1="10" x2="8" y2="14"></line>
-                            <line x1="15" y1="13" x2="15.01" y2="13"></line>
-                            <line x1="18" y1="11" x2="18.01" y2="11"></line>
-                            <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"></path>
-                        </svg>
-                        ES-DE App
-                        <span id="badge-card-esde-app" class="badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 600;"></span>
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Install and update the ES-DE app with automatic update checks.
-                            </p>
-                            <button class="btn btn-primary" onclick="ToolsPage.openEsdeAppPanel()">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-                                </svg>
-                                Manage ES-DE App
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Backglass Companion Card -->
-                <div class="settings-section" data-plugin-card="backglass-companion">
-                    <div class="settings-section-title">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
-                        </svg>
-                        ES-DE Backglass Companion (Beta)
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                A custom SDL2 companion script to show the backglass on a secondary monitor while browsing Emulation Station.
-                            </p>
-                            <button class="btn btn-primary" onclick="ToolsPage.openBackglassPanel()">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-                                </svg>
-                                Configure Backglass
-                            </button>
-                        </div>
-                    </div>
-                </div>
-                <!-- Spike (VPMU) Card (VPMU plugin + Stern game database) -->
-                <div class="settings-section" data-plugin-card="stern-spike-2">
-                    <div class="settings-section-title" style="display: flex; align-items: center;">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-                        </svg>
-                        Spike (VPMU)
-                        <span style="margin-left: auto; display: flex; gap: 0.4rem;">
-                            <span id="badge-card-spike" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
-                            <span id="badge-card-sets-db" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
-                        </span>
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Manage the VPMU plugin and game database needed for Stern Spike tables.
-                            </p>
-                            <button class="btn btn-primary" onclick="ToolsPage.openSpikePanel()">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-                                </svg>
-                                Configure Spike
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Head Tracking Card -->
-                <div class="settings-section" data-plugin-card="headtracking">
-                    <div class="settings-section-title" style="display: flex; align-items: center;">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <circle cx="12" cy="12" r="3"></circle>
-                            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"></path>
-                        </svg>
-                        Head Tracking
-                        <span id="badge-card-ht" class="badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 600;"></span>
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Add head-tracked 3D view to VPX using a webcam or Kinect.
-                            </p>
-                            <button class="btn btn-primary" onclick="ToolsPage.openHeadTrackingPanel()">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-                                </svg>
-                                Configure Head Tracking
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- VPX Standalone Card -->
-                <div class="settings-section" data-plugin-card="vpx-standalone">
-                    <div class="settings-section-title" style="display: flex; align-items: center;">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <circle cx="12" cy="12" r="10"></circle>
-                            <circle cx="12" cy="12" r="3"></circle>
-                        </svg>
-                        VPX Standalone
-                        <span style="margin-left: auto; display: flex; gap: 0.4rem;">
-                            <span id="badge-card-vpxsa-release" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
-                            <span id="badge-card-vpxsa-nightly" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
-                        </span>
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                Install and update Visual Pinball X using official releases or nightly builds.
-                            </p>
-                            <button class="btn btn-primary" onclick="ToolsPage.openVpxStandalonePanel()">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-                                </svg>
-                                Configure VPX Standalone
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
             </div>
 
             <!-- NVRAM Manager Detail Panel -->
@@ -872,7 +890,10 @@ const ToolsPage = {
                 if (p.state === 'error') {
                     const errorCard = this._pluginErrorCard(p);
                     if (card) card.replaceWith(errorCard);
-                    else if (grid) grid.appendChild(errorCard);
+                    else {
+                        const targetGrid = document.getElementById('tools-group-addons-grid') || grid;
+                        if (targetGrid) targetGrid.appendChild(errorCard);
+                    }
                     continue;
                 }
                 if (!p.platform_visible || !p.installed) {
@@ -891,6 +912,7 @@ const ToolsPage = {
             }
             this._renderAvailablePlugins(data.plugins);
         }
+        this._syncToolGroupVisibility();
         if (grid) grid.style.visibility = '';
         // Status loaders run only for installed, visible plugins
         // (or for all of them when the plugin list failed to load).
@@ -1596,6 +1618,7 @@ const ToolsPage = {
             if (data.state === 'not_applicable' || data.platform_supported === false) {
                 const card = document.getElementById('pinone-sdl-card');
                 if (card) card.remove();
+                this._syncToolGroupVisibility();
                 return;
             }
             this._ensurePinoneCard();
@@ -1643,9 +1666,17 @@ const ToolsPage = {
         `;
     },
 
+    _syncToolGroupVisibility() {
+        document.querySelectorAll('[data-tool-group]').forEach(group => {
+            const inner = group.querySelector('.tools-group-grid');
+            const hasCards = inner && inner.querySelectorAll('.settings-section, [data-plugin-card]').length > 0;
+            group.style.display = hasCards ? '' : 'none';
+        });
+    },
+
     _ensurePinoneCard() {
         if (document.getElementById('pinone-sdl-card')) return;
-        const grid = document.getElementById('tools-grid');
+        const grid = document.getElementById('tools-group-addons-grid') || document.getElementById('tools-grid');
         if (!grid) return;
         const wrap = document.createElement('div');
         wrap.innerHTML = this._pinoneCardHtml();
@@ -1653,6 +1684,7 @@ const ToolsPage = {
         card.id = 'pinone-sdl-card';
         card.setAttribute('data-plugin-card', 'pinone-sdl');
         grid.appendChild(card);
+        this._syncToolGroupVisibility();
     },
 
     async applyPinoneSdlPatch() {

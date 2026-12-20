@@ -1578,6 +1578,27 @@ select.input-field option {
     gap: var(--space-md);
 }
 
+.tools-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xl);
+}
+
+.tools-group-header {
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-secondary);
+    padding-bottom: var(--space-sm);
+    margin-bottom: var(--space-md);
+    border-bottom: 1px solid var(--glass-border);
+}
+
+.tools-group-grid .settings-section {
+    margin-bottom: 0;
+}
+
 .dir-status {
     display: flex;
     align-items: center;
@@ -1891,6 +1912,15 @@ select.input-field option {
         display: flex !important;
         flex-direction: column !important;
         gap: var(--space-md) !important;
+    }
+
+    .tools-groups {
+        gap: var(--space-lg);
+    }
+
+    .tools-group-header {
+        font-size: 0.74rem;
+        margin-bottom: var(--space-sm);
     }
 
     /* Path picker containers */
