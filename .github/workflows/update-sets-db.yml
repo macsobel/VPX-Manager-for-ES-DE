@@ -63,8 +63,8 @@ name: Update Spike Sets Database
 
 on:
   schedule:
-    # Monday 06:00 UTC
-    - cron: "0 6 * * 1"
+    # Daily at 06:00 UTC (no-op if upstream sets have not changed)
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
 permissions:

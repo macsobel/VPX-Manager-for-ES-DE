@@ -166,7 +166,7 @@ async def _run_spike_pipeline_if_game_code(
         has_game_code = any(
             Path(p).is_file()
             and spike_service.inspect_spike_file(p)["kind"]
-            in ("set_zip", "sd_image", "spk")
+            in ("set_zip", "sd_image", "spk", "vpmu_package")
             for p in list(candidate_paths) + staged_paths
         )
         if not has_game_code:
@@ -1317,7 +1317,7 @@ async def _upload_file_to_table_impl(
 
             is_image = (
                 spike_service.inspect_spike_file(staged)["kind"]
-                in ("sd_image", "spk")
+                in ("sd_image", "spk", "vpmu_package")
             )
         except Exception:
             is_image = False

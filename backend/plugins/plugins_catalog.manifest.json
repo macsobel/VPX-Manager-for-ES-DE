@@ -1,7 +1,7 @@
 {
-  "catalog_version": "2026-12-17",
+  "catalog_version": "2026-12-20",
   "data_file": "plugins_catalog.json",
   "format_version": 1,
-  "size": 4492,
-  "sha256": "d09c0bc576f5d16ddba87f8b68c530611932757eb0b4c1074718e76f22797721"
+  "size": 4460,
+  "sha256": "1f4ed5404f10212cb633fe3fd6dd7c6f5f62ef5068ff84c4273b14c804ae6c4b"
 }

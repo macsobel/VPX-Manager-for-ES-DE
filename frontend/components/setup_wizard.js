@@ -1238,8 +1238,8 @@ class SetupWizard {
                 <div style="background: rgba(255,255,255,0.03); padding: 1.5rem; border-radius: var(--radius-lg); border: 1px solid var(--glass-border);">
                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem;">
                         <div>
-                            <div style="font-weight: 700; color: var(--text-primary); margin-bottom: 2px;">Stern Spike tables (optional)</div>
-                            <div style="font-size: 0.8rem; color: var(--text-tertiary); line-height: 1.5;">VPX currently supports Spike 1 and Spike 2 tables. Spike 3 is not supported.</div>
+                            <div style="font-weight: 700; color: var(--text-primary); margin-bottom: 2px;">VPMU — Spike, Chicago Gaming &amp; Pedretti (optional)</div>
+                            <div style="font-size: 0.8rem; color: var(--text-tertiary); line-height: 1.5;">Supports Stern Spike 1 &amp; Spike 2, Chicago Gaming, and Pedretti Gaming tables. Spike 3 is not supported yet.</div>
                         </div>
                         <label class="switch" style="flex-shrink: 0;">
                             <input type="checkbox" id="wiz-spike-enabled">
@@ -1248,7 +1248,7 @@ class SetupWizard {
                     </div>
                     <div id="wiz-spike-body" style="display: none; margin-top: 1.25rem;">
                         <p style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin: 0 0 1rem;">
-                            Spike tables run through VPMU, a plugin for VPX. Turning this on installs VPMU so VPX is ready for Spike tables. You build game sets later in the Spike tool on the Tools page.
+                            VPMU is a VPX plugin for Stern Spike 2, Chicago Gaming, and Pedretti Gaming tables (Spike 1 uses VPX's built-in PinMAME). Turning this on installs VPMU so VPX is ready for those tables. You can manage updates and game sets anytime in the VPMU tool on the Tools page.
                         </p>
                         <div id="wiz-vpmu-status" style="color: var(--text-secondary); font-size: 0.95rem; line-height: 1.5; margin-bottom: 1rem;">Checking…</div>
                         ${this._progressHtml('vpmu')}

@@ -246,13 +246,13 @@ const ToolsPage = {
                 <div class="tools-group" data-tool-group="addons">
                     <div class="tools-group-header">Add-ons &amp; Hardware</div>
                     <div class="settings-grid tools-group-grid" id="tools-group-addons-grid">
-                        <!-- Spike (VPMU) Card (VPMU plugin + Stern game database) -->
+                        <!-- VPMU Card (VPMU plugin + game database) -->
                         <div class="settings-section" data-plugin-card="stern-spike-2">
                             <div class="settings-section-title" style="display: flex; align-items: center;">
                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                                 </svg>
-                                Spike (VPMU)
+                                VPMU
                                 <span style="margin-left: auto; display: flex; gap: 0.4rem;">
                                     <span id="badge-card-spike" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
                                     <span id="badge-card-sets-db" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
@@ -261,13 +261,13 @@ const ToolsPage = {
                             <div class="card">
                                 <div class="card-body">
                                     <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                        Manage the VPMU plugin and game database needed for Stern Spike tables.
+                                        Manage the VPMU plugin and game database for Stern Spike 1 &amp; Spike 2, Chicago Gaming, and Pedretti Gaming tables. (Spike 3 is not supported yet.)
                                     </p>
                                     <button class="btn btn-primary" onclick="ToolsPage.openSpikePanel()">
                                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                             <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
                                         </svg>
-                                        Configure Spike
+                                        Configure VPMU
                                     </button>
                                 </div>
                             </div>
@@ -396,7 +396,7 @@ const ToolsPage = {
                 </div>
             </div>
 
-            <!-- Spike (VPMU) Detail Panel -->
+            <!-- VPMU Detail Panel -->
             <div class="detail-panel" id="spike-panel" data-plugin-panel="stern-spike-2">
                 <div class="detail-panel-header">
                     <div style="display: flex; align-items: center; gap: 0.75rem;">
@@ -405,7 +405,7 @@ const ToolsPage = {
                                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                             </svg>
                          </div>
-                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">Spike (VPMU)</h3>
+                         <h3 class="card-title" style="margin: 0; font-size: 1.1rem;">VPMU</h3>
                     </div>
                     <button class="btn-icon" onclick="ToolsPage.closeSpikePanel()">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -414,7 +414,7 @@ const ToolsPage = {
                 <div class="detail-panel-body" id="vpmu-card-body">
                     <div style="padding: 0.5rem;">
                         <p style="color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.5; font-size: 0.9rem;">
-                            Everything VPX needs to run Stern Spike 1 and Spike 2 tables.
+                            Everything VPX needs for VPMU tables (Stern Spike 2, Chicago Gaming, and Pedretti Gaming) plus PinMAME Spike 1 support. Spike 1 and Spike 2 are supported; Spike 3 is not supported yet.
                         </p>
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
@@ -422,7 +422,7 @@ const ToolsPage = {
                                 <span id="pill-vpmu" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
                             </div>
                             <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
-                                Needed for Stern Spike 2 tables.
+                                Runs Stern Spike 2, Chicago Gaming (CGC), and Pedretti Gaming tables in VPX, and provides the ROM builder CLI.
                             </p>
                             <div id="vpmu-update-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
                                 Checking…
@@ -478,7 +478,7 @@ const ToolsPage = {
                                 <span id="pill-sets-db" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
                             </div>
                             <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
-                                Helps VPX Manager recognize Stern game code. Updates automatically in the background.
+                                Helps VPX Manager recognize VPMU and Spike game code. Syncs daily in the background and whenever VPMU updates.
                             </p>
                             <div id="sets-db-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
                                 Checking…
@@ -1269,6 +1269,7 @@ const ToolsPage = {
                 if (!res.ok || data.success === false) throw new Error(data.error || data.detail || 'Install failed');
                 Toast.success('VPMU package installed');
                 this.loadVpmuStatus();
+                this.checkSetsDbNow();
             } catch (e) {
                 Toast.error('VPMU install failed: ' + e.message);
             }
@@ -1477,6 +1478,7 @@ const ToolsPage = {
                         outcome.style.color = 'var(--accent-emerald)';
                         outcome.textContent = task.message || 'VPMU updated.';
                         Toast.success(task.message || 'VPMU updated');
+                        this.checkSetsDbNow();
                     } else if (task.status === 'deferred') {
                         outcome.style.color = 'var(--text-secondary)';
                         outcome.textContent = task.message || 'Close Visual Pinball X, then try again.';

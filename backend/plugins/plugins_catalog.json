@@ -1,5 +1,5 @@
 {
-  "catalog_version": "2026-12-17",
+  "catalog_version": "2026-12-20",
   "plugins": [
     {
       "id": "vbs-manager",
@@ -78,8 +78,8 @@
     },
     {
       "id": "stern-spike-2",
-      "name": "Spike (VPMU)",
-      "description": "Everything this app needs to run Stern Spike tables: the VPMU plugin for Spike 2, PinMAME support for Spike 1, and the database of Stern game code it can recognize. VPX currently supports Spike 1 and Spike 2 tables; Spike 3 is not supported.",
+      "name": "VPMU",
+      "description": "Everything this app needs for VPMU tables (Stern Spike 2, Chicago Gaming, and Pedretti Gaming), PinMAME support for Spike 1, and the game code database. Spike 1 and Spike 2 are supported; Spike 3 is not supported yet.",
       "version": "1.0.0",
       "min_manager_version": "80",
       "platforms": null,

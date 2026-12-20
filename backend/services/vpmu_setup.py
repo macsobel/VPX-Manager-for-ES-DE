@@ -1293,6 +1293,41 @@ def _install_package(package_path, **overrides):
             if src.is_file() and not src.is_symlink():
                 shutil.copy2(src, kept_scripts / name)
 
+        # Also stage the VPMU app/CLI binary from the package (if present) so
+        # VPX Manager can delegate headless ROM building (`VPMU --build`) for
+        # all VPMU platforms (Spike 1/2, Chicago Gaming, Pedretti). Stored
+        # inside `_kept_dir(support)` so remove_install() cleans it up cleanly
+        # without touching any standalone VPMU.app the user installed.
+        norm_os = _norm_os(env["os_name"])
+        if norm_os == "Darwin":
+            src_app = root / "VPMU.app"
+            if src_app.is_dir() and not src_app.is_symlink():
+                dest_app = kept / "VPMU.app"
+                shutil.copytree(src_app, dest_app, symlinks=False)
+                cli_bin = dest_app / "Contents" / "MacOS" / "VPMU"
+                if cli_bin.is_file():
+                    try:
+                        cli_bin.chmod(cli_bin.stat().st_mode | 0o111)
+                    except OSError:
+                        pass
+                try:
+                    subprocess.run(
+                        ["xattr", "-dr", "com.apple.quarantine", str(dest_app)],
+                        capture_output=True,
+                        check=False,
+                    )
+                except (FileNotFoundError, OSError):
+                    pass
+        elif norm_os == "Linux":
+            src_cli = root / "vpmu"
+            if src_cli.is_file() and not src_cli.is_symlink():
+                dest_cli = kept / "vpmu"
+                shutil.copy2(src_cli, dest_cli)
+                try:
+                    dest_cli.chmod(dest_cli.stat().st_mode | 0o111)
+                except OSError:
+                    pass
+
         # Ini: defer while VPX is running, otherwise edit now (with backup).
         ini_path = _find_ini(user_dir, app)
         state = {
@@ -1752,3 +1787,122 @@ def audit_library(tables, **overrides):
             "with_gaps": len(rows) - healthy,
         },
     }
+
+
+# ── Headless VPMU CLI (`VPMU --build`) ──────────────────────────────
+
+
+def find_vpmu_cli(**overrides):
+    """Locate the VPMU executable for headless ROM building (`VPMU --build`).
+
+    Checks VPX Manager's managed `_kept_dir(support)` copy first (installed
+    alongside the plugin by `_install_package` and cleaned up on remove),
+    then standard user/system install locations as a fallback.
+    Returns a Path or None.
+    """
+    env = _resolve(overrides)
+    support = env["support_dir"]
+    norm_os = _norm_os(env["os_name"])
+    kept = _kept_dir(support)
+
+    candidates = []
+    if norm_os == "Darwin":
+        candidates.extend([
+            kept / "VPMU.app" / "Contents" / "MacOS" / "VPMU",
+            Path.home() / "Applications" / "VPMU.app" / "Contents" / "MacOS" / "VPMU",
+            Path("/Applications/VPMU.app/Contents/MacOS/VPMU"),
+        ])
+    elif norm_os == "Linux":
+        candidates.append(kept / "vpmu")
+        which_vpmu = shutil.which("vpmu")
+        if which_vpmu:
+            candidates.append(Path(which_vpmu))
+
+    for cand in candidates:
+        try:
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def build_rom_set_with_vpmu_cli(source_path, out_dir, timeout=300, **overrides):
+    """Build a VPMU/PinMAME ROM set using the installed `VPMU --build` CLI.
+
+    Supports all platforms handled by VPMU (Stern Spike 1 & 2, Chicago
+    Gaming Company, and Pedretti Gaming). Returns a dict with keys:
+      success, built_zips, cli_path, returncode, stdout, stderr, error.
+    """
+    result = {
+        "success": False,
+        "built_zips": [],
+        "cli_path": None,
+        "returncode": None,
+        "stdout": "",
+        "stderr": "",
+        "error": "",
+    }
+    cli = find_vpmu_cli(**overrides)
+    if cli is None:
+        result["error"] = "VPMU CLI binary not found."
+        return result
+
+    result["cli_path"] = str(cli)
+    source_path = Path(source_path)
+    out_dir = Path(out_dir)
+    if not source_path.exists():
+        result["error"] = f"Source file not found: {source_path}"
+        return result
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    before = {}
+    for p in out_dir.glob("*.zip"):
+        try:
+            st = p.stat()
+            before[p.name] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            pass
+
+    try:
+        proc = subprocess.run(
+            [str(cli), "--build", str(source_path), "--out", str(out_dir)],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        result["returncode"] = proc.returncode
+        result["stdout"] = proc.stdout or ""
+        result["stderr"] = proc.stderr or ""
+    except subprocess.TimeoutExpired:
+        result["error"] = f"VPMU --build timed out after {timeout}s."
+        return result
+    except OSError as e:
+        result["error"] = f"Could not run VPMU --build: {e}"
+        return result
+
+    built = []
+    for p in sorted(out_dir.glob("*.zip")):
+        try:
+            st = p.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+            if p.name not in before or before[p.name] != sig:
+                built.append(p)
+        except OSError:
+            continue
+
+    result["built_zips"] = [str(p) for p in built]
+    if proc.returncode == 0 and built:
+        result["success"] = True
+    elif proc.returncode == 0:
+        result["error"] = (
+            (result["stderr"] or result["stdout"]).strip()
+            or "VPMU --build finished without creating a ROM set."
+        )
+    else:
+        result["error"] = (
+            (result["stderr"] or result["stdout"]).strip()
+            or f"VPMU --build failed with exit code {proc.returncode}."
+        )
+    return result

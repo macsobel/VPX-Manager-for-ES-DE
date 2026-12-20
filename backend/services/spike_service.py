@@ -60,6 +60,22 @@ _CGAME_RE = re.compile(r'^\s*(?:Const\s+)?cGameName\s*=\s*"([^"]*)"', re.I | re.
 _LOAD_ALT_RE = re.compile(r"\bLoadVPMALT\b", re.I)
 _VPMU_CONTROLLER_RE = re.compile(r"""CreateObject\s*\(\s*["']VPMU\.Controller["']\s*\)""", re.I)
 _SYSTEM_VBS_RE = re.compile(r"""["'](?:spike2|cgc)\.vbs["']""", re.I)
+_CGC_VBS_RE = re.compile(r"""["']cgc\.vbs["']""", re.I)
+
+# Known Chicago Gaming Company (CGC) and Pedretti Gaming sets run by VPMU.
+_CGC_SET_NAMES = frozenset({
+    "afmr_100",
+    "ccr_115",
+    "ccr_117",
+    "mmr_300",
+    "mbr_103",
+    "pulpf_102",
+})
+_PEDRETTI_SET_NAMES = frozenset({
+    "fh2_11",
+    "totanr_0992",
+    "whirltc_070",
+})
 _SPIKE2_VBS_RE = re.compile(r"""["']spike2\.vbs["']""", re.I)
 _SPIKE1_VBS_RE = re.compile(r"""["']spike1\.vbs["']""", re.I)
 # A VBScript comment runs from ' to end of line. Stripping is naive
@@ -391,11 +407,25 @@ def inspect_spike_file(path):
         return info
 
     if path.suffix.lower() == ".7z":
+        from backend.services import vpmu_setup
+        if vpmu_setup.find_vpmu_cli() is not None:
+            info["kind"] = "vpmu_package"
+            info["detail"] = "a .7z game-code archive (processed via VPMU --build)"
+            return info
         info["detail"] = (
-            "This is a .7z archive. Stern's raw SD-card dumps are "
-            "sometimes distributed as .7z, but this app can't open "
-            ".7z files — extract it and use the .raw or .iso image "
-            "inside.")
+            "This is a .7z archive. Install VPMU (Tools -> VPMU) to build "
+            "from .7z archives directly, or extract it and use the image inside.")
+        return info
+
+    if path.suffix.lower() == ".code":
+        info["kind"] = "vpmu_package"
+        info["system"] = "pedretti"
+        info["detail"] = "a Pedretti Gaming .code package (processed via VPMU --build)"
+        return info
+
+    if path.suffix.lower() == ".img":
+        info["kind"] = "vpmu_package"
+        info["detail"] = "a raw disk image (processed via VPMU --build)"
         return info
 
     if path.suffix.lower() == ".spk":
@@ -668,12 +698,16 @@ def _strip_vbs_comments(text):
 
 
 def _system_for_set(set_name):
-    """``spike1`` / ``spike2`` / None for a set name, from the index."""
+    """``spike1`` / ``spike2`` / ``cgc`` / ``pedretti`` / None for a set name."""
     if not set_name:
         return None
     name = str(set_name).lower()
     if name in set_builder.spike1_set_names():
         return "spike1"
+    if name in _CGC_SET_NAMES:
+        return "cgc"
+    if name in _PEDRETTI_SET_NAMES:
+        return "pedretti"
     for row in _sets_db_index():
         if row.get("set") == name:
             return row.get("system")
@@ -713,9 +747,11 @@ def check_wiring(script_text):
             or _VPMU_CONTROLLER_RE.search(code):
         result["wiring"] = "wired"
         result["system"] = _system_for_set(cg) or (
-            "spike2" if (_SPIKE2_VBS_RE.search(code)
-                         or _LOAD_ALT_RE.search(code)
-                         or _VPMU_CONTROLLER_RE.search(code)) else None)
+            "cgc" if _CGC_VBS_RE.search(code)
+            else ("spike2" if (_SPIKE2_VBS_RE.search(code)
+                               or _LOAD_ALT_RE.search(code)
+                               or _VPMU_CONTROLLER_RE.search(code)) else None)
+        )
         return result
     matched = _match_map(script_text)
     if matched is not None:
@@ -749,18 +785,21 @@ def expected_for_script(script_text):
     """
     if not script_text:
         return None
-    required = _required_set_from_check(check_wiring(script_text))
+    check = check_wiring(script_text)
+    required = _required_set_from_check(check)
     if not required:
         return None
+    system = check.get("system") or _system_for_set(required)
     expected = set_builder.expected_image(required)
     if expected is None:
         return {
             "set": required,
+            "system": system,
             "folder": None,
             "version": None,
             "image_display": None,
         }
-    return {"set": required, **expected}
+    return {"set": required, "system": system, **expected}
 
 
 # ── Game-code classification ────────────────────────────────────────
@@ -1130,6 +1169,19 @@ def classify_game_code_file(path, required_set):
 
     index = _sets_db_index()
     known_sets = {row["set"] for row in index}
+
+    if kind == "vpmu_package":
+        if required_set:
+            return {
+                "state": "match",
+                "set": required_set,
+                "detail": info.get("detail") or f"{path.name} will be built via VPMU.",
+            }
+        return {
+            "state": "unrecognized",
+            "set": None,
+            "detail": f"{path.name} is a VPMU game package, but this table does not declare a VPMU set.",
+        }
 
     if kind == "spk":
         return _classify_spk(path, info, index, required_set)
@@ -2097,7 +2149,18 @@ def _ensure_set_placed(table_folder, status, classified):
             return steps, placed["error"] or "Could not place the set."
 
     for c in matches:
-        if c["kind"] in ("sd_image", "spk"):
+        if c["kind"] in ("sd_image", "spk", "vpmu_package"):
+            if c["kind"] == "vpmu_package" or _system_for_set(required) in ("cgc", "pedretti"):
+                from backend.services import vpmu_setup
+                cli_res = vpmu_setup.build_rom_set_with_vpmu_cli(c["path"], roms_dir)
+                if cli_res["success"]:
+                    steps.append(
+                        f"Built {required}.zip from {c['file']} using VPMU."
+                    )
+                    return steps, None
+                return steps, cli_res["error"] or (
+                    f"Could not build the {required} set from {c['file']} using VPMU."
+                )
             built = set_builder.build_set(
                 c["path"], out_dir=roms_dir, expected_set=required
             )
@@ -2106,6 +2169,15 @@ def _ensure_set_placed(table_folder, status, classified):
                     f"Built {required}.zip from {c['file']}."
                 )
                 return steps, None
+            # Fall back to the VPMU CLI if installed and set_builder could not handle it.
+            from backend.services import vpmu_setup
+            if vpmu_setup.find_vpmu_cli() is not None:
+                cli_res = vpmu_setup.build_rom_set_with_vpmu_cli(c["path"], roms_dir)
+                if cli_res["success"]:
+                    steps.append(
+                        f"Built {required}.zip from {c['file']} using VPMU."
+                    )
+                    return steps, None
             return steps, built["error"] or (
                 f"Could not build the {required} set from {c['file']}."
             )
