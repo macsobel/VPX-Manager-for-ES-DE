@@ -9,7 +9,11 @@ stamp, empty data lists).
 """
 
 import hashlib
+import http.client
+import io
 import json
+import urllib.request
+import urllib.response
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -360,3 +364,110 @@ def test_tools_check_endpoint_invokes_check_with_force(monkeypatch):
     assert result["outcome"] == "current"
     assert result["db_version"] == "2026-12-14"
     assert result["source"] == "bundled"
+
+
+# ── Fetch: redirect validation ──────────────────────────────────────
+
+
+class _StubTransport(urllib.request.BaseHandler):
+    """A fake transport for the sets-db fetch tests.
+
+    Answers from a script of ``{url: (code, location, body)}`` and
+    records every URL actually requested, so a test can prove a
+    refused redirect was never followed.  Its low handler_order
+    puts it ahead of the real HTTP handlers; the production opener
+    (with the validating redirect handler) is otherwise untouched.
+    """
+
+    handler_order = 100
+
+    def __init__(self, script):
+        self.script = script
+        self.requested = []
+
+    def http_open(self, req):
+        return self._answer(req)
+
+    def https_open(self, req):
+        return self._answer(req)
+
+    def _answer(self, req):
+        self.requested.append(req.full_url)
+        code, location, body = self.script[req.full_url]
+        headers = http.client.HTTPMessage()
+        if location is not None:
+            headers["Location"] = location
+        resp = urllib.response.addinfourl(
+            io.BytesIO(body), headers, req.full_url, code=code
+        )
+        resp.msg = "stub"
+        return resp
+
+
+def _fetch_with_transport(monkeypatch, stub):
+    real_default_opener = db_update._default_opener
+
+    def opener():
+        built = real_default_opener()
+        built.add_handler(stub)
+        return built
+
+    monkeypatch.setattr(db_update, "_default_opener", opener)
+
+
+def test_fetch_follows_redirect_on_publishing_host(monkeypatch):
+    stub = _StubTransport(
+        {
+            db_update.DB_MANIFEST_URL: (302, db_update.DB_DATA_URL, b""),
+            db_update.DB_DATA_URL: (200, None, b"payload"),
+        }
+    )
+    _fetch_with_transport(monkeypatch, stub)
+    assert db_update._fetch(db_update.DB_MANIFEST_URL, 1024) == b"payload"
+    assert stub.requested == [
+        db_update.DB_MANIFEST_URL,
+        db_update.DB_DATA_URL,
+    ]
+
+
+def test_fetch_refuses_redirect_to_foreign_host(monkeypatch):
+    stub = _StubTransport(
+        {
+            db_update.DB_MANIFEST_URL: (
+                302,
+                "https://example.com/sets_db.json",
+                b"",
+            ),
+        }
+    )
+    _fetch_with_transport(monkeypatch, stub)
+    with pytest.raises(ValueError):
+        db_update._fetch(db_update.DB_MANIFEST_URL, 1024)
+    # The foreign URL was never requested.
+    assert stub.requested == [db_update.DB_MANIFEST_URL]
+
+
+def test_fetch_direct_response_needs_no_redirect(monkeypatch):
+    stub = _StubTransport({db_update.DB_MANIFEST_URL: (200, None, b"direct")})
+    _fetch_with_transport(monkeypatch, stub)
+    assert db_update._fetch(db_update.DB_MANIFEST_URL, 1024) == b"direct"
+    assert stub.requested == [db_update.DB_MANIFEST_URL]
+
+
+def test_redirect_handler_validates_targets():
+    handler = db_update._ValidatingRedirectHandler()
+    req = urllib.request.Request(db_update.DB_MANIFEST_URL)
+    followed = handler.redirect_request(
+        req, None, 302, "Found", {}, db_update.DB_DATA_URL
+    )
+    assert followed is not None
+    assert followed.full_url == db_update.DB_DATA_URL
+    with pytest.raises(ValueError):
+        handler.redirect_request(
+            req,
+            None,
+            302,
+            "Found",
+            {},
+            "http://raw.githubusercontent.com/downgrade",
+        )
