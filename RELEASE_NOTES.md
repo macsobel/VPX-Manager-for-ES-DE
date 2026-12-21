@@ -1,3 +1,7 @@
+## What's New in v92
+
+- **Sets database download hardened**: When the manager fetches the Spike sets database, it now validates every redirect before following it, the same protection the plugin catalog download got in v91. A download steered to an unexpected address is refused instead of followed.
+
 ## What's New in v91
 
 - **No more automatic script sidecars**: Adding a table, or replacing a table file, no longer creates a .vbs sidecar next to the table. VPX reads the script from inside the table file, and the VBS Manager tool is still there whenever you want a sidecar on purpose.
