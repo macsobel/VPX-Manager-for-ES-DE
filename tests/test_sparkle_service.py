@@ -73,3 +73,18 @@ def test_init_updater_swallows_loader_exception(monkeypatch, tmp_path):
     monkeypatch.setattr(sparkle_service, "_load_controller", _boom)
 
     assert sparkle_service.init_updater() is None
+
+
+def test_build_spec_sets_macos_12_minimum_system_version():
+    import re
+
+    spec_path = (
+        Path(__file__).resolve().parent.parent
+        / "scripts"
+        / "build"
+        / "VPX_Manager.spec"
+    )
+    spec_text = spec_path.read_text(encoding="utf-8")
+    match = re.search(r"'LSMinimumSystemVersion':\s*'([^']+)'", spec_text)
+    assert match is not None
+    assert match.group(1) == "12.0"

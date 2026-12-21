@@ -1,3 +1,13 @@
+## What's New in v91
+
+- **No more automatic script sidecars**: Adding a table, or replacing a table file, no longer creates a .vbs sidecar next to the table. VPX reads the script from inside the table file, and the VBS Manager tool is still there whenever you want a sidecar on purpose.
+- **Your edited scripts are safe**: If a table's sidecar differs from the script inside the table (an override, or a script you edited yourself), the manager never replaces or deletes it, including during a table update.
+- **PuP Pack tables update cleanly**: When you replace the table file on a PuP Pack table, the script is regenerated from the new table and PuP support is switched back on in it, so a table update no longer leaves the old version's script running the new table.
+- **Linux update check fixed**: The built-in update check now counts only real version releases, so helper releases published alongside the app can no longer trigger a false "update available" prompt.
+- **macOS 12 is now the minimum**: The app requires macOS 12 (Monterey) or newer, the same floor the automatic updater has always needed.
+- **Script patcher updated for current VPMU support**: The Spike script patcher now writes the current VPMU controller start, so newly patched tables skip the per-launch notice suggesting a script update. Tables patched the old way upgrade cleanly when patched again, and tables already using the new start are recognized as done.
+- **Small hardening**: The PinOne tool's routes now only exist on macOS hosts, where the tool works, and plugin catalog downloads validate redirects before following them.
+
 ## What's New in v90
 
 - **Fixed Backglass Companion & Settings display matching on macOS**: Backglass Companion now reads real macOS monitor names via AppKit `NSScreen.localizedName()` (instead of SDL2 2.28's numeric `'0'`/`'1'`/`'2'` fallback names) and Settings matches saved Cabinet Display Profile roles by monitor name first rather than index placeholders—preventing Backglass/DMD swaps and false standby.

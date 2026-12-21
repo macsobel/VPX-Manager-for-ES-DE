@@ -95,6 +95,9 @@ def patch(text, set_name=None, modsol=False):
     load = rx(r'\b(LoadVPM(?:ALT)?)\s*\(?\s*"([^"]*)"\s*,\s*"([^"]+\.vbs)"')
     load_line = s.find(load)
     if load_line is None:
+        if s.has(r'CreateObject\s*\(\s*"VPMU\.Controller"\s*\)') and s.has(r"\bController\.GameName\b"):
+            raise Refused("this table already runs VPMU 1.2.16's way: it makes VPMU's controller "
+                          "itself and loads no PinMAME system script for the patch to replace.")
         raise Refused("this table loads no PinMAME system script (it is an EM or original table, or "
                       "builds its controller some other way). There is no emulated game in it for "
                       "VPMU to run, and a script patch cannot add one.")
@@ -129,15 +132,31 @@ def patch(text, set_name=None, modsol=False):
         at = s.replace(rx(r'(\bcGameName\s*=\s*)"([^"]*)"'), lambda c: '%s"%s"' % (c[1], chosen))
         changes.append('cGameName "%s" -> "%s" (%s)' % (original, chosen, lines_of(at)))
 
-    # LoadVPM -> LoadVPMALT
+    # VPMU 1.2.16's way, as in convert.py: the plugin supplies the system
+    # script itself once the game is named, so the load line is replaced by
+    # making VPMU's controller. A script that already makes a controller
+    # (either kind) keeps its own creation and the load is simply dropped,
+    # so no script ends up making the controller twice.
     switched = loader.lower() == "loadvpm"
-    if switched:
-        code, comment = split_comment(s.lines[load_line])
-        # The version required is VPinMAME's, so it is dropped, as in the README.
-        new = load.sub(lambda c: c[0].replace(c[1], "LoadVPMALT", 1).replace('"%s"' % c[2], '""', 1),
-                       code, count=1)
-        s.lines[load_line] = new + comment
-        changes.append("LoadVPM -> LoadVPMALT (line %d)" % (load_line + 1))
+    code, comment = split_comment(s.lines[load_line])
+    gone = "%s the %s load is gone: VPMU supplies the system script itself" % (MARK, vbs)
+    if s.has(r'CreateObject\s*\(\s*"(VPinMAME|VPMU)\.Controller"\s*\)'):
+        s.lines[load_line] = gone + comment
+        changes.append("drop the %s load: VPMU supplies the system script (line %d)"
+                       % (vbs, load_line + 1))
+    else:
+        call = 'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName'
+        named = s.find(rx(r"\bcGameName\s*="))
+        if named is not None and named > load_line:
+            # the game must be named before the controller is made
+            s.lines[load_line] = gone + comment
+            s.lines.insert(named + 1, call)
+            changes.append("make VPMU's controller where the game is named, in place of the "
+                           "%s load (line %d)" % (vbs, load_line + 1))
+        else:
+            s.lines[load_line] = call + comment
+            changes.append("make VPMU's controller in place of the %s load (line %d)"
+                           % (vbs, load_line + 1))
 
     before, at_end = [], []       # statements to go in front of the load call, and at the end
 
@@ -147,32 +166,26 @@ def patch(text, set_name=None, modsol=False):
                    'ExecuteGlobal GetTextFile("controller.vbs")',
                    'If Err Then MsgBox "You need the controller.vbs in order to run this table"',
                    "On Error Goto 0"]
-        changes.append("load controller.vbs before the system script")
+        changes.append("load controller.vbs before the controller is made")
 
     if not s.has(r"\bB2ScGameName\s*="):
         before.append('Const B2ScGameName = "%s"' % original)
         changes.append('add B2ScGameName = "%s" so the backglass and DOF keep their name' % original)
 
-    # spike2.vbs makes its own controller; the other system scripts leave it to controller.vbs.
+    # The plugin makes the controller now; a script that still makes
+    # PinMAME's itself (the other system scripts left it to the table) is
+    # pointed at VPMU's instead. The LoadVPinMAME override the patch used
+    # to install served the system script the load line brought in, and
+    # goes with it.
     if system != "spike2":
         created = s.replace(rx(r'CreateObject\s*\(\s*"VPinMAME\.Controller"\s*\)'),
                             lambda c: 'CreateObject("VPMU.Controller")')
         if created:
             changes.append('CreateObject("VPinMAME.Controller") -> VPMU (%s)' % lines_of(created))
-        if not s.has(r"\bFunction\s+VPMUController\b"):
-            before += [
-                'ExecuteGlobal "Sub LoadVPinMAME(VPMver, VBSfile, VBSver)" & vbNewLine & _',
-                '    "Err.Clear : Set Controller = VPMUController()" & vbNewLine & _',
-                '    "If Err Then MsgBox ""Can\'t load VPMU: is the VPMU plugin installed and enabled?"" '
-                '& vbNewLine & Err.Description" & vbNewLine & _',
-                '    "End Sub"']
-            at_end.append('Function VPMUController() : Set VPMUController = '
-                          'CreateObject("VPMU.Controller") : End Function')
-            changes.append("make VPMU the controller (replace LoadVPinMAME)")
     elif s.has(r'CreateObject\s*\(\s*"VPinMAME\.Controller"'):
-        warnings.append("the script creates VPinMAME.Controller itself; spike2.vbs should make the controller")
+        warnings.append("the script creates VPinMAME.Controller itself; VPMU should make the controller")
 
-    # With LoadVPMALT the controller is the emulator, which has no B2S methods.
+    # The controller is the emulator, which has no B2S methods.
     b2s = s.replace(rx(r"\bController\.(B2S\w+)"), lambda c: "B2SController." + c[1])
     if b2s:
         changes.append("Controller.B2S... -> B2SController (%s)" % lines_of(b2s))
@@ -203,7 +216,8 @@ def patch(text, set_name=None, modsol=False):
             warnings.append("no Controller.Stop found in the table's _Exit sub: B2S may stay running")
 
     if before:
-        # load_line still points at the call: the edits above never add or remove lines.
+        # load_line still points at the load line: no edit above moves it
+        # (the moved controller line is inserted after it).
         s.lines[load_line:load_line] = [MARK + " VPMU setup"] + before
 
     # Cactus Canyon: bulb models would hold the remake's LED levels at 0.

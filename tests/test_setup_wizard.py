@@ -326,7 +326,8 @@ def test_hide_cursor_wizard_default_logic():
 
 
 def test_spike_section_copy_states_spike_1_and_2_only():
-    assert "Spike 1 and Spike 2" in WIZARD_JS
+    assert "Stern Spike 1 &amp; Spike 2" in WIZARD_JS
+    assert "Spike 3 is not supported yet" in WIZARD_JS
     assert "wiz-spike-enabled" in WIZARD_JS
 
 
@@ -349,8 +350,9 @@ def test_spike_section_has_no_folder_picker_or_table_check():
     assert "Install VPMU for me" in WIZARD_JS
     assert "_startToolInstall('vpmu')" in WIZARD_JS
     assert (
-        "Turning this on installs VPMU so VPX is ready for Spike tables. "
-        "You build game sets later in the Spike tool on the Tools page."
+        "Turning this on installs VPMU so VPX is ready for those tables. "
+        "You can manage updates and game sets anytime in the VPMU tool "
+        "on the Tools page."
         in WIZARD_JS
     )
 

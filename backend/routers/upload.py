@@ -1154,18 +1154,19 @@ async def _execute_import(
         meta = VPXParser.get_metadata(vpx_target)
         vbs_hash = VPXParser.get_vbs_hash(vpx_target)
 
-        # 9. Robustly extract VBS using VPinballX
-        from backend.services.vbs_manager import vbs_manager
-
-        # Only auto-extract if a manual VBS wasn't uploaded
-        if not vbs_file:
-            await vbs_manager.extract_vbs(vpx_target)
-        else:
+        # 9. No sidecar .vbs is created on add. VPX runs the script inside
+        # the .vpx unless a sidecar sits next to it, so an auto-extracted
+        # sidecar is a file that can go stale or shadow the table's own
+        # script after a later update. An uploaded .vbs was saved above as
+        # the override and is kept as is. A sidecar can still be extracted
+        # deliberately from the VBS Manager tool.
+        if vbs_file:
             logger.info(
-                f"Skipping VBS extraction, using uploaded override for {new_vpx_filename}"
+                f"Using uploaded VBS override for {new_vpx_filename}; no sidecar extraction on add"
             )
 
-        # 10. Process VPX table for ROM detection (will read from the new .vbs file)
+        # 10. Process VPX table for ROM detection (reads the uploaded
+        # override when one exists, otherwise the script inside the .vpx)
         VPXParser.process_vpx_table(vpx_target, extract_sidecar=False, vps_id=vps_id)
 
         # Persist to database
@@ -1257,6 +1258,102 @@ async def _execute_import(
     finally:
         for p in staged_images:
             _cleanup_staged(p)
+
+
+def _sidecar_is_auto_extraction(vpx_path: Path, vbs_path: Path) -> bool:
+    """True only when a sidecar .vbs is provably an auto-extraction of the
+    table's internal script: both script hashes exist and match.
+
+    VPXParser.get_vbs_hash hashes the script stored inside the .vpx and
+    vbs_manager.calculate_vbs_hash hashes a sidecar file; both normalize
+    line endings to CRLF before hashing, so the same script hashes the
+    same either way (the upload analyze flow's patch matching relies on
+    the same equivalence). Any doubt (missing hash, unreadable file)
+    returns False, so the sidecar is kept.
+    """
+    try:
+        from backend.services.vbs_manager import vbs_manager
+        from backend.services.vpx_parser import VPXParser
+
+        internal_hash = VPXParser.get_vbs_hash(vpx_path)
+        if not internal_hash:
+            return False
+        sidecar_hash = vbs_manager.calculate_vbs_hash(vbs_path)
+        if not sidecar_hash:
+            return False
+        return sidecar_hash == internal_hash
+    except Exception:
+        return False
+
+
+def _normalize_vbs_text(text: str) -> str:
+    """Normalize script line endings to CRLF, the same normalization
+    vbs_manager.calculate_vbs_hash applies before hashing, so two
+    copies of a script compare equal whatever line endings each was
+    stored with."""
+    return text.replace("\r\n", "\n").replace("\r", "").replace("\n", "\r\n")
+
+
+def _internal_script_text(vpx_path: Path) -> str:
+    """The script stored inside a .vpx, ignoring any sidecar beside it.
+
+    VPXParser.get_script prefers the sidecar when one exists, so it
+    cannot supply the internal script for the comparison in
+    _sidecar_is_pup_enable_extraction. This mirrors the OLE GameData
+    extraction in VPXParser.get_vbs_hash and uses the parser module's
+    own olefile binding, like the rest of VPXParser. Returns "" on any
+    failure.
+    """
+    try:
+        import backend.services.vpx_parser as vpx_parser_module
+        from backend.services.vpx_parser import VPXParser
+
+        olefile = vpx_parser_module.olefile
+        if not olefile.isOleFile(str(vpx_path)):
+            return ""
+        with olefile.OleFileIO(str(vpx_path)) as ole:
+            if not ole.exists("GameData"):
+                return ""
+            script_bytes = VPXParser._extract_script_from_stream(
+                ole.openstream("GameData")
+            )
+        if not script_bytes:
+            return ""
+        return script_bytes.decode("utf-8", errors="ignore")
+    except Exception:
+        return ""
+
+
+def _sidecar_is_pup_enable_extraction(vpx_path: Path, vbs_path: Path) -> bool:
+    """True only when a sidecar .vbs is provably the table's internal
+    script plus the manager's own PuP Pack enable edit, nothing more:
+    PuP is enabled in the sidecar, and reapplying that edit to the
+    internal script reproduces the sidecar exactly (line endings
+    normalized the way calculate_vbs_hash normalizes them).
+
+    Such a sidecar is regenerated from the replacement table on a .vpx
+    replace instead of being preserved: the edit is small and
+    reappliable, while the rest of the script belongs to the old table
+    version and would go stale against the new one. A sidecar carrying
+    anything beyond that edit (an override, user edits) returns False,
+    so it is preserved. Any doubt (unreadable table or sidecar) also
+    returns False.
+    """
+    try:
+        from backend.services.vbs_manager import vbs_manager
+
+        sidecar_text = vbs_path.read_bytes().decode("utf-8", errors="ignore")
+        if not vbs_manager.is_puppack_enabled(sidecar_text):
+            return False
+        internal_text = _internal_script_text(vpx_path)
+        if not internal_text:
+            return False
+        expected = vbs_manager.apply_regex_fix(
+            internal_text, "puppack", enable=True
+        )
+        return _normalize_vbs_text(expected) == _normalize_vbs_text(sidecar_text)
+    except Exception:
+        return False
 
 
 @router.post("/file-to-table/{table_id}")
@@ -1371,6 +1468,10 @@ async def _upload_file_to_table_impl(
     # Update-over-conversion: a replacement .vpx for a converted table
     # supersedes the previous converted copy AND its stored original.
     supersede_stored_original = False
+    # PuP regeneration: set in the .vpx branch below when the removed
+    # sidecar was the old script plus the PuP Pack enable edit; the
+    # sidecar is then rebuilt from the new table after the write.
+    regenerate_pup_sidecar = False
     if file_type == "vpx":
         try:
             from backend.services import spike_service
@@ -1383,6 +1484,37 @@ async def _upload_file_to_table_impl(
 
     if file_type == "vpx":
         target = table_dir / f"{base_name}.vpx"
+        # Sidecar handling, decided before the old table is deleted.
+        # A sidecar that hashes identically to the old table's internal
+        # script was an auto-extraction and would go stale against the
+        # replacement, so it is removed with the old table. In a PuP
+        # Pack folder, a sidecar that is exactly the old script plus
+        # the manager's own PuP Pack enable edit is removed the same
+        # way and regenerated from the new table after the write (see
+        # below): preserving it would freeze the old script against the
+        # replacement. A sidecar that differs in any other way is an
+        # override or user-edited script and is never touched.
+        sidecar = table_dir / f"{base_name}.vbs"
+        if target.exists() and sidecar.exists():
+            if (table_dir / "pupvideos").is_dir() and (
+                _sidecar_is_pup_enable_extraction(target, sidecar)
+            ):
+                regenerate_pup_sidecar = True
+            if regenerate_pup_sidecar or _sidecar_is_auto_extraction(
+                target, sidecar
+            ):
+                try:
+                    sidecar.unlink()
+                    if regenerate_pup_sidecar:
+                        logger.info(
+                            f"Removed PuP-enabled extracted sidecar {sidecar.name} while replacing {target.name}; it will be regenerated from the new table"
+                        )
+                    else:
+                        logger.info(
+                            f"Removed stale extracted sidecar {sidecar.name} while replacing {target.name}"
+                        )
+                except Exception:
+                    regenerate_pup_sidecar = False
         if target.exists():
             target.unlink()
         # Clean up any legacy (VPMU)-suffixed table copy when replacing.
@@ -1392,12 +1524,6 @@ async def _upload_file_to_table_impl(
                     old_vpx.unlink()
                 except Exception:
                     pass
-        # Delete any existing .vbs files to ensure clean state if replacing table
-        for old_vbs in table_dir.glob("*.vbs"):
-            try:
-                old_vbs.unlink()
-            except Exception:
-                pass
 
     elif file_type == "backglass":
         # Delete ANY existing .directb2s first
@@ -1576,12 +1702,29 @@ async def _upload_file_to_table_impl(
         f.write(content)
 
     if file_type == "vpx":
-        from backend.services.vbs_manager import vbs_manager
-
-        await vbs_manager.extract_vbs(target)
         from backend.services.vpx_parser import VPXParser
 
+        # No sidecar .vbs is extracted on replace. ROM detection reads
+        # the script inside the new .vpx, or a preserved override sidecar
+        # when one exists (the parser prefers a sidecar, like VPX does).
         VPXParser.process_vpx_table(target, extract_sidecar=False)
+
+        if regenerate_pup_sidecar:
+            # The sidecar removed above was the old table's script plus
+            # the PuP Pack enable edit. Rebuild that state from the new
+            # table now that the replacement is durably in place: this
+            # extracts the new script and re-enables PuP in it. A failure
+            # here must not fail the replace itself, which succeeded.
+            try:
+                from backend.services.puppack.manager import pup_pack_manager
+
+                await pup_pack_manager.ensure_vbs_and_ini(
+                    table_dir, table["filename"]
+                )
+            except Exception as e:
+                logger.error(
+                    f"Failed to regenerate PuP sidecar for {table['filename']}: {e}"
+                )
 
     elif file_type == "flexdmd":
         # Automatically apply FlexDMD INI patching when a FlexDMD folder is updated

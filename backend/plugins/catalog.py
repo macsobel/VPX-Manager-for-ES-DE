@@ -17,8 +17,9 @@ database check (:mod:`backend.services.spike.db_update`):
 - Nothing here ever raises into a caller: every failure is logged
   and reported as the ``"error"`` result, and nothing is adopted.
 - Downloads only ever come from ``raw.githubusercontent.com`` over
-  https; the URL (and the final URL after any redirect) is validated
-  before any bytes are read.
+  https; the URL is validated before fetching, every redirect
+  target is validated before it is followed, and the final URL
+  after any redirect is re-validated before any bytes are read.
 - Reads are capped (manifest 64 KiB, data 256 KiB) and the fetch
   timeout is short, so a dead or hostile network cannot stall or
   exhaust the app.
@@ -172,13 +173,36 @@ def _record_state(support_dir, state):
 # ── Fetching ────────────────────────────────────────────────────────
 
 
+class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects away from the publishing host before following.
+
+    urllib follows redirects automatically, so without this handler a
+    redirect could steer a fetch to an arbitrary origin and the
+    request would already have been made by the time the final URL
+    is re-validated.  Every redirect target goes through
+    :func:`validate_url` first; a target that is not https on the
+    publishing host aborts the fetch with that error instead of
+    being followed.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _default_opener():
+    """The urllib opener used for real fetches (validating redirects)."""
+    return urllib.request.build_opener(_ValidatingRedirectHandler())
+
+
 def _fetch(url, cap, opener=None, timeout=FETCH_TIMEOUT):
     """Fetch ``url`` returning at most ``cap`` bytes (else raise).
 
     ``opener`` is the test seam: a callable ``opener(url, timeout)``
     returning the response bytes (a file-like object with ``read()``
-    is also accepted).  Without an opener, urllib is used and the
-    final URL after redirects is re-validated before reading.
+    is also accepted).  Without an opener, urllib is used with the
+    validating redirect handler, and the final URL after redirects
+    is re-validated before reading.
     """
     validate_url(url)
     if opener is not None:
@@ -194,7 +218,7 @@ def _fetch(url, cap, opener=None, timeout=FETCH_TIMEOUT):
         request = urllib.request.Request(
             url, headers={"User-Agent": "VPX-Manager plugin catalog check"}
         )
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _default_opener().open(request, timeout=timeout) as response:
             validate_url(response.geturl())
             data = response.read(cap + 1)
     if not isinstance(data, (bytes, bytearray)):

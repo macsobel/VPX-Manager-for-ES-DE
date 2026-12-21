@@ -10,7 +10,7 @@ It automates scraping metadata and media from sources like [ScreenScraper](https
 
 <p align="center">
   <a href="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases">
-    <img src="https://img.shields.io/badge/macOS-11%2B-blue" alt="macOS 11+">
+    <img src="https://img.shields.io/badge/macOS-12%2B-blue" alt="macOS 12+">
   </a>
   <a href="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases">
     <img src="https://img.shields.io/badge/Linux-Ubuntu%2020.04%2B%20%7C%20Debian%2011%2B%20%7C%20Fedora%2034%2B-yellow" alt="Linux">
@@ -172,7 +172,7 @@ Thanks to the community members who make this hobby possible:
 
 ---
 ## System Requirements
-* **macOS**: Version 11.0 (Big Sur) or newer.
+* **macOS**: Version 12.0 (Monterey) or newer.
 * **Linux**: Distribution with **glibc 2.27** or higher (e.g., Ubuntu 20.04, Debian 11).
 * **Backglass Companion**: Requires **SDL2** support and a secondary display output.
 

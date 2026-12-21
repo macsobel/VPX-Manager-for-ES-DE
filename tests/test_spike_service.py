@@ -185,6 +185,19 @@ def test_check_wiring_vpmu_controller_form_is_wired():
     assert result["c_game_name"] == "tmnt_159"
 
 
+def test_check_wiring_vpmu_controller_form_cgc_is_wired():
+    # The script patcher's new CGC output classifies exactly like the old
+    # LoadVPMALT cgc.vbs form: wired.
+    script = (
+        'Const cGameName = "pulpf_102"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName\n'
+    )
+    result = check_wiring(script)
+    assert result["wiring"] == "wired"
+    assert result["c_game_name"] == "pulpf_102"
+
+
 def test_check_wiring_unsupported_random_script():
     script = "' A table with nothing Spike about it\nConst SomeNumber = 42\n"
     result = check_wiring(script)

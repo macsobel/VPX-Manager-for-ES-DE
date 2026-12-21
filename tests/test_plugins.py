@@ -9,7 +9,12 @@ migrated tool's status endpoint still answers.
 """
 
 import hashlib
+import http.client
+import io
 import json
+import sys
+import urllib.request
+import urllib.response
 from pathlib import Path
 
 import pytest
@@ -185,7 +190,7 @@ def test_list_plugins_reflects_removals(tmp_path):
 def test_bundled_catalog_matches_bundled_manifests():
     info = catalog.current_catalog()
     assert info["source"] == "bundled"
-    assert info["catalog_version"] == "2026-12-17"
+    assert info["catalog_version"] == "2026-12-20"
     manifests, errors = registry.discover_bundled()
     assert errors == []
     catalog_entries = {p["id"]: p for p in info["catalog"]["plugins"]}
@@ -295,10 +300,119 @@ def test_catalog_check_disabled_by_env(tmp_path, monkeypatch):
     assert catalog.check_for_update(support_dir=tmp_path, force=True) == "disabled"
 
 
+# ── Catalog fetch: redirect validation ─────────────────────────────
+
+
+class _StubTransport(urllib.request.BaseHandler):
+    """A fake transport for the catalog fetch tests.
+
+    Answers from a script of ``{url: (code, location, body)}`` and
+    records every URL actually requested, so a test can prove a
+    refused redirect was never followed.  Its low handler_order
+    puts it ahead of the real HTTP handlers; the production opener
+    (with the validating redirect handler) is otherwise untouched.
+    """
+
+    handler_order = 100
+
+    def __init__(self, script):
+        self.script = script
+        self.requested = []
+
+    def http_open(self, req):
+        return self._answer(req)
+
+    def https_open(self, req):
+        return self._answer(req)
+
+    def _answer(self, req):
+        self.requested.append(req.full_url)
+        code, location, body = self.script[req.full_url]
+        headers = http.client.HTTPMessage()
+        if location is not None:
+            headers["Location"] = location
+        resp = urllib.response.addinfourl(
+            io.BytesIO(body), headers, req.full_url, code=code
+        )
+        resp.msg = "stub"
+        return resp
+
+
+def _fetch_with_transport(monkeypatch, stub):
+    real_default_opener = catalog._default_opener
+
+    def opener():
+        built = real_default_opener()
+        built.add_handler(stub)
+        return built
+
+    monkeypatch.setattr(catalog, "_default_opener", opener)
+
+
+def test_catalog_fetch_follows_redirect_on_publishing_host(monkeypatch):
+    stub = _StubTransport(
+        {
+            catalog.CATALOG_MANIFEST_URL: (302, catalog.CATALOG_DATA_URL, b""),
+            catalog.CATALOG_DATA_URL: (200, None, b"payload"),
+        }
+    )
+    _fetch_with_transport(monkeypatch, stub)
+    assert catalog._fetch(catalog.CATALOG_MANIFEST_URL, 1024) == b"payload"
+    assert stub.requested == [
+        catalog.CATALOG_MANIFEST_URL,
+        catalog.CATALOG_DATA_URL,
+    ]
+
+
+def test_catalog_fetch_refuses_redirect_to_foreign_host(monkeypatch):
+    stub = _StubTransport(
+        {
+            catalog.CATALOG_MANIFEST_URL: (
+                302,
+                "https://example.com/plugins_catalog.json",
+                b"",
+            ),
+        }
+    )
+    _fetch_with_transport(monkeypatch, stub)
+    with pytest.raises(ValueError):
+        catalog._fetch(catalog.CATALOG_MANIFEST_URL, 1024)
+    # The foreign URL was never requested.
+    assert stub.requested == [catalog.CATALOG_MANIFEST_URL]
+
+
+def test_catalog_fetch_direct_response_needs_no_redirect(monkeypatch):
+    stub = _StubTransport(
+        {catalog.CATALOG_MANIFEST_URL: (200, None, b"direct")}
+    )
+    _fetch_with_transport(monkeypatch, stub)
+    assert catalog._fetch(catalog.CATALOG_MANIFEST_URL, 1024) == b"direct"
+    assert stub.requested == [catalog.CATALOG_MANIFEST_URL]
+
+
+def test_catalog_redirect_handler_validates_targets():
+    handler = catalog._ValidatingRedirectHandler()
+    req = urllib.request.Request(catalog.CATALOG_MANIFEST_URL)
+    followed = handler.redirect_request(
+        req, None, 302, "Found", {}, catalog.CATALOG_DATA_URL
+    )
+    assert followed is not None
+    assert followed.full_url == catalog.CATALOG_DATA_URL
+    with pytest.raises(ValueError):
+        handler.redirect_request(
+            req,
+            None,
+            302,
+            "Found",
+            {},
+            "http://raw.githubusercontent.com/downgrade",
+        )
+
+
 def test_catalog_only_plugin_is_listed_but_not_addable(tmp_path, support_dir):
     future = _manifest("future-tool", order=5)
     data = _catalog_bytes(
-        "2026-12-17",
+        "2026-12-21",
         [future],
     )
     (tmp_path / catalog.DOWNLOADED_FILENAME).write_bytes(data)
@@ -372,7 +486,7 @@ def test_api_unknown_plugin_404(support_dir):
 
 def test_api_cannot_add_catalog_only_plugin(support_dir, tmp_path):
     future = _manifest("future-tool", order=5)
-    data = _catalog_bytes("2026-12-17", [future])
+    data = _catalog_bytes("2026-12-21", [future])
     (tmp_path / catalog.DOWNLOADED_FILENAME).write_bytes(data)
     client = _test_client()
     resp = client.post("/api/plugins/future-tool/add")
@@ -508,13 +622,23 @@ def test_every_plugin_status_endpoint_answers(monkeypatch):
     client = _full_app_client()
     for plugin_id, url in PLUGIN_STATUS_ENDPOINTS:
         resp = client.get(url)
+        if plugin_id == "pinone-sdl" and sys.platform != "darwin":
+            # The PinOne tool is macOS-only: its routes are gated to
+            # 404 on other platforms, so absence is the right answer.
+            assert resp.status_code == 404, (
+                f"{plugin_id} {url} -> {resp.status_code}"
+            )
+            continue
         assert resp.status_code == 200, f"{plugin_id} {url} -> {resp.status_code}"
     # ES-DE integration has no GET endpoint; a 405 proves the route
     # is registered (a gated/unknown route would 404).
     assert client.get("/api/tools/esde-integration").status_code == 405
 
 
-def test_removed_plugin_routes_404_in_full_app(support_dir):
+def test_removed_plugin_routes_404_in_full_app(support_dir, monkeypatch):
+    # The probe route is the macOS-only PinOne tool; present as a
+    # macOS host so only the plugin-removal gate decides its status.
+    monkeypatch.setattr(sys, "platform", "darwin")
     client = _full_app_client()
     assert client.get("/api/tools/pinone-sdl/status").status_code == 200
     assert client.post("/api/plugins/pinone-sdl/remove").status_code == 200

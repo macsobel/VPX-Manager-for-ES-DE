@@ -1,4 +1,5 @@
 import logging
+import re
 import sys
 import time
 from datetime import datetime, timedelta
@@ -11,6 +12,44 @@ logger = logging.getLogger(__name__)
 
 GITHUB_REPO = "macsobel/VPX-Manager-for-ES-DE"
 GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+GITHUB_RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases"
+
+# App releases ship with plain version tags such as "v88". Helper releases
+# (for example "serum-concentrate-v1") can become GitHub's "latest" release
+# and must never be treated as an app update.
+_VERSION_TAG_RE = re.compile(r"^v(\d+)$")
+
+
+def _version_from_tag(tag):
+    """Return the integer version for a plain app version tag, else None."""
+    if not isinstance(tag, str):
+        return None
+    match = _VERSION_TAG_RE.match(tag.strip())
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def _highest_version_release(releases):
+    """Pick the release with the highest plain version tag, or None.
+
+    Drafts and prereleases are skipped so the fallback matches the
+    semantics of GitHub's /releases/latest endpoint.
+    """
+    best = None
+    best_version = None
+    for release in releases or []:
+        if not isinstance(release, dict):
+            continue
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        version = _version_from_tag(release.get("tag_name", ""))
+        if version is None:
+            continue
+        if best_version is None or version > best_version:
+            best = release
+            best_version = version
+    return best
 
 
 class UpdateService:
@@ -44,17 +83,31 @@ class UpdateService:
                 response.raise_for_status()
                 release_data = response.json()
 
-                latest_tag = release_data.get("tag_name", "").replace("v", "")
-                if not latest_tag:
-                    return {
-                        "update_available": False,
-                        "error": "No version found on GitHub",
-                    }
+                if _version_from_tag(release_data.get("tag_name", "")) is None:
+                    # GitHub's "latest" release is not an app version (a
+                    # helper release took the slot). Fall back to the full
+                    # releases list and use the highest version-tagged one
+                    # so a helper release can neither pose as an update nor
+                    # hide a real one.
+                    logger.info(
+                        "Latest GitHub release is not a version release; "
+                        "scanning the releases list for the highest version tag"
+                    )
+                    list_response = await client.get(GITHUB_RELEASES_URL)
+                    list_response.raise_for_status()
+                    release_data = _highest_version_release(list_response.json())
+                    if release_data is None:
+                        return {
+                            "update_available": False,
+                            "current_version": VERSION,
+                        }
+
+                latest_v = _version_from_tag(release_data.get("tag_name", ""))
+                latest_tag = str(latest_v)
 
                 # Simple integer comparison
                 try:
                     current_v = int(VERSION)
-                    latest_v = int(latest_tag)
                     is_newer = latest_v > current_v
                 except (ValueError, TypeError):
                     # Handle "Dev Build" or mixed formats

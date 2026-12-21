@@ -143,6 +143,7 @@ info_plist = {
     'CFBundleVersion': VERSION,
     'NSHumanReadableCopyright': 'Aaron Sobel, 2026',
     'LSUIElement': True,
+    'LSMinimumSystemVersion': '12.0',
     'SUPublicEDKey': SPARKLE_PUBLIC_ED_KEY,
 }
 _sparkle_feed = sparkle_feed_url()

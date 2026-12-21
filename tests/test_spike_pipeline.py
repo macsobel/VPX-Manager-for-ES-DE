@@ -69,6 +69,7 @@ def make_table(tmp_path, script_text, name="Sidecar Table (Stern 2020)"):
 
 def _fake_vpmu_setup(ready=True, message=""):
     module = types.ModuleType("backend.services.vpmu_setup")
+    module.find_vpmu_cli = lambda *args, **kwargs: None
     module.check_readiness = lambda repair=False: {
         "ready": ready,
         "missing": [] if ready else ["plugin"],

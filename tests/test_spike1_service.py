@@ -404,15 +404,15 @@ def test_tool_display_name_is_spike_vpmu():
         (REPO / "backend/plugins/bundled/stern-spike-2/plugin.json")
         .read_text())
     assert manifest["id"] == "stern-spike-2"  # id unchanged
-    assert manifest["name"] == "Spike (VPMU)"
+    assert manifest["name"] == "VPMU"
     assert "Spike 1 and Spike 2" in manifest["description"]
     catalog = json.loads(
         (REPO / "backend/plugins/plugins_catalog.json").read_text())
     entry = next(p for p in catalog["plugins"] if p["id"] == "stern-spike-2")
-    assert entry["name"] == "Spike (VPMU)"
+    assert entry["name"] == "VPMU"
 
     tools_js = (REPO / "frontend/pages/tools.js").read_text()
-    assert "Spike (VPMU)" in tools_js
+    assert "Manage the VPMU plugin and game database" in tools_js
     assert "Spike 1 (PinMAME)" in tools_js
     assert "VPX currently supports Spike 1 and Spike 2" in tools_js
     # The old tool titles are gone (the VPMU section's own "Runs Stern

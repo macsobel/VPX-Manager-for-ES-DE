@@ -11,6 +11,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 # The patcher imports itself by bare name (``from vpmu_patcher import
 # ...``), exactly as spike_service.py loads it: backend/services/spike
 # must be on sys.path so the package and its maps folder resolve.
@@ -101,3 +103,111 @@ def test_script_patch_spike2_table_keeps_its_set():
     patched = script.patch(text)
     assert patched.set == "dpool_116"
     assert "VPMUController" not in patched.script
+
+
+CALL = 'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName'
+
+
+def test_script_patch_spike2_makes_vpmu_controller():
+    # VPMU 1.2.16's way, mirroring convert.py: the spike2.vbs load line is
+    # replaced by making the plugin's controller; no LoadVPMALT is emitted.
+    text = (
+        'Const cGameName = "dpool_116"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'LoadVPM "", "spike2.vbs", 3.61\n'
+    )
+    patched = script.patch(text)
+    assert CALL in patched.script
+    assert "LoadVPMALT" not in patched.script
+    assert "LoadVPM " not in patched.script
+    assert "Spike2UseVPMU" not in patched.script
+    assert patched.script.count('CreateObject("VPMU.Controller")') == 1
+
+
+def test_script_patch_upgrades_old_form_spike2():
+    # A table patched by an earlier version (the LoadVPMALT form) upgrades
+    # cleanly: the load line becomes the controller line, once.
+    text = (
+        'Const cGameName = "dpool_116"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'LoadVPMALT "", "spike2.vbs", 3.61\n'
+    )
+    patched = script.patch(text)
+    assert CALL in patched.script
+    assert "LoadVPMALT" not in patched.script
+    assert patched.script.count('CreateObject("VPMU.Controller")') == 1
+
+
+def test_script_patch_names_game_before_making_controller():
+    # cGameName assigned after the load line: the controller is made where
+    # the game is named, not where the load was.
+    text = (
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'LoadVPM "", "spike2.vbs", 3.61\n'
+        'Const cGameName = "dpool_116"\n'
+    )
+    patched = script.patch(text)
+    lines = patched.script.split("\n")
+    assert lines.index(CALL) > lines.index('Const cGameName = "dpool_116"')
+    assert "LoadVPMALT" not in patched.script
+
+
+def test_script_patch_cgc_keeps_tables_own_controller_creation():
+    # A CGC table that makes PinMAME's controller itself: the load is
+    # dropped, its own creation is pointed at VPMU, and no second creation
+    # (and no LoadVPinMAME override) is added.
+    text = (
+        'Const cGameName = "pulpf_102"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'LoadVPM "01000000", "cgc.vbs", 3.61\n'
+        'Set Controller = CreateObject("VPinMAME.Controller")\n'
+    )
+    patched = script.patch(text)
+    assert patched.set == "pulpf_102"
+    assert "LoadVPMALT" not in patched.script
+    assert patched.script.count('CreateObject("VPMU.Controller")') == 1
+    assert "VPMUController" not in patched.script
+    assert "LoadVPinMAME" not in patched.script
+
+
+def test_script_patch_upgrades_old_form_cgc_without_double_creation():
+    # An earlier patcher's CGC output: LoadVPMALT load, a VPMU creation of
+    # the table's own, and the LoadVPinMAME override. Re-patching drops
+    # the load and adds no second controller creation.
+    text = (
+        'Const cGameName = "pulpf_102"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        "' vpmu-patcher: VPMU setup\n"
+        'ExecuteGlobal "Sub LoadVPinMAME(VPMver, VBSfile, VBSver)" & vbNewLine & _\n'
+        '    "Err.Clear : Set Controller = VPMUController()" & vbNewLine & _\n'
+        '    "End Sub"\n'
+        'LoadVPMALT "", "cgc.vbs", 3.61\n'
+        'Set Controller = CreateObject("VPMU.Controller")\n'
+        'Function VPMUController() : Set VPMUController = CreateObject("VPMU.Controller") : End Function\n'
+    )
+    patched = script.patch(text)
+    assert "LoadVPMALT" not in patched.script
+    assert patched.script.count('Set Controller = CreateObject("VPMU.Controller")') == 1
+
+
+def test_script_patch_wpc_remake_makes_vpmu_controller():
+    text = (
+        'Const cGameName = "mm_109c"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'LoadVPM "01000000", "wpc.vbs", 3.61\n'
+    )
+    patched = script.patch(text)
+    assert patched.set == "mmr_300"
+    assert CALL in patched.script
+    assert "LoadVPMALT" not in patched.script
+    assert "VPMUController" not in patched.script
+
+
+def test_script_patch_refuses_already_converted_script():
+    text = (
+        'Const cGameName = "tmnt_159"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        + CALL + "\n"
+    )
+    with pytest.raises(script.Refused, match="already runs VPMU"):
+        script.patch(text)

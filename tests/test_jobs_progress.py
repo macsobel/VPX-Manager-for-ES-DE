@@ -665,13 +665,15 @@ def test_import_endpoint_returns_job_and_completes(app_client, import_env):
 def test_import_job_visible_while_running(app_client, import_env, monkeypatch):
     import asyncio as _asyncio
 
-    from backend.services.vbs_manager import vbs_manager
+    import backend.core.database as db
 
-    async def slow_extract(path):
+    async def slow_upsert(data):
         await _asyncio.sleep(1.5)
-        return {"success": True}
+        return 42
 
-    monkeypatch.setattr(vbs_manager, "extract_vbs", slow_extract)
+    # The import no longer extracts a VBS sidecar while saving, so the
+    # slow step that keeps the job in the save phase is the DB upsert.
+    monkeypatch.setattr(db, "upsert_table", slow_upsert)
 
     resp = app_client.post(
         "/api/upload/import-table",

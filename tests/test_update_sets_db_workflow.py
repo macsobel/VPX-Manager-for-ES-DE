@@ -96,7 +96,7 @@ def test_triggers_schedule_and_dispatch(workflow):
     triggers = _triggers(workflow)
     schedule = triggers.get("schedule") or []
     crons = [entry.get("cron") for entry in schedule if isinstance(entry, dict)]
-    assert "0 6 * * 1" in crons, f"expected Monday 06:00 UTC cron, got {crons}"
+    assert "0 6 * * *" in crons, f"expected daily 06:00 UTC cron, got {crons}"
     assert "workflow_dispatch" in triggers
 
 

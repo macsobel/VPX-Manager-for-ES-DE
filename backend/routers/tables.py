@@ -451,33 +451,27 @@ async def analyze_table(table_id: int):
             if nv_key in all_repo_files:
                 matched_nvram.append(all_repo_files[nv_key])
 
-    # 3. VBS Patch check
+    # 3. VBS Patch check. Hash the existing sidecar when there is one;
+    # otherwise hash the script inside the .vpx directly. Both hashes
+    # normalize line endings to CRLF before hashing, so patch matching
+    # works either way and no sidecar is created in the table folder.
     patch_info = None
     vbs_sidecar = table_path.with_suffix(".vbs")
-    had_existing_vbs = vbs_sidecar.exists()
-    extracted_temp = False
-    if not had_existing_vbs:
-        extract_result = await vbs_manager.extract_vbs(table_path)
-        extracted_temp = bool(extract_result.get("success"))
-
     if vbs_sidecar.exists():
         vbs_hash = vbs_manager.calculate_vbs_hash(vbs_sidecar)
-        if vbs_hash:
-            hashes = await vbs_manager.get_patch_hashes()
-            # Find original hash match
-            patch_entry = next(
-                (item for item in hashes if item.get("sha256") == vbs_hash), None
-            )
-            if patch_entry and patch_entry.get("patched", {}).get("url"):
-                patch_info = {
-                    "vbs_hash": vbs_hash,
-                    "patch_url": patch_entry["patched"]["url"],
-                }
-        if extracted_temp and not had_existing_vbs:
-            try:
-                vbs_sidecar.unlink()  # Cleanup temporary extraction only
-            except Exception:
-                pass
+    else:
+        vbs_hash = VPXParser.get_vbs_hash(table_path)
+    if vbs_hash:
+        hashes = await vbs_manager.get_patch_hashes()
+        # Find original hash match
+        patch_entry = next(
+            (item for item in hashes if item.get("sha256") == vbs_hash), None
+        )
+        if patch_entry and patch_entry.get("patched", {}).get("url"):
+            patch_info = {
+                "vbs_hash": vbs_hash,
+                "patch_url": patch_entry["patched"]["url"],
+            }
 
     # 4. AltColors via VPS (if vps_id known)
     altcolors = []
