@@ -1558,6 +1558,153 @@
      1532,
      3048587408
     ]
+   ],
+   "pf104": [
+    [
+     "/home/ubuntu/pin/pin",
+     951042,
+     4035996972
+    ],
+    [
+     "/home/ubuntu/pin/pru_spi.bin",
+     612,
+     2434535214
+    ],
+    [
+     "/lib/ld-linux-armhf.so.3",
+     97576,
+     539798942
+    ],
+    [
+     "/etc/ld.so.cache",
+     37369,
+     2108463353
+    ],
+    [
+     "/lib/arm-linux-gnueabihf/libc.so.6",
+     890132,
+     1758759901
+    ],
+    [
+     "/lib/arm-linux-gnueabihf/libdl.so.2",
+     9816,
+     3387782882
+    ],
+    [
+     "/lib/arm-linux-gnueabihf/libgcc_s.so.1",
+     104120,
+     3594494309
+    ],
+    [
+     "/lib/arm-linux-gnueabihf/libm.so.6",
+     398928,
+     1670298393
+    ],
+    [
+     "/lib/arm-linux-gnueabihf/libpthread.so.0",
+     100629,
+     2269021285
+    ],
+    [
+     "/lib/arm-linux-gnueabihf/librt.so.1",
+     22544,
+     1473945017
+    ],
+    [
+     "/usr/lib/arm-linux-gnueabihf/libFLAC.so.8",
+     220216,
+     4015664441
+    ],
+    [
+     "/usr/lib/arm-linux-gnueabihf/libSDL_mixer-1.2.so.0",
+     127404,
+     1938871588
+    ],
+    [
+     "/usr/lib/arm-linux-gnueabihf/libasound.so.2",
+     584008,
+     1176013234
+    ],
+    [
+     "/usr/lib/arm-linux-gnueabihf/libdrm.so.2",
+     30220,
+     2863604911
+    ],
+    [
+     "/usr/lib/arm-linux-gnueabihf/libmad.so.0",
+     79296,
+     3893223404
+    ],
+    [
+     "/usr/lib/arm-linux-gnueabihf/libmikmod.so.2",
+     213224,
+     3852089148
+    ],
+    [
+     "/usr/lib/arm-linux-gnueabihf/libogg.so.0",
+     17876,
+     4123947633
+    ],
+    [
+     "/usr/lib/arm-linux-gnueabihf/libvorbis.so.0",
+     136784,
+     4115969152
+    ],
+    [
+     "/usr/lib/arm-linux-gnueabihf/libvorbisfile.so.3",
+     22116,
+     178338270
+    ],
+    [
+     "/usr/local/lib/libSDL-1.2.so.0",
+     1095351,
+     3468122067
+    ],
+    [
+     "/usr/local/lib/libz.so.1",
+     82124,
+     3859553217
+    ],
+    [
+     "/usr/share/alsa/alsa.conf",
+     9182,
+     616629750
+    ],
+    [
+     "/usr/share/alsa/cards/aliases.conf",
+     1405,
+     3303971866
+    ],
+    [
+     "/usr/share/alsa/pcm/default.conf",
+     762,
+     1694529028
+    ],
+    [
+     "/usr/share/alsa/pcm/dmix.conf",
+     1517,
+     3618973471
+    ],
+    [
+     "/usr/share/alsa/pcm/dsnoop.conf",
+     1532,
+     3048587408
+    ],
+    [
+     "/lib/arm-linux-gnueabihf/libcrypto.so.1.0.0",
+     1066768,
+     744056127
+    ],
+    [
+     "/opt/scorbit/lib/libscorbit_sdk.so.2",
+     13563972,
+     3539942217
+    ],
+    [
+     "/usr/local/lib/libjansson.so.4",
+     191464,
+     3611521987
+    ]
    ]
   },
   "fh2_roms": [
@@ -13939,10 +14086,10 @@
    }
   ]
  },
- "db_version": "2026-12-18",
+ "db_version": "2026-12-21",
  "format_version": 1,
  "upstream": {
-  "commit": "de9ff1a726162c9bf36ded6c793ea20bda750fb6",
+  "commit": "40f5de1357bc8751222ed789cfc26f243fb625c7",
   "repo": "VPMUnleashed/vpmu"
  }
 }

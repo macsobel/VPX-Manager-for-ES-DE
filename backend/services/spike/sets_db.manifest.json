@@ -1,15 +1,15 @@
 {
  "counts": {
-  "cgc_lists": 6,
+  "cgc_lists": 7,
   "fh2_roms": 2,
   "spike1_sets": 18,
   "spike2_root": 25,
   "spike2_sets": 73
  },
  "data_file": "sets_db.json",
- "db_version": "2026-12-18",
+ "db_version": "2026-12-21",
  "format_version": 1,
- "sha256": "130d0481a54bc5d3d7450bc88f444dd8543e336ec92f2792d80b62b6a34807d9",
- "size": 235401,
- "upstream_commit": "de9ff1a726162c9bf36ded6c793ea20bda750fb6"
+ "sha256": "05fb3e8a714ba5a2a77d10e45a2e15d771fd62e986975da0981a48b29c170f61",
+ "size": 237880,
+ "upstream_commit": "40f5de1357bc8751222ed789cfc26f243fb625c7"
 }
