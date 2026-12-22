@@ -16,7 +16,7 @@ import pytest
 
 import backend.services
 from backend.services import spike_service
-from backend.services.spike import set_builder
+from backend.services.spike import nix_layout, set_builder
 from backend.services.spike_service import (
     classify_game_code_file,
     expected_for_script,
@@ -100,7 +100,7 @@ def fake_readiness(monkeypatch):
 
 
 def _successful_build(calls):
-    def fake_build_set(image_path, out_dir, expected_set=None, db=None, progress=None):
+    def fake_build_set(image_path, out_dir, expected_set=None, db=None, progress=None, **kwargs):
         calls.append({"image_path": image_path, "expected_set": expected_set})
         out_dir = Path(out_dir)
         make_set_zip(out_dir / f"{expected_set}.zip")
@@ -221,7 +221,7 @@ def test_pipeline_build_failure_carries_error(tmp_path, monkeypatch, fake_readin
     table = make_table(tmp_path, WIRED_SWARS)
     make_sd_image(table / SWARS_IMAGE)
 
-    def failing_build(image_path, out_dir, expected_set=None, db=None, progress=None):
+    def failing_build(image_path, out_dir, expected_set=None, db=None, progress=None, **kwargs):
         return {
             "success": False,
             "set": expected_set,
@@ -309,3 +309,74 @@ def test_pipeline_not_relevant_table_does_not_run(tmp_path, fake_readiness):
     result = run_spike_pipeline(table)
     assert result["ran"] is False
     assert result["success"] is False
+
+
+SCRIPTLESS_EVILDEAD = (
+    'ExecuteGlobal GetTextFile("controller.vbs")\n'
+    'Set Controller = CreateObject("VPMU.Controller")\n'
+    'Controller.GameName = "evildead_261030"\n'
+    "Controller.Run\n"
+)
+
+WIRED_MMR = (
+    'Const cGameName = "mmr_300"\n'
+    'LoadVPMALT "", "WPC.VBS", 3.61\n'
+    'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName\n'
+)
+
+WIRED_PULPF = (
+    'Const cGameName = "pulpf_102"\n'
+    'LoadVPMALT "", "cgc.vbs", 3.61\n'
+)
+
+
+def test_pipeline_writes_nix_for_scriptless_evildead(tmp_path, fake_readiness):
+    table = make_table(tmp_path, SCRIPTLESS_EVILDEAD, name="Evil Dead (Spooky)")
+    make_zip(
+        table / "pinmame" / "roms" / "evildead_261030.zip",
+        {"game.bin": b"synthetic"},
+    )
+
+    result = run_spike_pipeline(table)
+
+    assert result["success"] is True, result["error"]
+    assert any(
+        s["name"] == "ScoreView layout (.nix)" and s["status"] == "ok"
+        for s in result["stages"]
+    )
+    nix = table / "Sidecar Table.nix"
+    assert nix.is_file()
+    assert "Size: [1280, 720]" in nix.read_text(encoding="utf-8")
+    layout = set_builder.set_entry("evildead_261030")["display_layout"]
+    assert nix_layout.inspect_layout(nix, layout)["valid"] is True
+
+
+def test_pipeline_writes_nix_for_wired_mmr(tmp_path, fake_readiness):
+    table = make_table(tmp_path, WIRED_MMR, name="Medieval Madness Remake (CGC)")
+    make_zip(
+        table / "pinmame" / "roms" / "mmr_300.zip",
+        {"game.bin": b"synthetic"},
+    )
+
+    result = run_spike_pipeline(table)
+
+    assert result["success"] is True, result["error"]
+    nix = table / "Sidecar Table.nix"
+    assert nix.is_file()
+    assert "Size: [1280, 320]" in nix.read_text(encoding="utf-8")
+
+
+def test_pipeline_skips_nix_for_pulpf(tmp_path, fake_readiness):
+    table = make_table(tmp_path, WIRED_PULPF, name="Pulp Fiction (CGC)")
+    make_zip(
+        table / "pinmame" / "roms" / "pulpf_102.zip",
+        {"game.bin": b"synthetic"},
+    )
+
+    result = run_spike_pipeline(table)
+
+    assert result["success"] is True, result["error"]
+    assert not any(
+        s["name"] == "ScoreView layout (.nix)" for s in result["stages"]
+    )
+    assert not (table / "Sidecar Table.nix").exists()

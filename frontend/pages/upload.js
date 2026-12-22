@@ -19,6 +19,7 @@ const UploadPage = {
         vpsType: '',
         deletedFiles: [], // List of relative paths to delete on server
         spikeExpected: null, // {set, folder, version, image_display} when the table needs a built set
+        spikeSetInfo: null, // {key_required, family, playable_here} from spike status
         spikeIndex: [], // All known sets [{set, folder, version}] for local match checks
     },
     _searchTimeout: null,
@@ -76,7 +77,7 @@ const UploadPage = {
                     <div class="import-slots-grid">
                         ${this._renderFileSlot('vpx', 'Table File (.vpx)', '.vpx', true, 'blue', 'The Visual Pinball X table file', 'M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5')}
                         ${this._renderFileSlot('b2s', 'Backglass (.directb2s)', '.directb2s', false, 'purple', 'Direct B2S backglass file', 'M4 3h16a2 2 0 012 2v14a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2zM9 3v18M15 3v18M3 9h6M15 9h6M3 15h6M15 15h6')}
-                        ${this._renderFileSlot('rom', 'PinMAME / VPMU ROMs', '.zip,.7z,.spk,.iso,.raw,.img,.code', false, 'emerald', 'ROM .zip or VPMU game software → pinmame/roms/', 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4', [], true)}
+                        ${this._renderFileSlot('rom', 'PinMAME / VPMU ROMs', '.zip,.7z,.spk,.iso,.raw,.img,.code,.pkg,.ed,.scooby', false, 'emerald', 'ROM .zip or VPMU game software → pinmame/roms/', 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4', [], true)}
                         ${this._renderFileSlot('vbs', 'VBS Script (.vbs)', '.vbs', false, 'purple', 'Extracted table file script', 'M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z')}
                         ${this._renderFileSlot('nvram', 'PinMAME NVRAMs (.nv)', '.nv', false, 'indigo', 'NVRAM file(s) → pinmame/nvram/', 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z', [], true)}
                         ${this._renderFileSlot('ini', 'Table Settings INI (.ini)', '.ini', false, 'emerald', 'Table-specific settings file', 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z')}
@@ -194,7 +195,7 @@ const UploadPage = {
             vbsFile: null, iniFile: null,
             vpsId: '', vpsType: '', vpsVersion: '', vpsTableUrl: '', ipdbId: '',
             deletedFiles: [],
-            spikeExpected: null, spikeIndex: [],
+            spikeExpected: null, spikeSetInfo: null, spikeIndex: [],
         };
         ['vpx', 'b2s', 'rom', 'puppack', 'flexdmd', 'music', 'altsound', 'altcolor', 'nvram', 'vbs', 'ini'].forEach(id => {
             const status = document.getElementById(`status-${id}`);
@@ -524,6 +525,7 @@ const UploadPage = {
                 // known sets used to check dropped files locally. Silent —
                 // no UI of its own beyond the ROM guidance/match line below.
                 this._state.spikeExpected = data.spike_expected || null;
+                this._state.spikeSetInfo = null;
                 this._state.spikeIndex = Array.isArray(data.spike_index) ? data.spike_index : [];
                 if (data.roms && data.roms.length > 0) {
                     this._updateRomGuidance(data.roms);
@@ -609,6 +611,7 @@ const UploadPage = {
                 romBadge.textContent = 'Required';
                 romBadge.className = 'slot-badge required';
             }
+            this._syncRomSpikeExtra(this._state.spikeSetInfo || this._state.spikeExpected);
             return;
         }
 
@@ -618,6 +621,7 @@ const UploadPage = {
                 romBadge.className = 'slot-badge optional';
             }
             if (romDesc) romDesc.innerHTML = 'ROM .zip or VPMU game software → pinmame/roms/';
+            this._syncRomSpikeExtra(this._state.spikeSetInfo || this._state.spikeExpected);
             return;
         }
 
@@ -652,6 +656,42 @@ const UploadPage = {
         if (romBadge) {
             romBadge.textContent = 'Required';
             romBadge.className = 'slot-badge required';
+        }
+        this._syncRomSpikeExtra(this._state.spikeSetInfo || this._state.spikeExpected);
+    },
+
+    _syncRomSpikeExtra(info) {
+        const slot = document.getElementById('slot-rom');
+        if (!slot) return;
+        let container = document.getElementById('rom-spike-extra');
+        if (!container) {
+            container = document.createElement('div');
+            container.id = 'rom-spike-extra';
+            slot.appendChild(container);
+        }
+        const existingKeyEl = document.getElementById('rom-spike-key');
+        const prevKey = existingKeyEl ? existingKeyEl.value : '';
+        const parts = [];
+        if (info && info.key_required) {
+            parts.push(`
+                <div class="input-group" style="margin-top: var(--space-sm);">
+                    <label class="input-label" for="rom-spike-key">Game software key</label>
+                    <input type="password" class="input-field" id="rom-spike-key" autocomplete="off" placeholder="Type or paste the key for this set's game software">
+                    <div style="margin-top: 4px; font-size: 0.78rem; color: var(--text-muted);">This set's game software is encrypted. Type or paste its key: the key is 32 characters, or the same key as 64 hex digits (0-9, a-f). It is used for this build only and is never saved.</div>
+                </div>
+            `);
+        }
+        if (info && (info.family === 'spooky' || info.family === 'american_pinball') && info.playable_here === false) {
+            parts.push(`
+                <div style="margin-top: var(--space-sm); font-size: 0.82rem; color: var(--text-muted); line-height: 1.45;">
+                    This set builds now, and it will play when VPMU support for this platform ships.
+                </div>
+            `);
+        }
+        container.innerHTML = parts.join('');
+        if (prevKey && info && info.key_required) {
+            const nextKeyEl = document.getElementById('rom-spike-key');
+            if (nextKeyEl) nextKeyEl.value = prevKey;
         }
     },
 
@@ -1622,6 +1662,8 @@ const UploadPage = {
                     const fData = new FormData();
                     fData.append('file_type', type);
                     fData.append('file', file);
+                    const spikeKeyEl = document.getElementById('rom-spike-key');
+                    if (spikeKeyEl && spikeKeyEl.value) fData.append('spike_key', spikeKeyEl.value);
                     const headers = {};
                     if (file.webkitRelativePath) headers['x-webkit-relative-path'] = encodeURIComponent(file.webkitRelativePath);
                     const base = sentBytes;
@@ -1738,6 +1780,11 @@ const UploadPage = {
 
     _finishImport(card, spikePipeline, tableId, name) {
         card.destroy();
+        if (spikePipeline && Array.isArray(spikePipeline.parts_needed) && spikePipeline.parts_needed.length > 0) {
+            this._showSpikePartsPrompt(spikePipeline.parts_needed, tableId);
+            this._resetState();
+            return;
+        }
         // Game-code setup runs as part of the import: silent on
         // success, a plain error / readiness panel only when a step
         // could not complete.
@@ -1751,6 +1798,69 @@ const UploadPage = {
             this._showPacPrompt(name);
         } else {
             this._resetState();
+        }
+    },
+
+    _showSpikePartsPrompt(partsNeeded, tableId) {
+        const keyEl = document.getElementById('rom-spike-key');
+        this._pendingSpikeKey = (keyEl && keyEl.value) ? keyEl.value : '';
+        const partsList = Array.isArray(partsNeeded) ? partsNeeded : [];
+        const files = partsList.flatMap(p => (p && Array.isArray(p.files)) ? p.files : []);
+        const fileRows = files.map(f => {
+            let host = '';
+            if (f && f.url) {
+                try { host = new URL(f.url).host; } catch (e) { host = ''; }
+            }
+            const sourceParts = [f && f.maker, host].filter(Boolean).map(s => this._esc(s));
+            const sizeText = f && f.size != null ? this._fmtBytes(f.size) : '';
+            return `
+                <div style="font-size: 0.85rem; color: var(--text-primary); margin-bottom: 0.35rem; line-height: 1.45;">
+                    <strong>${this._esc((f && f.file) || '')}</strong>${sizeText ? ` <span style="color: var(--text-muted);">${this._esc(sizeText)}</span>` : ''}${sourceParts.length ? ` <span style="color: var(--text-muted);">(${sourceParts.join(', ')})</span>` : ''}
+                </div>
+            `;
+        }).join('');
+        const totalText = this._fmtBytes(partsList.reduce((sum, p) => sum + ((p && Number(p.total_bytes)) || 0), 0));
+        const tableIdArg = JSON.stringify(tableId).replace(/"/g, '&quot;');
+        Modal.show(`
+            <h3 class="modal-title">Download build parts?</h3>
+            <p style="margin-bottom: 1rem; color: var(--text-secondary); line-height: 1.5;">Building this set on this computer needs these parts. They are downloaded once and kept for future builds.</p>
+            <div style="margin-bottom: 0.75rem;">${fileRows}</div>
+            <p style="margin-bottom: 1.5rem; font-size: 0.88rem; color: var(--text-secondary);">Total download: <strong>${this._esc(totalText)}</strong></p>
+            <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end;">
+                <button class="btn btn-secondary" onclick="UploadPage._cancelSpikePartsPrompt()">Cancel</button>
+                <button class="btn btn-primary" onclick="UploadPage._downloadSpikeParts(${tableIdArg})">Download and build</button>
+            </div>
+        `);
+    },
+
+    _cancelSpikePartsPrompt() {
+        this._pendingSpikeKey = '';
+        Modal.hide();
+        Toast.info('The set was not built. You can build it any time from the table page.');
+    },
+
+    async _downloadSpikeParts(tableId) {
+        Modal.hide();
+        const keyEl = document.getElementById('rom-spike-key');
+        const key = (keyEl && keyEl.value) ? keyEl.value : (this._pendingSpikeKey || '');
+        this._pendingSpikeKey = '';
+        try {
+            const res = await apiFetch('/api/tools/spike/build', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    table_id: tableId,
+                    parts_consent: true,
+                    key,
+                }),
+            });
+            if (res && res.success === true) {
+                Toast.success('Game code set built.');
+            } else {
+                Toast.error((res && res.error) || 'The set could not be built.');
+            }
+        } catch (e) {
+            Toast.error((e && e.message) || 'The set could not be built.');
         }
     },
 
@@ -2034,6 +2144,7 @@ const UploadPage = {
     // drop area; anything else is a plain error toast. Success is silent.
     _handleSpikePipelineFailure(pipeline, panel) {
         if (!pipeline || pipeline.success) return;
+        if (Array.isArray(pipeline.parts_needed) && pipeline.parts_needed.length > 0) return;
         if (pipeline.readiness && !pipeline.readiness.ready && panel) {
             this._showVpmuReadinessPanel(panel, pipeline.readiness);
         } else {
@@ -2157,7 +2268,7 @@ const UploadPage = {
                         <div class="import-slots-grid">
                             ${this._renderFileSlot('vpx', 'Primary Table (.vpx)', '.vpx', false, 'blue', 'Replace existing table file', 'M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5', inv.vpx)}
                             ${this._renderFileSlot('b2s', 'Backglass (.directb2s)', '.directb2s', false, 'purple', 'Direct B2S backglass', 'M4 3h16a2 2 0 012 2v14a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2zM9 3v18M15 3v18M3 9h6M15 9h6M3 15h6M15 15h6', inv.backglass)}
-                            ${this._renderFileSlot('rom', 'PinMAME / VPMU ROMs', '.zip,.7z,.spk,.iso,.raw,.img,.code', false, 'emerald', 'Add ROM .zip or VPMU game software → pinmame/roms/', 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4', inv.rom, true)}
+                            ${this._renderFileSlot('rom', 'PinMAME / VPMU ROMs', '.zip,.7z,.spk,.iso,.raw,.img,.code,.pkg,.ed,.scooby', false, 'emerald', 'Add ROM .zip or VPMU game software → pinmame/roms/', 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4', inv.rom, true)}
                             ${this._renderFileSlot('vbs', 'VBS Script (.vbs)', '.vbs', false, 'purple', 'Extracted table file script', 'M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z', inv.vbs)}
                             ${this._renderFileSlot('nvram', 'PinMAME NVRAMs', '.nv', false, 'indigo', 'NVRAM file(s) → pinmame/nvram/', 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z', inv.nvram, true)}
                             ${this._renderFileSlot('ini', 'Table Settings (.ini)', '.ini', false, 'emerald', 'Replaces standardized .ini file', 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM12 15a3 3 0 100-6 3 3 0 000 6z', inv.ini)}
@@ -2216,9 +2327,11 @@ const UploadPage = {
                 .then(st => {
                     if (st && st.relevant && st.expected && st.expected.set) {
                         this._state.spikeExpected = st.expected;
+                        this._state.spikeSetInfo = st.set_info || null;
                         if (Array.isArray(st.spike_index)) this._state.spikeIndex = st.spike_index;
                         this._updateRomGuidance([]);
                         this._updateRomMatchIndicator();
+                        this._syncRomSpikeExtra(st && st.set_info ? st.set_info : (st && st.expected ? st.expected : null));
                     }
                 })
                 .catch(() => { });
@@ -2555,6 +2668,8 @@ const UploadPage = {
                     formData.append('file_type', type);
                     formData.append('file', file);
                     formData.append('job_id', jobId);
+                    const spikeKeyEl = document.getElementById('rom-spike-key');
+                    if (spikeKeyEl && spikeKeyEl.value) formData.append('spike_key', spikeKeyEl.value);
                     const headers = {};
                     if (file.webkitRelativePath) headers['x-webkit-relative-path'] = encodeURIComponent(file.webkitRelativePath);
                     const base = sentBytes;
@@ -2648,6 +2763,10 @@ const UploadPage = {
 
     _finishUpdate(card, spikePipeline, tableId) {
         card.destroy();
+        if (spikePipeline && Array.isArray(spikePipeline.parts_needed) && spikePipeline.parts_needed.length > 0) {
+            this._showSpikePartsPrompt(spikePipeline.parts_needed, tableId);
+            return;
+        }
         // Game-code setup is silent on success; failures surface here.
         const spikeFailed = spikePipeline && !spikePipeline.success;
         const readinessGap = spikeFailed && spikePipeline.readiness && !spikePipeline.readiness.ready;

@@ -211,3 +211,95 @@ def test_script_patch_refuses_already_converted_script():
     )
     with pytest.raises(script.Refused, match="already runs VPMU"):
         script.patch(text)
+
+
+def test_script_patch_s11_whirlwind_with_own_controller_creation():
+    text = (
+        'Const cGameName = "whirl_l3"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'LoadVPM "01000000", "S11.VBS", 3.61\n'
+        'Set Controller = CreateObject("VPinMAME.Controller")\n'
+    )
+    patched = script.patch(text)
+    assert patched.set == "whirltc_070"
+    assert 'Const cGameName = "whirltc_070"' in patched.script
+    assert patched.script.count('CreateObject("VPMU.Controller")') == 1
+    assert "LoadVPMALT" not in patched.script
+
+
+def test_script_patch_s11_whirlwind_makes_vpmu_controller():
+    text = (
+        'Const cGameName = "whirl_l3"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'LoadVPM "01000000", "S11.VBS", 3.61\n'
+    )
+    patched = script.patch(text)
+    assert patched.set == "whirltc_070"
+    assert CALL in patched.script
+    assert patched.script.count('CreateObject("VPMU.Controller")') == 1
+    assert "LoadVPMALT" not in patched.script
+
+
+def test_script_patch_wpc_totan_remake():
+    text = (
+        'Const cGameName = "totan_14"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'LoadVPM "01000000", "wpc.vbs", 3.61\n'
+    )
+    patched = script.patch(text)
+    assert patched.set == "totanr_0992"
+    assert 'Const cGameName = "totanr_0992"' in patched.script
+    assert CALL in patched.script
+
+
+def test_script_patch_refuses_unmapped_s11_set():
+    text = (
+        'Const cGameName = "f14_l1"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'LoadVPM "01000000", "S11.VBS", 3.61\n'
+    )
+    with pytest.raises(script.Refused, match="Whirlwind"):
+        script.patch(text)
+
+
+def test_script_patch_refuses_unmapped_wpc_set():
+    text = (
+        'Const cGameName = "taf_l7"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'LoadVPM "01000000", "wpc.vbs", 3.61\n'
+    )
+    with pytest.raises(script.Refused, match="Tales of the Arabian Nights"):
+        script.patch(text)
+
+
+def test_script_patch_refuses_scriptless_spooky_table():
+    text = (
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'Set Controller = CreateObject("VPMU.Controller")\n'
+        'Controller.GameName = "evildead_261030"\n'
+        "Controller.Run\n"
+    )
+    with pytest.raises(script.Refused, match="already runs VPMU 1.2.16's way"):
+        script.patch(text)
+
+
+def test_script_patch_refuses_scriptless_american_pinball_table():
+    text = (
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'Set Controller = CreateObject("VPMU.Controller")\n'
+        'Controller.GameName = "houdini_211025"\n'
+        "Controller.Run\n"
+    )
+    with pytest.raises(script.Refused, match="already runs VPMU 1.2.16's way"):
+        script.patch(text)
+
+
+def test_script_patch_refuses_scriptless_vpinmame_table():
+    text = (
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'Set Controller = CreateObject("VPinMAME.Controller")\n'
+        'Controller.GameName = "taf_l7"\n'
+        "Controller.Run\n"
+    )
+    with pytest.raises(script.Refused, match="loads no PinMAME system script"):
+        script.patch(text)

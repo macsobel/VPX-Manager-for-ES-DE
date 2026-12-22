@@ -1124,6 +1124,7 @@ const TablesPage = {
     _spikeWiringText(status) {
         const script = (status && status.script) || {};
         if (script.wiring === 'spike1') return 'Wired for PinMAME (Spike 1)';
+        if (script.wiring === 'pinmame') return 'Wired for PinMAME';
         if (script.wiring === 'wired') return 'Already wired for VPMU';
         if (script.wiring === 'convertible') return `Conversion available${script.map_title ? ` (${script.map_title})` : ''}`;
         if (script.wiring === 'unsupported') return 'Not supported for VPMU conversion';
@@ -1175,12 +1176,28 @@ const TablesPage = {
                 <span style="color: var(--text-muted); min-width: 92px; flex-shrink: 0;">${label}</span>
                 <span style="color: var(--text-primary); flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word;">${value}</span>
             </div>`;
+        const familyLabels = {
+            spike1: 'Spike 1 (PinMAME)',
+            spike2: 'Spike 2 (VPMU)',
+            cgc: 'Chicago Gaming (VPMU)',
+            pedretti: 'Pedretti (VPMU)',
+            spooky: 'Spooky (VPMU)',
+            american_pinball: 'American Pinball (VPMU)',
+        };
+        const rawSystem = (status.set_info && status.set_info.family) || status.system;
+        const systemLabel = rawSystem ? (familyLabels[rawSystem] || rawSystem) : '';
+        const showPlayLaterNote = Boolean(
+            status.set_info
+            && (status.set_info.family === 'spooky' || status.set_info.family === 'american_pinball')
+            && status.set_info.playable_here === false
+        );
         return `
             <div style="display: grid; gap: var(--space-xs); margin-bottom: var(--space-md); min-width: 0;">
                 ${gameLabel ? row('Game', `<strong>${this.escHtml(gameLabel)}</strong>${version ? ` <span style="color: var(--text-muted);">· game code ${this.escHtml(version)}</span>` : ''}`) : ''}
-                ${status.system ? row('System', status.system === 'spike1' ? 'Spike 1 (PinMAME)' : 'Spike 2 (VPMU)') : ''}
+                ${systemLabel ? row('System', this.escHtml(systemLabel)) : ''}
                 ${script.c_game_name ? row('Script', `<code>${this.escHtml(script.c_game_name)}</code>`) : ''}
                 ${status.required_set ? row('Required set', `<code>${this.escHtml(status.required_set)}</code>`) : ''}
+                ${showPlayLaterNote ? `<div style="margin-top: 6px; font-size: 0.85rem; color: var(--text-muted);">This set builds now, and it will play when VPMU support for this platform ships.</div>` : ''}
                 ${status.set_status ? row('Set status', this.escHtml(this._spikeSetText(status))) : ''}
                 ${status.expected && (status.set_status === 'missing' || status.set_status === 'needs_build') ? row('Expected', `<strong>${this.escHtml(status.expected.image_display || '')}</strong> (or the built set ${this.escHtml(status.expected.set || '')}.zip)`) : ''}
                 ${row('Wiring', this.escHtml(this._spikeWiringText(status)))}
@@ -1191,7 +1208,8 @@ const TablesPage = {
                 <div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: ${g.state === 'incompatible' ? '#f87171' : 'var(--text-muted)'}; overflow-wrap: anywhere; word-break: break-word;">${this.escHtml(g.detail || (g.state === 'incompatible' ? 'This file is Stern game code for a different game or version than this table needs.' : 'This file could not be recognized as the game code this table needs.'))}</div>
             `).join('')}
             ${status.system === 'spike1' && status.spike1_readiness && !status.spike1_readiness.ready ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171; overflow-wrap: anywhere; word-break: break-word;">${this.escHtml(status.spike1_readiness.message || 'Spike 1 is not ready yet.')}</div>` : ''}
-            ${status.system === 'spike1' && status.video_key && status.set_status === 'present' ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b; overflow-wrap: anywhere; word-break: break-word;">This set needs its video key file: ${this.escHtml(status.required_set || '')}.txt goes beside the set zip in pinmame/roms.</div>` : ''}
+            ${status.system === 'spike1' && status.video_key && status.set_status === 'present' && status.video_key_file === 'missing' ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b; overflow-wrap: anywhere; word-break: break-word;">This set also needs its video key: ${this.escHtml(status.required_set || '')}.txt goes beside the set zip in pinmame/roms. Without it the game runs, but shows no videos.</div>` : ''}
+            ${status.system === 'spike1' && status.video_key && status.set_status === 'present' && status.video_key_file === 'invalid' ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b; overflow-wrap: anywhere; word-break: break-word;">The ${this.escHtml(status.required_set || '')}.txt beside the set zip holds no video key, so the game's LCD videos will not play. Enter the key below to replace what is in that file.</div>` : ''}
             ${status.is_spike2 && status.nix && !status.nix.valid ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f59e0b; overflow-wrap: anywhere; word-break: break-word;">ScoreView layout (.nix) for the Stern LCD is missing or incomplete — click Fix automatically to set it up for your DMD screen.</div>` : ''}
             ${status.is_spike2 && status.scoreview_priority && !status.scoreview_priority.ok && status.scoreview_priority.message ? `<div style="font-size: 0.82rem; line-height: 1.5; margin-bottom: var(--space-sm); color: #f87171; overflow-wrap: anywhere; word-break: break-word;"><div>${this.escHtml(status.scoreview_priority.message)}</div><button type="button" class="btn btn-secondary btn-sm" id="btn-spike-fix-priority" style="margin-top: 0.45rem;">Fix in VPinballX.ini</button></div>` : ''}
             ${action && action.type === 'convert' ? `<p style="margin-bottom: var(--space-md); color: var(--text-secondary); line-height: 1.5; font-size: 0.88rem;">Conversion replaces this file with a VPMU-wired copy under the same name. Your original is kept in this folder as a stored <strong>(Original).zip</strong> and comes back automatically if the converted file is removed.</p>` : ''}
@@ -1318,11 +1336,33 @@ const TablesPage = {
         const showReadiness = status.system !== 'spike1' && readiness && !readiness.ready;
         const action = this._spikeActionFor(status);
         const autoFix = this._spikeAutoFixFor(status);
+        const showKeyField = Boolean(status.set_info && status.set_info.key_required && status.set_status !== 'present');
+        const showVideoKeyField = Boolean(
+            status.system === 'spike1'
+            && status.video_key
+            && status.set_status === 'present'
+            && (status.video_key_file === 'missing' || status.video_key_file === 'invalid')
+        );
         slot.innerHTML = `
             <div style="margin-top: var(--space-md); padding-top: var(--space-md); border-top: 1px solid var(--glass-border);">
-                <div class="input-label" style="margin-bottom: var(--space-sm);">Stern Spike</div>
+                <div class="input-label" style="margin-bottom: var(--space-sm);">VPMU</div>
                 <div class="card" style="padding: var(--space-md);">
                     ${this._spikeStatusHtml(status)}
+                    ${showKeyField ? `
+                        <div style="margin-top: var(--space-md); margin-bottom: var(--space-md);">
+                            <label for="spike-key-input" style="display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px;">Game software key</label>
+                            <input type="password" class="input-field" id="spike-key-input" autocomplete="off" placeholder="Type or paste the key for this set's game software">
+                            <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">This set's game software is encrypted. Type or paste its key: the key is 32 characters, or the same key as 64 hex digits (0-9, a-f). It is used for this build only and is never saved.</div>
+                        </div>
+                    ` : ''}
+                    ${showVideoKeyField ? `
+                        <div style="margin-top: var(--space-md); margin-bottom: var(--space-md);">
+                            <label for="spike-video-key-input" style="display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px;">Video key</label>
+                            <input type="password" class="input-field" id="spike-video-key-input" autocomplete="off" placeholder="Video key (32 hex digits)">
+                            <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">The game's LCD videos need this key, which is not in the set. It is written to ${this.escHtml(status.required_set || '')}.txt beside the set zip, where the game reads it, and is never saved anywhere else. The key is 32 hex digits (0-9, a-f).</div>
+                            <button type="button" class="btn btn-secondary" id="btn-spike-video-key" style="margin-top: var(--space-sm);">Save video key</button>
+                        </div>
+                    ` : ''}
                     ${autoFix ? `<button class="btn btn-primary" id="btn-spike-autofix" style="width: 100%; margin-bottom: ${action ? 'var(--space-sm)' : '0'};">Fix automatically</button>` : ''}
                     ${action ? `<button class="btn ${autoFix ? 'btn-secondary' : 'btn-primary'}" id="btn-spike-action" style="width: 100%;">${action.label}</button>` : ''}
                     ${this._spikeStagesHtml(stagesOverride)}
@@ -1338,11 +1378,48 @@ const TablesPage = {
         if (fixBtn) {
             fixBtn.onclick = () => this._runSpikeBuild(tableId);
         }
+        const videoKeyBtn = document.getElementById('btn-spike-video-key');
+        if (videoKeyBtn) {
+            videoKeyBtn.onclick = () => this._saveSpikeVideoKey(tableId);
+        }
         const fixPriorityBtn = document.getElementById('btn-spike-fix-priority');
         if (fixPriorityBtn) {
             fixPriorityBtn.onclick = () => this._fixScoreviewPriority(tableId);
         }
         if (showReadiness) this._bindVpmuDrop(tableId);
+    },
+
+    async _saveSpikeVideoKey(tableId) {
+        const input = document.getElementById('spike-video-key-input');
+        const value = input ? input.value : '';
+        if (!value.trim()) {
+            Toast.error('Enter the video key first.');
+            return;
+        }
+        const btn = document.getElementById('btn-spike-video-key');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Saving...';
+        }
+        try {
+            const res = await fetch('/api/tools/spike/video-key', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ table_id: tableId, key: value }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.success === false) {
+                throw new Error(data.error || data.detail || 'Could not save the video key');
+            }
+            Toast.success(data.message || 'Video key saved');
+            await this._loadSpikeCard(tableId, data.status || null, undefined, null);
+        } catch (e) {
+            Toast.error(e.message || 'Could not save the video key');
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Save video key';
+            }
+        }
     },
 
     async _fixScoreviewPriority(tableId) {
@@ -1368,7 +1445,17 @@ const TablesPage = {
         }
     },
 
-    async _runSpikeBuild(tableId) {
+    async _runSpikeBuild(tableId, opts = {}) {
+        const partsConsent = !!(opts && opts.partsConsent);
+        const keyInput = document.getElementById('spike-key-input');
+        if (keyInput && !keyInput.value && !partsConsent) {
+            Toast.error('Enter the game software key for this set first.');
+            return;
+        }
+        const payload = { table_id: tableId, parts_consent: partsConsent };
+        if (keyInput) {
+            payload.key = keyInput.value;
+        }
         const btn = document.getElementById('btn-spike-autofix');
         if (btn) {
             btn.disabled = true;
@@ -1378,22 +1465,84 @@ const TablesPage = {
             const res = await fetch('/api/tools/spike/build', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ table_id: tableId }),
+                body: JSON.stringify(payload),
             });
             const data = await res.json().catch(() => ({}));
             const stages = Array.isArray(data.stages) ? data.stages : null;
-            if (!res.ok || data.success === false) {
-                Toast.error('Automatic setup failed: ' + (data.error || data.message || data.detail || 'Automatic setup failed'));
+            if (Array.isArray(data.parts_needed) && data.parts_needed.length > 0) {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = 'Fix automatically';
+                }
+                this._showSpikePartsPrompt(tableId, data.parts_needed);
+                return;
+            }
+            if (res.ok && data.success) {
+                Toast.success(data.message || 'Set up complete');
+                if (Array.isArray(data.parts_info) && data.parts_info.length > 0 && data.parts_info[0] && data.parts_info[0].detail) {
+                    Toast.info(data.parts_info[0].detail);
+                }
+                // Re-render from the returned status when the pipeline sends
+                // one; otherwise refetch. Readiness is refetched either way.
                 await this._loadSpikeCard(tableId, data.status || null, undefined, stages);
                 return;
             }
-            Toast.success(data.message || 'Set up complete');
-            // Re-render from the returned status when the pipeline sends
-            // one; otherwise refetch. Readiness is refetched either way.
+            Toast.error('Automatic setup failed: ' + (data.error || data.message || data.detail || 'Automatic setup failed'));
             await this._loadSpikeCard(tableId, data.status || null, undefined, stages);
         } catch (e) {
             Toast.error('Automatic setup failed: ' + e.message);
             await this._loadSpikeCard(tableId);
+        }
+    },
+
+    _showSpikePartsPrompt(tableId, partsNeeded) {
+        const formatMb = (bytes) => `${((Number(bytes) || 0) / (1024 * 1024)).toFixed(1)} MB`;
+        const urlHost = (url) => {
+            try {
+                return new URL(url).host;
+            } catch (e) {
+                return url || '';
+            }
+        };
+        const partsList = Array.isArray(partsNeeded) ? partsNeeded : [];
+        const files = partsList.flatMap(p => (p && Array.isArray(p.files)) ? p.files : []);
+        const totalBytes = partsList.reduce((sum, p) => sum + ((p && Number(p.total_bytes)) || 0), 0);
+        const itemsHtml = files.map(f => {
+            const name = this.escHtml(f.file || '');
+            const sizeText = formatMb(f.size);
+            const maker = f.maker ? this.escHtml(f.maker) : '';
+            const host = f.url ? this.escHtml(urlHost(f.url)) : '';
+            const source = maker && host ? `${maker} (${host})` : (maker || (host ? `(${host})` : ''));
+            return `<li style="margin-bottom: 6px; font-size: 0.85rem; color: var(--text-primary); overflow-wrap: anywhere; word-break: break-word;"><code>${name}</code> (${sizeText})${source ? ` <span style="color: var(--text-muted);">${source}</span>` : ''}</li>`;
+        }).join('');
+
+        Modal.show(`
+            <h3 class="modal-title">Download build parts?</h3>
+            <p style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.6; margin-bottom: 14px;">
+                Building this set on this computer needs these parts. They are downloaded once and kept for future builds.
+            </p>
+            <ul style="margin: 0 0 14px 18px; padding: 0; line-height: 1.5;">
+                ${itemsHtml}
+            </ul>
+            <div style="font-size: 0.88rem; font-weight: 600; color: var(--text-primary); margin-bottom: 20px;">
+                Total download: ${formatMb(totalBytes)}
+            </div>
+            <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap;">
+                <button class="btn btn-secondary" id="spike-parts-cancel">Cancel</button>
+                <button class="btn btn-primary" id="spike-parts-download">Download and build</button>
+            </div>
+        `);
+
+        const cancelBtn = document.getElementById('spike-parts-cancel');
+        if (cancelBtn) {
+            cancelBtn.onclick = () => Modal.hide();
+        }
+        const downloadBtn = document.getElementById('spike-parts-download');
+        if (downloadBtn) {
+            downloadBtn.onclick = () => {
+                Modal.hide();
+                this._runSpikeBuild(tableId, { partsConsent: true });
+            };
         }
     },
 

@@ -55,6 +55,7 @@ __all__ = [
     "identify_source",
     "build_set",
     "expected_image",
+    "set_entry",
     "sets_index",
     "spike1_sets",
     "spike1_set_names",
@@ -568,8 +569,9 @@ def _spike1_no_match_error(coll, candidates, expected_set):
 # ── Public API ──────────────────────────────────────────────────────
 
 
-def identify_source(source_path, db=None):
-    """Identify the game/set in a Stern source (SD-card image or .spk).
+def identify_source(source_path, db=None, key=None):
+    """Identify the game/set in a Stern or family source (SD-card image,
+    .spk, .ed, .pkg, or .code).
 
     The system is dispatched structurally (see :func:`_dispatch_system`).
     Returns {"system", "source", "game_folder", "matched_set",
@@ -577,6 +579,69 @@ def identify_source(source_path, db=None):
     "game_file_count"}; Spike 1 results also carry "delta_update".
     """
     db = _load_db(db)
+    lower_name = Path(source_path).name.lower()
+    if lower_name.endswith(".ed") or lower_name.endswith(".scooby"):
+        from . import family_builder
+        info = family_builder.identify_spooky_ed(source_path, db)
+        return {
+            "system": "spooky",
+            "source": "scooby" if lower_name.endswith(".scooby") else "ed",
+            "game_folder": None,
+            "matched_set": info["matched_set"],
+            "candidate_sets": info["candidate_sets"],
+            "kernel_found": False,
+            "root_partition_found": False,
+            "game_file_count": info["file_count"],
+        }
+    if lower_name.endswith(".pkg"):
+        from . import family_builder
+        info = family_builder.identify_proc_package(source_path, db, key=key)
+        matched_set = info["matched_set"]
+        system = "spooky"
+        if matched_set is not None:
+            for entry in (getattr(db, "PROC_SETS", None) or []):
+                if entry.get("set") == matched_set:
+                    system = entry.get("family") or "spooky"
+                    break
+        return {
+            "system": system,
+            "source": "pkg",
+            "game_folder": None,
+            "matched_set": matched_set,
+            "candidate_sets": info["candidate_sets"],
+            "kernel_found": False,
+            "root_partition_found": False,
+            "game_file_count": info["file_count"],
+        }
+    if lower_name.endswith(".code"):
+        from . import family_recipes
+        pedretti_sets = list(getattr(db, "PEDRETTI_SETS", None) or [])
+        candidates = [
+            e for e in pedretti_sets if e.get("input_kind") == "code_package"
+        ]
+        kits = family_recipes.PEDRETTI_KITS
+        matched_set = None
+        for cand in candidates:
+            k = kits.get(cand["set"])
+            if k is None:
+                continue
+            pub_lower = {p.lower() for p in k.get("packages", [])}
+            pstart = (k.get("package_start") or "").lower()
+            if lower_name in pub_lower or (
+                pstart and lower_name.startswith(pstart)
+            ):
+                matched_set = cand["set"]
+                break
+        return {
+            "system": "pedretti",
+            "source": "code",
+            "game_folder": None,
+            "matched_set": matched_set,
+            "candidate_sets": [c["set"] for c in candidates],
+            "kernel_found": False,
+            "root_partition_found": False,
+            "game_file_count": 0,
+        }
     if spk.is_spk(source_path):
         with spk.SpkPackage(source_path) as pkg:
             collections = _spk_collections(pkg)
@@ -611,7 +676,7 @@ def identify_source(source_path, db=None):
                 "delta_update": False,
             }
         candidates, matched = _identify(scan, db)
-        return {
+        stern_result = {
             "system": "spike2" if scan.game_folder is not None else None,
             "source": "image",
             "game_folder": scan.game_folder,
@@ -621,6 +686,33 @@ def identify_source(source_path, db=None):
             "root_partition_found": scan.root_partition_found,
             "game_file_count": len(scan.game_tree),
         }
+    if stern_result["matched_set"] is None and stern_result["game_folder"] is None:
+        from . import family_builder
+        cgc_info = family_builder.identify_cgc_image(source_path, db)
+        if cgc_info["matched_set"] is not None or cgc_info["candidate_sets"]:
+            return {
+                "system": "cgc",
+                "source": "image",
+                "game_folder": None,
+                "matched_set": cgc_info["matched_set"],
+                "candidate_sets": cgc_info["candidate_sets"],
+                "kernel_found": False,
+                "root_partition_found": False,
+                "game_file_count": cgc_info["file_count"],
+            }
+        totan_info = family_builder.identify_totan_image(source_path, db)
+        if totan_info["matched_set"] is not None or totan_info["candidate_sets"]:
+            return {
+                "system": "pedretti",
+                "source": "image",
+                "game_folder": None,
+                "matched_set": totan_info["matched_set"],
+                "candidate_sets": totan_info["candidate_sets"],
+                "kernel_found": False,
+                "root_partition_found": False,
+                "game_file_count": totan_info["file_count"],
+            }
+    return stern_result
 
 
 def identify_image(image_path, db=None):
@@ -689,6 +781,42 @@ def expected_image(set_name, db=None):
     return None
 
 
+def set_entry(set_name, db=None):
+    """Metadata dict for a known set across all families, or None."""
+    if not set_name:
+        return None
+    db = _load_db(db)
+    lists = (
+        ("SPIKE2_SETS", "spike2"),
+        ("SPIKE1_SETS", "spike1"),
+        ("CGC_SETS", None),
+        ("PEDRETTI_SETS", None),
+        ("SPOOKY_SETS", None),
+        ("PROC_SETS", None),
+    )
+    default_playable = {"windows": True, "macos": True, "linux": True}
+    for attr, fallback_family in lists:
+        for entry in getattr(db, attr, None) or []:
+            if entry.get("set") == set_name:
+                playable = entry.get("playable")
+                return {
+                    "set": entry["set"],
+                    "family": entry.get("family") or fallback_family,
+                    "key_required": bool(entry.get("key_required", False)),
+                    "input_kind": entry.get("input_kind"),
+                    "playable": (
+                        dict(playable)
+                        if isinstance(playable, dict)
+                        else dict(default_playable)
+                    ),
+                    "display_layout": [
+                        dict(d) for d in entry.get("display_layout") or []
+                    ],
+                    "title": entry.get("title"),
+                }
+    return None
+
+
 def sets_index(db=None):
     """[{"set", "folder", "version", "system"}] for every known set.
 
@@ -752,13 +880,95 @@ def _result():
 _SPIKE3_NAME_RE = re.compile(r"spike\s*3", re.IGNORECASE)
 
 
-def build_set(image_path, out_dir, expected_set=None, db=None,
-              progress=None):
-    """Build the set zip for a Stern source (SD-card image or .spk).
+def _family_image_result(image_path, out_dir, expected_set, db, progress,
+                         parts_consent=False, parts_root=None, fetcher=None):
+    """Try the Chicago Gaming and Pedretti TOTAN image builders for
+    an image no Stern set matched. Returns a family result when one
+    of them handled the image, else None. A result counts as
+    handled when it succeeded, was already present, or identified
+    its set (result["set"] is not None); a plain zip that is a
+    decrypted P-ROC update is tried first through
+    build_proc_package and counts the same way. When expected_set
+    names a set in the Chicago Gaming or TOTAN database entries,
+    that builder's result is returned unconditionally."""
+    from . import family_builder
 
-    The system is dispatched structurally (see :func:`_dispatch_system`)
-    before any database matching.  Returns a result dict (see
-    :func:`_result`); failures are reported in the dict, not raised.
+    cgc_sets = list(getattr(db, "CGC_SETS", None) or [])
+    pedretti_sets = list(getattr(db, "PEDRETTI_SETS", None) or [])
+    totan_entry = next(
+        (e for e in pedretti_sets if e.get("input_kind") == "card_image"),
+        None,
+    )
+
+    if expected_set is not None:
+        if any(e.get("set") == expected_set for e in cgc_sets):
+            try:
+                return family_builder.build_cgc_image(
+                    image_path, out_dir, expected_set=expected_set,
+                    db=db, progress=progress)
+            except Exception:
+                return None
+        if totan_entry is not None and totan_entry.get("set") == expected_set:
+            try:
+                return family_builder.build_totan_image(
+                    image_path, out_dir, expected_set=expected_set,
+                    db=db, progress=progress)
+            except Exception:
+                return None
+
+    def _handled(res):
+        return (
+            isinstance(res, dict)
+            and (
+                res.get("success")
+                or res.get("already_present")
+                or res.get("set") is not None
+            )
+        )
+
+    if Path(image_path).name.lower().endswith(".zip"):
+        try:
+            res = family_builder.build_proc_package(
+                image_path, out_dir, expected_set=expected_set, db=db,
+                parts_consent=parts_consent, parts_root=parts_root,
+                fetcher=fetcher, progress=progress)
+            if _handled(res):
+                return res
+        except Exception:
+            pass
+
+    try:
+        res = family_builder.build_cgc_image(
+            image_path, out_dir, expected_set=expected_set,
+            db=db, progress=progress)
+        if _handled(res):
+            return res
+    except Exception:
+        pass
+
+    try:
+        res = family_builder.build_totan_image(
+            image_path, out_dir, expected_set=expected_set,
+            db=db, progress=progress)
+        if _handled(res):
+            return res
+    except Exception:
+        pass
+
+    return None
+
+
+def build_set(image_path, out_dir, expected_set=None, db=None,
+              progress=None, key=None, parts_consent=False,
+              parts_root=None, fetcher=None):
+    """Build the set zip for a Stern or family source.
+
+    The source may be a Stern SD image or .spk, a Spooky .ed, a P-ROC
+    .pkg or decrypted .zip, a Pedretti .code package or kit card image,
+    or a Chicago Gaming / Pedretti card image.
+
+    Returns a result dict (see :func:`_result`); failures are reported
+    in the dict, not raised.
     """
     db = _load_db(db)
     if _SPIKE3_NAME_RE.search(Path(image_path).name):
@@ -768,6 +978,32 @@ def build_set(image_path, out_dir, expected_set=None, db=None,
             "Spike 3 isn't supported — PinMAME doesn't emulate Spike 3, "
             "so no set can be built for it.")
         return result
+    lower_name = Path(image_path).name.lower()
+    if lower_name.endswith(".ed") or lower_name.endswith(".scooby"):
+        from . import family_builder
+        return family_builder.build_spooky_ed(
+            image_path, out_dir, expected_set=expected_set,
+            db=db, progress=progress)
+    if lower_name.endswith(".pkg"):
+        from . import family_builder
+        return family_builder.build_proc_package(
+            image_path, out_dir, expected_set=expected_set, db=db,
+            key=key, parts_consent=parts_consent,
+            parts_root=parts_root, fetcher=fetcher, progress=progress)
+    if lower_name.endswith(".code"):
+        from . import family_builder
+        return family_builder.build_pedretti_set(
+            None, [image_path], out_dir, expected_set=expected_set,
+            db=db, progress=progress)
+    if expected_set is not None and any(
+        e.get("set") == expected_set
+        and e.get("input_kind") == "code_package"
+        for e in (getattr(db, "PEDRETTI_SETS", None) or [])
+    ):
+        from . import family_builder
+        return family_builder.build_pedretti_set(
+            image_path, [], out_dir, expected_set=expected_set,
+            db=db, progress=progress)
     if spk.is_spk(image_path):
         try:
             # The collections stream payloads from the open package,
@@ -797,7 +1033,8 @@ def build_set(image_path, out_dir, expected_set=None, db=None,
         # Unreadable source: the Spike 2 path reports the read error.
         pass
     return _build_set_spike2(image_path, out_dir, expected_set, db,
-                             progress)
+                             progress, parts_consent=parts_consent,
+                             parts_root=parts_root, fetcher=fetcher)
 
 
 def _build_set_spike1(collections, out_dir, expected_set, db, progress,
@@ -957,7 +1194,8 @@ def _build_set_spike1(collections, out_dir, expected_set, db, progress,
 
 
 def _build_set_spike2(image_path, out_dir, expected_set=None, db=None,
-                      progress=None):
+                      progress=None, parts_consent=False, parts_root=None,
+                      fetcher=None):
     """Build a Spike 2 set zip from a Stern SD-card image."""
     db = _load_db(db)
     result = _result()
@@ -976,6 +1214,12 @@ def _build_set_spike2(image_path, out_dir, expected_set=None, db=None,
             candidates, matched = _identify(scan, db)
             result["notes"] = list(scan.notes)
             if matched is None:
+                family = _family_image_result(
+                    image_path, out_dir, expected_set, db, progress,
+                    parts_consent=parts_consent, parts_root=parts_root,
+                    fetcher=fetcher)
+                if family is not None:
+                    return family
                 result["error"] = _NO_SET_ERROR
                 return result
             set_name = matched["set"]

@@ -5,12 +5,14 @@ The rules come from the VPMU README ("Making a table") and `src/cgc/CC_Z5.md`.
 import re
 from dataclasses import dataclass, field
 
-# The Chicago Gaming and FunHouse 2.0 sets: VPMU runs them with the Williams numbers.
-REMAKE_SETS = ("afmr_100", "ccr_115", "ccr_117", "mmr_300", "mbr_103", "pulpf_102", "fh2_11")
+# The Chicago Gaming and Pedretti Gaming sets: VPMU runs them with the Williams numbers.
+REMAKE_SETS = ("afmr_100", "ccr_115", "ccr_117", "mmr_300", "mbr_103", "pulpf_102", "fh2_11",
+               "totanr_0992", "whirltc_070")
 
 # Williams set prefix -> the VPMU set that replaces it.
 REMAKES = (("afm_", "afmr_100"), ("cc_", "ccr_115"), ("mm_", "mmr_300"),
-           ("mb_", "mbr_103"), ("fh_", "fh2_11"))
+           ("mb_", "mbr_103"), ("fh_", "fh2_11"), ("totan_", "totanr_0992"),
+           ("whirl_", "whirltc_070"))
 
 # Cabinet switches spike2.vbs declares itself; a table must not.
 SPIKE2_SWITCHES = ("swCoin[1-4]|swStartButton|swTournament|swLaunch|swTilt|swSlamTilt|"
@@ -103,10 +105,11 @@ def patch(text, set_name=None, modsol=False):
                       "VPMU to run, and a script patch cannot add one.")
     found = load.search(split_comment(s.lines[load_line])[0])
     loader, vbs = found[1], found[3]
-    system = {"spike2.vbs": "spike2", "cgc.vbs": "cgc", "wpc.vbs": "wpc"}.get(vbs.lower())
+    system = {"spike2.vbs": "spike2", "cgc.vbs": "cgc", "wpc.vbs": "wpc",
+              "s11.vbs": "s11"}.get(vbs.lower())
     if system is None:
-        raise Refused("this table loads %s. VPMU only runs tables built on spike2.vbs, cgc.vbs or "
-                      "WPC.VBS." % vbs)
+        raise Refused("this table loads %s. VPMU only runs tables built on spike2.vbs, cgc.vbs, "
+                      "WPC.VBS or S11.VBS." % vbs)
     if s.has(r"^\s*(Private\s+|Public\s+)?Sub\s+(LoadVPMALT|LoadController)\b"):
         raise Refused("this table carries its own copy of controller.vbs's loader subs, which would "
                       "override the ones VPMU needs. Remove them from the script, then patch it again.")
@@ -116,18 +119,28 @@ def patch(text, set_name=None, modsol=False):
     if original is None:
         raise Refused('no cGameName = "..." found in the script.')
     lower = original.lower()
+    allowed_remakes = {
+        "wpc": tuple(r for r in REMAKE_SETS if r != "whirltc_070"),
+        "s11": ("whirltc_070",),
+    }.get(system)
     if set_name:
         chosen = set_name.lower()
-    elif system != "wpc" or lower in REMAKE_SETS:
+    elif allowed_remakes is None or lower in allowed_remakes:
         chosen = lower
     else:
-        chosen = next((new for prefix, new in REMAKES if lower.startswith(prefix)), None)
+        chosen = next((new for prefix, new in REMAKES
+                       if new in allowed_remakes and lower.startswith(prefix)), None)
         if chosen is None:
+            if system == "s11":
+                raise Refused('VPMU has no remake of "%s". VPMU replaces only Whirlwind '
+                              "(Whirlwind: Total Chaos) for S11 tables." % original)
             raise Refused('VPMU has no remake of "%s". It replaces only Attack From Mars, Cactus '
-                          "Canyon, Medieval Madness, Monster Bash and FunHouse." % original)
-    if system == "wpc" and chosen not in REMAKE_SETS:
-        raise Refused('"%s" is not a VPMU set for a WPC table. Choose one of: %s.'
-                      % (chosen, ", ".join(REMAKE_SETS)))
+                          "Canyon, Medieval Madness, Monster Bash, FunHouse and Tales of the "
+                          "Arabian Nights." % original)
+    if allowed_remakes is not None and chosen not in allowed_remakes:
+        label = "a WPC" if system == "wpc" else "an S11"
+        raise Refused('"%s" is not a VPMU set for %s table. Choose one of: %s.'
+                      % (chosen, label, ", ".join(allowed_remakes)))
     if chosen != lower:
         at = s.replace(rx(r'(\bcGameName\s*=\s*)"([^"]*)"'), lambda c: '%s"%s"' % (c[1], chosen))
         changes.append('cGameName "%s" -> "%s" (%s)' % (original, chosen, lines_of(at)))

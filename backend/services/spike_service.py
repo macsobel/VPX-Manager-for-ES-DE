@@ -43,7 +43,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from .spike import nix_layout, set_builder, spk
+from .spike import nix_layout, pkg, set_builder, spk
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +57,10 @@ _EDITIONS = ("le", "pro", "premium", "prem", "se")
 _SET_NAME_RE = re.compile(r"^[a-z0-9]+_\d+[a-z]?$")
 
 _CGAME_RE = re.compile(r'^\s*(?:Const\s+)?cGameName\s*=\s*"([^"]*)"', re.I | re.M)
+_CONTROLLER_GAMENAME_RE = re.compile(r'\bController\.GameName\s*=\s*"([^"]+)"', re.I)
 _LOAD_ALT_RE = re.compile(r"\bLoadVPMALT\b", re.I)
 _VPMU_CONTROLLER_RE = re.compile(r"""CreateObject\s*\(\s*["']VPMU\.Controller["']\s*\)""", re.I)
+_PINMAME_CONTROLLER_RE = re.compile(r"""CreateObject\s*\(\s*["']VPinMAME\.Controller["']\s*\)""", re.I)
 _SYSTEM_VBS_RE = re.compile(r"""["'](?:spike2|cgc)\.vbs["']""", re.I)
 _CGC_VBS_RE = re.compile(r"""["']cgc\.vbs["']""", re.I)
 
@@ -85,6 +87,15 @@ _SPIKE1_VBS_RE = re.compile(r"""["']spike1\.vbs["']""", re.I)
 # the wild carry commented Pro/LE cGameName variants.
 _VBS_COMMENT_RE = re.compile(r"'[^\n]*")
 _SPIKE3_NAME_RE = re.compile(r"spike\s*3", re.I)
+
+
+def _platform_key():
+    """Current OS key matching sets_db playable dicts."""
+    if sys.platform == "darwin":
+        return "macos"
+    if sys.platform == "win32":
+        return "windows"
+    return "linux"
 
 
 # ── Stern SD-image filenames ────────────────────────────────────────
@@ -423,6 +434,24 @@ def inspect_spike_file(path):
         info["detail"] = "a Pedretti Gaming .code package (processed via VPMU --build)"
         return info
 
+    if path.suffix.lower() == ".pkg":
+        info["kind"] = "vpmu_package"
+        info["system"] = None
+        info["detail"] = "a Spooky / American Pinball .pkg game software package"
+        return info
+
+    if path.suffix.lower() == ".ed":
+        info["kind"] = "vpmu_package"
+        info["system"] = "spooky"
+        info["detail"] = "a Spooky .ed game software package"
+        return info
+
+    if path.suffix.lower() == ".scooby":
+        info["kind"] = "vpmu_package"
+        info["system"] = "spooky"
+        info["detail"] = "a Spooky .scooby game software package"
+        return info
+
     if path.suffix.lower() == ".img":
         info["kind"] = "vpmu_package"
         info["detail"] = "a raw disk image (processed via VPMU --build)"
@@ -708,6 +737,9 @@ def _system_for_set(set_name):
         return "cgc"
     if name in _PEDRETTI_SET_NAMES:
         return "pedretti"
+    entry = set_builder.set_entry(name)
+    if entry is not None and entry.get("family"):
+        return entry["family"]
     for row in _sets_db_index():
         if row.get("set") == name:
             return row.get("system")
@@ -717,18 +749,23 @@ def _system_for_set(set_name):
 def check_wiring(script_text):
     """Classify a script: {wiring, c_game_name, map, system}.
 
-    ``wiring`` is ``spike1`` when the script loads PinMAME's Spike 1
-    way (a ``spike1.vbs`` reference, in any loader form) or its
-    ``cGameName`` is a Spike 1 set; ``wired`` when it already loads
-    VPMU's way (LoadVPMALT, or spike2.vbs / cgc.vbs, or making
-    ``VPMU.Controller`` directly, VPMU 1.2.16's way); ``convertible``
-    when a vendored map matches its detect words; else
-    ``unsupported``. ``map`` is the matched map dict for convertible
-    scripts, else None. Comments are stripped before the cGameName
-    and loader matching, so a commented-out ``cGameName`` (Spike 1
-    scripts often carry Pro/LE variants that way) never wins over
-    the live one; map matching still sees the raw text, because the
-    maps' detect words legitimately live in header comments.
+    Returns {"wiring", "c_game_name", "map", "system"}. ``wiring`` is
+    "spike1" for a Spike 1 table (PinMAME), "wired" when the table
+    already runs VPMU's way (a spike2.vbs or cgc.vbs load, or making
+    VPMU.Controller directly; LoadVPMALT alone is not proof, since
+    original tables use it with PinMAME's controller), "pinmame" when
+    the table makes PinMAME's controller instead (an original table,
+    never reclassified as a VPMU one), "convertible" when a vendored
+    map matches an as-yet-unconverted Spike table, and "unsupported"
+    otherwise, including a script that makes both controllers, whose
+    wiring cannot be told from the script alone. ``map`` is the
+    matched vendored map (or None); ``system`` is the required set's
+    system, the loaded system script's, or None. Comments are stripped
+    before the cGameName and loader matching, so a commented-out
+    ``cGameName`` (Spike 1 scripts often carry Pro/LE variants that
+    way) never wins over the live one; map matching still sees the raw
+    text, because the maps' detect words legitimately live in header
+    comments.
     """
     result = {"wiring": "unsupported", "c_game_name": None, "map": None,
               "system": None}
@@ -738,19 +775,27 @@ def check_wiring(script_text):
     found = _CGAME_RE.search(code)
     if found:
         result["c_game_name"] = found.group(1)
+    elif _VPMU_CONTROLLER_RE.search(code):
+        found_gn = _CONTROLLER_GAMENAME_RE.search(code)
+        if found_gn:
+            result["c_game_name"] = found_gn.group(1)
     cg = (result["c_game_name"] or "").lower()
     if _SPIKE1_VBS_RE.search(code) or cg in set_builder.spike1_set_names():
         result["wiring"] = "spike1"
         result["system"] = "spike1"
         return result
-    if _LOAD_ALT_RE.search(code) or _SYSTEM_VBS_RE.search(code) \
-            or _VPMU_CONTROLLER_RE.search(code):
+    has_vpmu_controller = bool(_VPMU_CONTROLLER_RE.search(code))
+    has_pinmame_controller = bool(_PINMAME_CONTROLLER_RE.search(code))
+    if has_vpmu_controller and has_pinmame_controller:
+        # Makes both controllers: which one runs depends on the
+        # script's control flow, so leave the wiring unsupported
+        # (unknown) rather than guessing a family.
+        return result
+    if _SYSTEM_VBS_RE.search(code) or has_vpmu_controller:
         result["wiring"] = "wired"
         result["system"] = _system_for_set(cg) or (
             "cgc" if _CGC_VBS_RE.search(code)
-            else ("spike2" if (_SPIKE2_VBS_RE.search(code)
-                               or _LOAD_ALT_RE.search(code)
-                               or _VPMU_CONTROLLER_RE.search(code)) else None)
+            else ("spike2" if _SPIKE2_VBS_RE.search(code) else None)
         )
         return result
     matched = _match_map(script_text)
@@ -758,6 +803,10 @@ def check_wiring(script_text):
         result["wiring"] = "convertible"
         result["map"] = matched
         result["system"] = _system_for_set(matched.get("set"))
+    elif has_pinmame_controller:
+        # Wired to PinMAME's controller: an original table, not a
+        # VPMU one. It needs no VPMU set and makes no system claim.
+        result["wiring"] = "pinmame"
     return result
 
 
@@ -790,6 +839,17 @@ def expected_for_script(script_text):
     if not required:
         return None
     system = check.get("system") or _system_for_set(required)
+    entry = set_builder.set_entry(required)
+    if entry is not None:
+        key_required = bool(entry.get("key_required", False))
+        family = entry.get("family")
+        playable_here = (
+            (entry.get("playable") or {}).get(_platform_key()) is not False
+        )
+    else:
+        key_required = False
+        family = None
+        playable_here = True
     expected = set_builder.expected_image(required)
     if expected is None:
         return {
@@ -798,8 +858,18 @@ def expected_for_script(script_text):
             "folder": None,
             "version": None,
             "image_display": None,
+            "key_required": key_required,
+            "family": family,
+            "playable_here": playable_here,
         }
-    return {"set": required, "system": system, **expected}
+    return {
+        "set": required,
+        "system": system,
+        **expected,
+        "key_required": key_required,
+        "family": family,
+        "playable_here": playable_here,
+    }
 
 
 # ── Game-code classification ────────────────────────────────────────
@@ -1171,16 +1241,64 @@ def classify_game_code_file(path, required_set):
     known_sets = {row["set"] for row in index}
 
     if kind == "vpmu_package":
-        if required_set:
+        try:
+            ident = set_builder.identify_source(path)
+        except Exception:
+            ident = None
+        matched = ident.get("matched_set") if ident else None
+        if required_set and matched == required_set:
             return {
                 "state": "match",
                 "set": required_set,
-                "detail": info.get("detail") or f"{path.name} will be built via VPMU.",
+                "detail": "This is the game software for the set this table needs.",
+            }
+        if matched and matched != required_set:
+            return {
+                "state": "incompatible",
+                "set": matched,
+                "detail": "This package is for a different set than this table needs.",
+            }
+        if required_set:
+            suffix = path.suffix.lower()
+            suffix_to_kind = {
+                ".pkg": "pkg",
+                ".ed": "ed",
+                ".scooby": "scooby",
+                ".code": "code_package",
+                ".img": "card_image",
+            }
+            fits = suffix == ".7z"
+            if not fits and suffix in suffix_to_kind:
+                entry = set_builder.set_entry(required_set)
+                if (
+                    entry is not None
+                    and entry.get("input_kind") == suffix_to_kind[suffix]
+                ):
+                    fits = True
+            if fits:
+                return {
+                    "state": "match",
+                    "set": required_set,
+                    "detail": (
+                        "This file will be checked against the set this "
+                        "table needs when the set is built."
+                    ),
+                }
+            return {
+                "state": "unrecognized",
+                "set": None,
+                "detail": (
+                    f"{path.name} could not be matched to the {required_set} "
+                    "set this table needs."
+                ),
             }
         return {
             "state": "unrecognized",
             "set": None,
-            "detail": f"{path.name} is a VPMU game package, but this table does not declare a VPMU set.",
+            "detail": (
+                f"{path.name} is a VPMU game package, but this table does "
+                "not declare a VPMU set."
+            ),
         }
 
     if kind == "spk":
@@ -1353,7 +1471,7 @@ def _scan_spike_files(table_folder: Path):
             continue
         for entry in sorted(folder.iterdir()):
             if not entry.is_file() or entry.suffix.lower() not in (
-                    ".zip", ".raw", ".iso", ".spk"):
+                    ".zip", ".raw", ".iso", ".spk", ".pkg", ".ed", ".scooby", ".code"):
                 continue
             info = inspect_spike_file(entry)
             matched_set = None
@@ -1376,6 +1494,20 @@ def _scan_spike_files(table_folder: Path):
                 }
             )
     return rows
+
+
+def _video_key_file_state(roms_dir, set_name):
+    """State of <set_name>.txt in roms_dir: 'ok', 'invalid', or 'missing'."""
+    path = Path(roms_dir) / f"{set_name}.txt"
+    if not path.is_file():
+        return "missing"
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(512)
+    except OSError:
+        return "invalid"
+    text = raw.decode("latin-1").replace("\r", " ").replace("\n", " ")
+    return "ok" if pkg.video_key_digits(text) else "invalid"
 
 
 def table_spike_status(table_folder):
@@ -1423,6 +1555,10 @@ def table_spike_status(table_folder):
         "system": None,
         "spike1_readiness": None,
         "video_key": False,
+        # State of the required set's <set>.txt key file
+        # ("ok" / "invalid" / "missing") for video_key sets.
+        "video_key_file": None,
+        "set_info": None,
     }
     if not table_folder.is_dir():
         status["message"] = "Table folder not found."
@@ -1463,7 +1599,7 @@ def table_spike_status(table_folder):
     status["system"] = system
     status["relevant"] = bool(
         wiring in ("wired", "convertible", "spike1")
-        or any(f["kind"] in ("set_zip", "sd_image", "spk", "spike3")
+        or any(f["kind"] in ("set_zip", "sd_image", "spk", "spike3", "vpmu_package")
                for f in spike_files)
     )
 
@@ -1479,6 +1615,10 @@ def table_spike_status(table_folder):
                 if entry.get("set") == required:
                     status["video_key"] = bool(entry.get("video_key"))
                     break
+            if status["video_key"]:
+                status["video_key_file"] = _video_key_file_state(
+                    roms_dir, required
+                )
         if present:
             invalid = False
             if system == "spike1":
@@ -1494,12 +1634,18 @@ def table_spike_status(table_folder):
             else:
                 status["set_status"] = "present"
                 messages.append(f"{required}.zip is in pinmame/roms.")
-                if status["video_key"] and not (
-                        roms_dir / f"{required}.txt").is_file():
-                    messages.append(
-                        f"This set also needs its video key file: "
-                        f"{required}.txt goes beside {required}.zip in "
-                        "pinmame/roms.")
+                if status["video_key"]:
+                    if status["video_key_file"] == "missing":
+                        messages.append(
+                            f"This set also needs its video key file: "
+                            f"{required}.txt goes beside {required}.zip in "
+                            "pinmame/roms.")
+                    elif status["video_key_file"] == "invalid":
+                        messages.append(
+                            f"The {required}.txt in pinmame/roms holds no "
+                            "video key, so the game's LCD videos will not "
+                            "play until that file holds the key (32 hex "
+                            "digits).")
         else:
             image_match = any(
                 (f["kind"] == "sd_image"
@@ -1535,8 +1681,18 @@ def table_spike_status(table_folder):
 
     if required:
         status["expected"] = set_builder.expected_image(required)
+        entry = set_builder.set_entry(required)
+        if entry is not None:
+            playable = entry.get("playable") or {}
+            status["set_info"] = {
+                "set": entry["set"],
+                "family": entry.get("family"),
+                "key_required": bool(entry.get("key_required", False)),
+                "input_kind": entry.get("input_kind"),
+                "playable_here": playable.get(_platform_key()) is not False,
+            }
     for f in spike_files:
-        if f["kind"] not in ("set_zip", "sd_image", "spk", "spike3"):
+        if f["kind"] not in ("set_zip", "sd_image", "spk", "spike3", "vpmu_package"):
             continue
         base = table_folder if f["location"] == "table" else roms_dir
         classified = classify_game_code_file(base / f["filename"], required)
@@ -1555,6 +1711,13 @@ def table_spike_status(table_folder):
             vpx_path.with_suffix(".nix"), panel=_nix_panel_size()
         )
         status["scoreview_priority"] = _scoreview_priority_info()
+    elif vpx_path is not None and required:
+        layout_entry = set_builder.set_entry(required)
+        layout = (layout_entry or {}).get("display_layout") or []
+        if layout:
+            status["nix"] = nix_layout.inspect_layout(
+                vpx_path.with_suffix(".nix"), layout, panel=_nix_panel_size()
+            )
     return status
 
 
@@ -2104,24 +2267,29 @@ def _check_readiness():
         return None
 
 
-def _ensure_set_placed(table_folder, status, classified):
+def _ensure_set_placed(
+    table_folder, status, classified, key=None, parts_consent=False, fetcher=None
+):
     """Get the required set into pinmame/roms from matching game code.
 
     ``classified`` rows are classify_game_code_file results plus
-    ``file``/``kind``/``location``/``path``. Returns (steps, error):
-    error is None when the set is present afterwards (or was already),
-    else a plain-language message. Cases, in order: already present;
-    a matching set zip already in pinmame/roms under a wrong name
-    (renamed, never overwriting); a matching set zip in the table root
-    (place_set); a matching SD image (set_builder.build_set).
+    ``file``/``kind``/``location``/``path``. Returns (steps, error,
+    build_info): error is None when the set is present afterwards (or
+    was already), else a plain-language message; build_info carries
+    parts_needed and parts_info from any family build. Cases, in order:
+    already present; a matching set zip already in pinmame/roms under a
+    wrong name (renamed, never overwriting); a matching set zip in the
+    table root (place_set); a matching SD image or package
+    (set_builder.build_set).
     """
     steps = []
+    build_info = {"parts_needed": None, "parts_info": []}
     required = status["required_set"]
     if not required:
-        return steps, None
+        return steps, None, build_info
     if status["set_status"] == "present":
         steps.append(f"{required}.zip is already in pinmame/roms.")
-        return steps, None
+        return steps, None, build_info
 
     roms_dir = table_folder / "pinmame" / "roms"
     matches = [c for c in classified if c["state"] == "match"]
@@ -2131,44 +2299,94 @@ def _ensure_set_placed(table_folder, status, classified):
             target = roms_dir / f"{required}.zip"
             if target.exists():
                 steps.append(f"{required}.zip is already in pinmame/roms.")
-                return steps, None
+                return steps, None, build_info
             try:
                 roms_dir.mkdir(parents=True, exist_ok=True)
                 c["path"].rename(target)
             except OSError as e:
-                return steps, f"Could not rename {c['file']} to {required}.zip: {e}"
+                return (
+                    steps,
+                    f"Could not rename {c['file']} to {required}.zip: {e}",
+                    build_info,
+                )
             steps.append(f"Renamed {c['file']} to {required}.zip in pinmame/roms.")
-            return steps, None
+            return steps, None, build_info
 
     for c in matches:
         if c["kind"] == "set_zip" and c["location"] == "table":
             placed = place_set(table_folder, c["file"], expected_set=required)
             if placed["success"] or placed.get("already_present"):
                 steps.append(f"Placed {required}.zip in pinmame/roms.")
-                return steps, None
-            return steps, placed["error"] or "Could not place the set."
+                return steps, None, build_info
+            return steps, placed["error"] or "Could not place the set.", build_info
 
     for c in matches:
         if c["kind"] in ("sd_image", "spk", "vpmu_package"):
             if c["kind"] == "vpmu_package" or _system_for_set(required) in ("cgc", "pedretti"):
+                suffix = Path(c["path"]).suffix.lower()
+                if c["kind"] == "vpmu_package" and suffix in (".pkg", ".ed", ".scooby", ".code"):
+                    built = set_builder.build_set(
+                        c["path"],
+                        out_dir=roms_dir,
+                        expected_set=required,
+                        key=key,
+                        parts_consent=parts_consent,
+                        fetcher=fetcher,
+                    )
+                    build_info = {
+                        "parts_needed": built.get("parts_needed"),
+                        "parts_info": list(built.get("parts_info") or []),
+                    }
+                    if built["success"] or built.get("already_present"):
+                        steps.append(
+                            f"Built {required}.zip from {c['file']}."
+                        )
+                        return steps, None, build_info
+                    if built.get("parts_needed"):
+                        err = built.get("error") or (
+                            f"Additional parts are required to build {required}."
+                        )
+                        return steps, err, build_info
+                    entry = set_builder.set_entry(required)
+                    if entry is not None and entry.get("key_required"):
+                        # The CLI route cannot supply the key this set
+                        # needs, so its error would only mask the build's
+                        # own key guidance. Report the build outcome.
+                        return steps, built["error"] or (
+                            f"Could not build the {required} set from {c['file']}."
+                        ), build_info
                 from backend.services import vpmu_setup
                 cli_res = vpmu_setup.build_rom_set_with_vpmu_cli(c["path"], roms_dir)
                 if cli_res["success"]:
                     steps.append(
                         f"Built {required}.zip from {c['file']} using VPMU."
                     )
-                    return steps, None
+                    return steps, None, build_info
                 return steps, cli_res["error"] or (
                     f"Could not build the {required} set from {c['file']} using VPMU."
-                )
+                ), build_info
             built = set_builder.build_set(
-                c["path"], out_dir=roms_dir, expected_set=required
+                c["path"],
+                out_dir=roms_dir,
+                expected_set=required,
+                key=key,
+                parts_consent=parts_consent,
+                fetcher=fetcher,
             )
+            build_info = {
+                "parts_needed": built.get("parts_needed"),
+                "parts_info": list(built.get("parts_info") or []),
+            }
             if built["success"] or built.get("already_present"):
                 steps.append(
                     f"Built {required}.zip from {c['file']}."
                 )
-                return steps, None
+                return steps, None, build_info
+            if built.get("parts_needed"):
+                err = built.get("error") or (
+                    f"Additional parts are required to build {required}."
+                )
+                return steps, err, build_info
             # Fall back to the VPMU CLI if installed and set_builder could not handle it.
             from backend.services import vpmu_setup
             if vpmu_setup.find_vpmu_cli() is not None:
@@ -2177,12 +2395,12 @@ def _ensure_set_placed(table_folder, status, classified):
                     steps.append(
                         f"Built {required}.zip from {c['file']} using VPMU."
                     )
-                    return steps, None
+                    return steps, None, build_info
             return steps, built["error"] or (
                 f"Could not build the {required} set from {c['file']}."
-            )
+            ), build_info
 
-    return steps, None
+    return steps, None, build_info
 
 
 def _run_spike1_pipeline(table_folder, status, result, staged_files):
@@ -2266,7 +2484,7 @@ def _run_spike1_pipeline(table_folder, status, result, staged_files):
                 "recognized as a known Stern set, so it was not used."
             )
     elif required:
-        place_steps, place_error = _ensure_set_placed(
+        place_steps, place_error, _build_info = _ensure_set_placed(
             table_folder, status, classified)
         steps.extend(place_steps)
         if place_error:
@@ -2302,18 +2520,30 @@ def _run_spike1_pipeline(table_folder, status, result, staged_files):
             {"name": "Game code", "status": "error", "detail": error})
 
     if required and final.get("video_key") and \
-            final["set_status"] == "present" and \
-            not (roms_dir / f"{required}.txt").is_file():
-        stages.append(
-            {
-                "name": "Video key",
-                "status": "error",
-                "detail": (
+            final["set_status"] == "present":
+        key_state = final.get("video_key_file") or _video_key_file_state(
+            roms_dir, required
+        )
+        if key_state != "ok":
+            if key_state == "invalid":
+                key_detail = (
+                    f"The {required}.txt beside {required}.zip in "
+                    "pinmame/roms holds no video key: replace its contents "
+                    "with the set's video key (32 hex digits)."
+                )
+            else:
+                key_detail = (
                     f"This set needs its video key file: "
                     f"{required}.txt goes beside {required}.zip in "
-                    "pinmame/roms (it is not inside the zip)."),
-            }
-        )
+                    "pinmame/roms (it is not inside the zip)."
+                )
+            stages.append(
+                {
+                    "name": "Video key",
+                    "status": "error",
+                    "detail": key_detail,
+                }
+            )
 
     readiness1 = check_spike1_readiness()
     result["spike1_readiness"] = readiness1
@@ -2340,7 +2570,9 @@ def _run_spike1_pipeline(table_folder, status, result, staged_files):
     return result
 
 
-def run_spike_pipeline(table_folder, extra_files=None):
+def run_spike_pipeline(
+    table_folder, extra_files=None, key=None, parts_consent=False, fetcher=None
+):
     """Run the whole Spike setup for one table folder.
 
     Checks (and repairs) VPMU setup readiness, classifies any Stern
@@ -2349,15 +2581,15 @@ def run_spike_pipeline(table_folder, extra_files=None):
     converts the table when it is convertible and its set is present.
     Incompatible or unrecognized game code is never applied.
 
-    ``extra_files`` are game-code files that live OUTSIDE the folder —
+    ``extra_files`` are game-code files that live OUTSIDE the folder:
     an upload's staging copies. A staged SD-card image is built from
     where it sits and is never copied into the folder: the built set
     is the only artifact the pipeline keeps, and the caller clears the
     staging copy when processing ends (success or failure alike).
 
     Returns {"ran", "success", "error", "steps", "match_state",
-    "readiness", "status"}; ``ran`` is False for tables with nothing
-    Spike about them.
+    "readiness", "status", "parts_needed", "parts_info"}; ``ran`` is
+    False for tables with nothing Spike about them.
     """
     table_folder = Path(table_folder)
     result = {
@@ -2369,6 +2601,8 @@ def run_spike_pipeline(table_folder, extra_files=None):
         "match_state": None,
         "readiness": None,
         "status": None,
+        "parts_needed": None,
+        "parts_info": [],
     }
     status = table_spike_status(table_folder)
     result["status"] = status
@@ -2377,7 +2611,9 @@ def run_spike_pipeline(table_folder, extra_files=None):
         extra_path = Path(extra)
         if not extra_path.is_file():
             continue
-        if inspect_spike_file(extra_path)["kind"] in ("sd_image", "spk"):
+        if inspect_spike_file(extra_path)["kind"] in (
+            "sd_image", "spk", "vpmu_package"
+        ):
             staged_sd_files.append(extra_path)
     if not status["relevant"] and not staged_sd_files:
         if _stored_original(table_folder) is not None:
@@ -2408,7 +2644,7 @@ def run_spike_pipeline(table_folder, extra_files=None):
     # Classify the game code on disk against the required set.
     classified = []
     for row in status["spike_files"]:
-        if row["kind"] not in ("set_zip", "sd_image", "spk", "spike3"):
+        if row["kind"] not in ("set_zip", "sd_image", "spk", "spike3", "vpmu_package"):
             continue
         base = (
             table_folder
@@ -2487,9 +2723,16 @@ def run_spike_pipeline(table_folder, extra_files=None):
         # apply: nothing to do in the set steps.
         pass
     else:
-        place_steps, place_error = _ensure_set_placed(
-            table_folder, status, classified
+        place_steps, place_error, build_info = _ensure_set_placed(
+            table_folder,
+            status,
+            classified,
+            key=key,
+            parts_consent=parts_consent,
+            fetcher=fetcher,
         )
+        result["parts_needed"] = build_info.get("parts_needed")
+        result["parts_info"] = build_info.get("parts_info", [])
         steps.extend(place_steps)
         if place_error:
             error = place_error
@@ -2594,6 +2837,59 @@ def run_spike_pipeline(table_folder, extra_files=None):
                 if not error:
                     error = nix_err
 
+    # Generalized form of the Spike 2 stage above for the other VPMU
+    # families, keyed off the sets database's display_layout for the
+    # table's resolved set (which check_wiring also resolves for
+    # scriptless tables from their Controller.GameName literal).
+    if not final.get("is_spike2") and final.get("required_set"):
+        layout_entry = set_builder.set_entry(final["required_set"])
+        layout = (layout_entry or {}).get("display_layout") or []
+        if layout:
+            vpx_path = _find_vpx(table_folder)
+            if vpx_path is not None:
+                panel = _nix_panel_size()
+                nix_res = nix_layout.ensure_layout_nix(
+                    vpx_path, layout, panel=panel
+                )
+                if nix_res.get("ok"):
+                    if nix_res.get("changed"):
+                        verb = (
+                            "Created"
+                            if nix_res["action"] == "created"
+                            else "Updated"
+                        )
+                        detail = (
+                            f"{verb} ScoreView layout "
+                            f"{Path(nix_res['path']).name}."
+                        )
+                        steps.append(detail)
+                    else:
+                        detail = f"{Path(nix_res['path']).name} is valid."
+                    final["nix"] = nix_layout.inspect_layout(
+                        vpx_path.with_suffix(".nix"), layout, panel=panel
+                    )
+                    stages.append(
+                        {
+                            "name": "ScoreView layout (.nix)",
+                            "status": "ok",
+                            "detail": detail,
+                        }
+                    )
+                else:
+                    nix_err = nix_res.get("error") or (
+                        f"Could not write ScoreView layout "
+                        f"{vpx_path.with_suffix('.nix').name}."
+                    )
+                    stages.append(
+                        {
+                            "name": "ScoreView layout (.nix)",
+                            "status": "error",
+                            "detail": nix_err,
+                        }
+                    )
+                    if not error:
+                        error = nix_err
+
     if readiness is not None:
         if readiness.get("ready"):
             stages.append(
@@ -2616,3 +2912,47 @@ def run_spike_pipeline(table_folder, extra_files=None):
     result["error"] = error
     result["success"] = not error
     return result
+
+
+def set_video_key(table_folder, key):
+    """Store a typed video key in <set>.txt beside a video_key Spike 1 set."""
+    table_folder = Path(table_folder)
+    status = table_spike_status(table_folder)
+    required = status.get("required_set")
+    if not status.get("video_key") or not required:
+        return {
+            "success": False,
+            "error": "This table's set does not use a video key.",
+        }
+    if status.get("set_status") != "present":
+        return {
+            "success": False,
+            "error": (
+                "The set is not in pinmame/roms yet: the video key file "
+                "goes beside the set zip, so build or place the set first."
+            ),
+        }
+    roms_dir = table_folder / "pinmame" / "roms"
+    target = roms_dir / f"{required}.txt"
+    if _video_key_file_state(roms_dir, required) == "ok":
+        return {
+            "success": True,
+            "message": f"The video key is in {required}.txt beside the set already.",
+            "status": table_spike_status(table_folder),
+        }
+    digits = pkg.video_key_digits(key or "")
+    if not digits:
+        return {
+            "success": False,
+            "error": "That is not such a key. " + pkg.VIDEO_KEY_FORMAT,
+        }
+    target.write_bytes((digits + "\n").encode("ascii"))
+    return {
+        "success": True,
+        "message": (
+            f"The video key is in {required}.txt beside the set. "
+            "It cannot be checked here: the game's videos show whether "
+            "it is the right one."
+        ),
+        "status": table_spike_status(table_folder),
+    }
