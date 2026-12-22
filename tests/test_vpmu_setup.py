@@ -334,3 +334,28 @@ def test_audit_library_restores_before_status_check(tmp_path):
     assert row["wiring"] == "wired"
     assert row["required_set"] == "swars_131h"
     assert row["gaps"] == []
+
+
+def test_audit_library_writes_nix_for_scriptless_evildead(tmp_path):
+    script = (
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'Set Controller = CreateObject("VPMU.Controller")\n'
+        'Controller.GameName = "evildead_261030"\n'
+        "Controller.Run\n"
+    )
+    table_name = "Evil Dead"
+    folder = make_table(tmp_path, table_name, script)
+    make_set_zip(
+        folder / "pinmame" / "roms" / "evildead_261030.zip",
+        game_id="evildead_261030",
+    )
+
+    result = audit_library(
+        [{"id": 1, "name": table_name, "folder_path": str(folder)}]
+    )
+
+    assert list(folder.glob("*.nix"))
+    assert len(result["tables"]) == 1
+    row = result["tables"][0]
+    assert row["required_set"] == "evildead_261030"
+    assert not any("ScoreView layout" in g for g in row["gaps"])

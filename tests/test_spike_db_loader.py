@@ -44,9 +44,11 @@ from tests.test_spike_sets_data import SNIPPET  # noqa: E402
 
 
 def make_payload(db_version=NEWER_VERSION, title="Demo LE 1.00.0"):
-    """A minimal valid payload with one synthetic set."""
+    """A minimal valid payload with one synthetic set per family."""
+    all_os = {"windows": True, "macos": True, "linux": True}
+    win_only = {"windows": True, "macos": False, "linux": False}
     return {
-        "format_version": 1,
+        "format_version": 3,
         "db_version": db_version,
         "upstream": {"repo": "VPMUnleashed/vpmu", "commit": None},
         "attribution": "Synthetic BSD attribution for tests.",
@@ -56,13 +58,59 @@ def make_payload(db_version=NEWER_VERSION, title="Demo LE 1.00.0"):
                 "set": "demo_100h", "folder": "demo_le", "title": title,
                 "kernel": ["boot/zImage", 20, 0x22222222],
                 "own": [["game", 30, 0x33333333]],
+                "family": "spike2", "input_kind": "card_image",
+                "key_required": False, "parts": [],
+                "playable": dict(all_os),
+                "display_layout": [{"width": 1360, "height": 768}],
             }],
             "spike1_sets": [{
                 "set": "demo1_100", "folder": "demo1", "title": "Demo 1",
                 "video_key": False, "files": [["a.bin", 1, 0x1]],
+                "family": "spike1", "input_kind": "spk",
+                "key_required": False, "parts": [],
+                "playable": dict(all_os), "display_layout": [],
             }],
             "cgc_roms": {"pf": [["pf.bin", 2, 0x2]]},
             "fh2_roms": [["fh.bin", 3, 0x3]],
+            "ww_roms": [["ww.bin", 4, 0x4]],
+            "totan_files": [["totan.bin", 5, 0x5]],
+            "cgc_sets": [{
+                "set": "demo_100", "title": "Demo CGC", "code": "1.00",
+                "roms": "pf",
+                "family": "cgc", "input_kind": "card_image",
+                "key_required": False, "parts": [],
+                "playable": dict(all_os),
+                "display_layout": [{"width": 1280, "height": 768}],
+            }],
+            "pedretti_sets": [{
+                "set": "demo2_10", "title": "Demo Pedretti", "code": "1.0",
+                "roms": "fh2_roms",
+                "family": "pedretti", "input_kind": "code_package",
+                "key_required": False, "parts": [],
+                "playable": dict(all_os), "display_layout": [],
+            }],
+            "spooky_sets": [{
+                "set": "demo3_100", "title": "Demo Spooky", "code": "1.0.0",
+                "files": [["d.bin", 6, 0x6]],
+                "unity": {"version": "2022.3.6f1", "changeset": "abc123"},
+                "family": "spooky", "input_kind": "ed",
+                "key_required": False,
+                "parts": [{"kind": "unity_player",
+                           "detail": "Unity 2022.3.6f1", "approx_mb": 18}],
+                "playable": dict(win_only), "display_layout": [],
+            }],
+            "proc_sets": [{
+                "set": "demo4_100", "title": "Demo AP", "code": "1.0",
+                "package": "demo.pkg", "maker": "American Pinball",
+                "files": [["p.bin", 7, 0x7]], "unity": None,
+                "family": "american_pinball", "input_kind": "pkg",
+                "key_required": True,
+                "parts": [{"kind": "python_kit",
+                           "detail": "Python 2.7 and its packages",
+                           "approx_mb": 32}],
+                "playable": dict(win_only),
+                "display_layout": [{"width": 1366, "height": 768}],
+            }],
         },
     }
 
@@ -170,18 +218,16 @@ def test_corrupt_json_downloaded_ignored(support):
 @pytest.mark.parametrize("mutate", [
     # crc out of range
     lambda p: p["data"]["spike2_root"][0].__setitem__(2, 0x1_0000_0000),
-    # bool size (bool is an int subclass — must be rejected)
+    # bool size (bool is an int subclass, must be rejected)
     lambda p: p["data"]["spike2_root"][0].__setitem__(1, True),
     # missing required key
     lambda p: p["data"].pop("fh2_roms"),
     # bad db_version (not a real date)
     lambda p: p.__setitem__("db_version", "2026-13-40"),
-    # video_key not a real bool
-    lambda p: p["data"]["spike1_sets"][0].__setitem__("video_key", 1),
-    # extra key in a spike2 set dict
-    lambda p: p["data"]["spike2_sets"][0].__setitem__("extra", 1),
     # wrong upstream repo
     lambda p: p["upstream"].__setitem__("repo", "someone/else"),
+    # format_version set back to 1
+    lambda p: p.__setitem__("format_version", 1),
 ])
 def test_schema_invalid_downloaded_ignored(support, mutate):
     support.mkdir()
@@ -190,6 +236,58 @@ def test_schema_invalid_downloaded_ignored(support, mutate):
     write_downloaded(support, payload)
     db = sets_db.load_database(support_dir=support)
     assert db.source == "bundled"
+
+
+@pytest.mark.parametrize("mutate,list_attr", [
+    # video_key not a real bool
+    (lambda p: p["data"]["spike1_sets"][0].__setitem__("video_key", 1), "SPIKE1_SETS"),
+    # wrong family for spike2 set
+    (lambda p: p["data"]["spike2_sets"][0].__setitem__("family", "cgc"), "SPIKE2_SETS"),
+    # invalid part kind
+    (lambda p: p["data"]["spooky_sets"][0]["parts"][0].__setitem__("kind", "other"), "SPOOKY_SETS"),
+    # missing playable OS key
+    (lambda p: p["data"]["spike2_sets"][0]["playable"].pop("linux"), "SPIKE2_SETS"),
+    # cgc_sets roms key not in cgc_roms
+    (lambda p: p["data"]["cgc_sets"][0].__setitem__("roms", "nope"), "CGC_SETS"),
+    # proc_sets family disagrees with maker
+    (lambda p: p["data"]["proc_sets"][0].__setitem__("family", "spooky"), "PROC_SETS"),
+    # missing display_layout height key
+    (lambda p: p["data"]["spike2_sets"][0]["display_layout"][0].pop("height"), "SPIKE2_SETS"),
+])
+def test_per_set_invalid_downloaded_adopted_and_skipped(tmp_path, mutate, list_attr):
+    support = tmp_path / "support"
+    support.mkdir()
+    bundled_file = tmp_path / "bundled.json"
+    bundled_file.write_text(
+        json.dumps(make_payload(db_version=BUNDLED_VERSION, title="Bundled LE")),
+        encoding="utf-8",
+    )
+    payload = make_payload(db_version="2027-06-01")
+    mutate(payload)
+    write_downloaded(support, payload)
+    db = sets_db.load_database(support_dir=support, bundled=bundled_file)
+    assert db.source == "downloaded"
+    assert getattr(db, list_attr) == []
+    assert len(db.skipped_sets) == 1
+    assert db.skipped_sets[0]["reason"]
+
+
+def test_extra_key_in_set_adopted_and_preserved(tmp_path):
+    support = tmp_path / "support"
+    support.mkdir()
+    bundled_file = tmp_path / "bundled.json"
+    bundled_file.write_text(
+        json.dumps(make_payload(db_version=BUNDLED_VERSION, title="Bundled LE")),
+        encoding="utf-8",
+    )
+    payload = make_payload(db_version="2027-06-01")
+    payload["data"]["spike2_sets"][0]["extra"] = 1
+    write_downloaded(support, payload)
+    db = sets_db.load_database(support_dir=support, bundled=bundled_file)
+    assert db.source == "downloaded"
+    assert len(db.SPIKE2_SETS) == 1
+    assert db.SPIKE2_SETS[0]["set"] == "demo_100h"
+    assert db.skipped_sets == []
 
 
 def test_oversized_list_rejected_by_validator():
@@ -213,6 +311,17 @@ def test_parse_database_bytes_roundtrip_shapes():
     assert db.SPIKE1_SETS[0]["files"] == [("a.bin", 1, 0x1)]
     assert db.CGC_ROMS == {"pf": [("pf.bin", 2, 0x2)]}
     assert db.FH2_ROMS == [("fh.bin", 3, 0x3)]
+    assert db.WW_ROMS == [("ww.bin", 4, 0x4)]
+    assert db.TOTAN_FILES == [("totan.bin", 5, 0x5)]
+    assert db.CGC_SETS[0]["roms"] == "pf"
+    assert db.CGC_SETS[0]["family"] == "cgc"
+    assert db.PEDRETTI_SETS[0]["roms"] == "fh2_roms"
+    assert db.SPOOKY_SETS[0]["files"] == [("d.bin", 6, 0x6)]
+    assert db.SPOOKY_SETS[0]["unity"]["version"] == "2022.3.6f1"
+    assert db.PROC_SETS[0]["maker"] == "American Pinball"
+    assert db.PROC_SETS[0]["key_required"] is True
+    assert db.SPIKE2_SETS[0]["family"] == "spike2"
+    assert db.SPIKE2_SETS[0]["display_layout"] == [{"width": 1360, "height": 768}]
     assert db.version == db.db_version == NEWER_VERSION
 
 
@@ -289,9 +398,47 @@ def test_regen_same_day_change_rewrites_with_same_date(tmp_path):
 
 @pytest.mark.parametrize("bad_name", ["../escape", "a/b", "a\\b", "", "..", "."])
 def test_validator_rejects_unsafe_set_and_folder_names(bad_name):
-    base = json.loads(sets_db.bundled_path().read_text(encoding="utf-8"))
     for field in ("set", "folder"):
-        mutated = copy.deepcopy(base)
+        mutated = make_payload()
         mutated["data"]["spike2_sets"][0][field] = bad_name
-        with pytest.raises(sets_db.SetsDBError):
-            sets_db.validate_payload(mutated)
+        raw = json.dumps(mutated).encode("utf-8")
+        db = sets_db.parse_database_bytes(raw, "downloaded")
+        assert db.SPIKE2_SETS == []
+        assert len(db.skipped_sets) == 1
+        assert db.skipped_sets[0]["family"] == "spike2"
+        assert db.skipped_sets[0]["reason"]
+
+
+def test_spooky_scooby_with_folder_loads():
+    payload = make_payload()
+    payload["data"]["spooky_sets"][0]["input_kind"] = "scooby"
+    payload["data"]["spooky_sets"][0]["folder"] = "scooby_doo"
+    raw = json.dumps(payload).encode("utf-8")
+    db = sets_db.parse_database_bytes(raw, "downloaded")
+    assert len(db.SPOOKY_SETS) == 1
+    assert db.SPOOKY_SETS[0]["input_kind"] == "scooby"
+    assert db.SPOOKY_SETS[0]["folder"] == "scooby_doo"
+    assert db.skipped_sets == []
+
+
+def test_top_level_quarantine_loads():
+    payload = make_payload()
+    payload["quarantine"] = [
+        {"set": "mystery_100", "family": "spooky", "reason": "unknown input kind"},
+    ]
+    raw = json.dumps(payload).encode("utf-8")
+    db = sets_db.parse_database_bytes(raw, "downloaded")
+    assert db.quarantine == [
+        {"set": "mystery_100", "family": "spooky", "reason": "unknown input kind"},
+    ]
+    assert db.skipped_sets == []
+
+
+def test_unknown_top_level_and_data_keys_ignored():
+    payload = make_payload()
+    payload["future_top_level"] = {"note": "additive"}
+    payload["data"]["future_section"] = [1, 2, 3]
+    raw = json.dumps(payload).encode("utf-8")
+    db = sets_db.parse_database_bytes(raw, "downloaded")
+    assert len(db.SPIKE2_SETS) == 1
+    assert db.skipped_sets == []

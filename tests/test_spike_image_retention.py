@@ -79,7 +79,7 @@ def fake_readiness(monkeypatch):
 
 
 def _successful_build(calls):
-    def fake_build_set(image_path, out_dir, expected_set=None, db=None, progress=None):
+    def fake_build_set(image_path, out_dir, expected_set=None, db=None, progress=None, **kwargs):
         calls.append(Path(image_path))
         out = Path(out_dir) / f"{expected_set}.zip"
         _make_set_zip(out)
@@ -142,7 +142,7 @@ def test_upload_helper_clears_staging_on_success(tmp_path, monkeypatch):
     staged = _make_sd_image(tmp_path / "staging" / SWARS_IMAGE)
     seen = {}
 
-    def stub_pipeline(folder, extra_files=None):
+    def stub_pipeline(folder, extra_files=None, **kwargs):
         seen["extra"] = extra_files
         return {"ran": True, "success": True, "error": ""}
 
@@ -161,7 +161,7 @@ def test_upload_helper_clears_staging_on_pipeline_error(tmp_path, monkeypatch):
     table = _make_table(tmp_path)
     staged = _make_sd_image(tmp_path / "staging" / SWARS_IMAGE)
 
-    def boom(folder, extra_files=None):
+    def boom(folder, extra_files=None, **kwargs):
         raise RuntimeError("pipeline exploded")
 
     monkeypatch.setattr(spike_service, "run_spike_pipeline", boom)

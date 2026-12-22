@@ -325,9 +325,15 @@ def test_hide_cursor_wizard_default_logic():
     )
 
 
-def test_spike_section_copy_states_spike_1_and_2_only():
+def test_spike_section_copy_names_all_families_at_company_level():
+    # Aaron, Dec 21, 2026: the wizard description names the families at
+    # company level only, with no detail about which tables are
+    # supported and no support levels for unsupported systems.
+    assert "VPMU (optional)" in WIZARD_JS
     assert "Stern Spike 1 &amp; Spike 2" in WIZARD_JS
-    assert "Spike 3 is not supported yet" in WIZARD_JS
+    assert "Spooky Pinball" in WIZARD_JS
+    assert "American Pinball" in WIZARD_JS
+    assert "Spike 3 is not supported yet" not in WIZARD_JS
     assert "wiz-spike-enabled" in WIZARD_JS
 
 

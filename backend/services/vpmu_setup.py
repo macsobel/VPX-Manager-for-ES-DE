@@ -1738,6 +1738,35 @@ def audit_library(tables, **overrides):
                     )
             if not scoreview_priority.get("ok") and scoreview_priority.get("message"):
                 gaps.append(scoreview_priority["message"])
+        elif status.get("required_set"):
+            try:
+                from backend.services.spike import nix_layout, set_builder
+
+                layout_entry = set_builder.set_entry(status["required_set"])
+                layout = (layout_entry or {}).get("display_layout") or []
+            except Exception:
+                layout = []
+            if layout:
+                vpx_path = spike_service._find_vpx(folder_path)
+                if vpx_path is not None and (not nix_info or not nix_info.get("valid")):
+                    try:
+                        panel = scoreview_panel_size(ini_path=ini_path, **overrides)
+                        nix_res = nix_layout.ensure_layout_nix(
+                            vpx_path, layout, panel=panel
+                        )
+                        nix_info = nix_layout.inspect_layout(
+                            vpx_path.with_suffix(".nix"), layout, panel=panel
+                        )
+                        if not nix_res.get("ok") or not nix_info.get("valid"):
+                            gaps.append(
+                                f"Could not set up the ScoreView layout "
+                                f"({vpx_path.with_suffix('.nix').name}) for this table's VPMU displays."
+                            )
+                    except Exception as nix_err:
+                        logger.warning(f"VPMU audit: .nix update failed for {folder}: {nix_err}")
+                        gaps.append(
+                            "The ScoreView layout (.nix) for this table's VPMU displays could not be updated."
+                        )
 
         spike_files = status.get("spike_files") or []
         has_set_zip = any(f.get("kind") == "set_zip" for f in spike_files)

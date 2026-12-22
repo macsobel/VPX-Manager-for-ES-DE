@@ -6,7 +6,9 @@ against the Phase 1 reference set in ~/workspace/spike1-test, which
 verifies real-world recognition when the corpus is on this machine.
 """
 
+import asyncio
 import json
+import logging
 import sys
 import zipfile
 import zlib
@@ -359,6 +361,155 @@ def test_status_video_key_set(monkeypatch, tmp_path):
     assert status["set_status"] == "present"
     assert status["video_key"] is True
     assert "wwe_135h.txt" in status["message"]
+
+
+def _wwe_table_with_set(monkeypatch, tmp_path):
+    monkeypatch.setattr(spike_service, "check_spike1_readiness",
+                        lambda **kw: None)
+    folder = _spike1_table(tmp_path, cgame="wwe_135h", name="WWE")
+    roms = folder / "pinmame" / "roms"
+    roms.mkdir(parents=True)
+    _write_zip(roms / "wwe_135h.zip",
+               {"game": b"g" * 10, "image.bin": b"i" * 20})
+    return folder, roms
+
+
+def test_status_video_key_file_states(monkeypatch, tmp_path):
+    folder, roms = _wwe_table_with_set(monkeypatch, tmp_path)
+    key_file = roms / "wwe_135h.txt"
+
+    # Missing .txt
+    status = spike_service.table_spike_status(folder)
+    assert status["video_key_file"] == "missing"
+    assert "This set also needs its video key file:" in status["message"]
+    assert "holds no video key" not in status["message"]
+
+    # Junk .txt -> invalid
+    key_file.write_text("not a hex key at all\n", encoding="ascii")
+    status = spike_service.table_spike_status(folder)
+    assert status["video_key_file"] == "invalid"
+    assert (
+        "The wwe_135h.txt in pinmame/roms holds no video key"
+        in status["message"]
+    )
+    assert "This set also needs its video key file:" not in status["message"]
+
+    # Valid 32 hex digits with spaces between byte pairs and trailing newline
+    spaced = " ".join(f"{i:02x}" for i in range(16)) + "\n"
+    key_file.write_text(spaced, encoding="ascii")
+    status = spike_service.table_spike_status(folder)
+    assert status["video_key_file"] == "ok"
+    assert "This set also needs its video key file:" not in status["message"]
+    assert "holds no video key" not in status["message"]
+
+
+def test_set_video_key_writes_digits(monkeypatch, tmp_path):
+    folder, roms = _wwe_table_with_set(monkeypatch, tmp_path)
+    digits = "".join(f"{i:02x}" for i in range(16))
+    typed = " ".join(f"0x{digits[i:i + 2]}" for i in range(0, 32, 2))
+
+    res = spike_service.set_video_key(folder, typed)
+    assert res["success"] is True, res
+    assert (roms / "wwe_135h.txt").read_bytes() == (digits + "\n").encode("ascii")
+    assert res["status"]["video_key_file"] == "ok"
+
+
+def test_set_video_key_refuses_bad_format_and_writes_nothing(monkeypatch, tmp_path):
+    folder, roms = _wwe_table_with_set(monkeypatch, tmp_path)
+
+    res = spike_service.set_video_key(folder, "zzzz-not-hex")
+    assert res["success"] is False
+    assert "That is not such a key." in res["error"]
+    assert not (roms / "wwe_135h.txt").exists()
+
+
+def test_set_video_key_leaves_valid_file_alone(monkeypatch, tmp_path):
+    folder, roms = _wwe_table_with_set(monkeypatch, tmp_path)
+    key_file = roms / "wwe_135h.txt"
+    original_bytes = ("11" * 16 + "\n").encode("ascii")
+    key_file.write_bytes(original_bytes)
+    original_mtime = key_file.stat().st_mtime_ns
+
+    res = spike_service.set_video_key(folder, "22" * 16)
+    assert res["success"] is True
+    assert "beside the set already." in res["message"]
+    assert key_file.read_bytes() == original_bytes
+    assert key_file.stat().st_mtime_ns == original_mtime
+
+
+def test_set_video_key_replaces_invalid_file(monkeypatch, tmp_path):
+    folder, roms = _wwe_table_with_set(monkeypatch, tmp_path)
+    key_file = roms / "wwe_135h.txt"
+    key_file.write_text("garbage\n", encoding="ascii")
+
+    digits = "0123456789abcdef0123456789abcdef"
+    res = spike_service.set_video_key(folder, digits)
+    assert res["success"] is True, res
+    assert key_file.read_bytes() == (digits + "\n").encode("ascii")
+    assert res["status"]["video_key_file"] == "ok"
+
+
+def test_set_video_key_wrong_table(monkeypatch, tmp_path):
+    monkeypatch.setattr(spike_service, "check_spike1_readiness",
+                        lambda **kw: None)
+    folder = _spike1_table(tmp_path, cgame="gbust_117h", name="Ghostbusters")
+    roms = folder / "pinmame" / "roms"
+    roms.mkdir(parents=True)
+    _write_zip(roms / "gbust_117h.zip",
+               {"game": b"g" * 10, "image.bin": b"i" * 20})
+
+    res = spike_service.set_video_key(folder, "ab" * 16)
+    assert res["success"] is False
+
+
+def test_video_key_never_leaks(monkeypatch, tmp_path, caplog):
+    folder, roms = _wwe_table_with_set(monkeypatch, tmp_path)
+    digits = "ab" * 16
+    typed = " ".join(["0xab"] * 16)
+
+    with caplog.at_level(logging.DEBUG):
+        res = spike_service.set_video_key(folder, typed)
+
+    assert res["success"] is True
+    assert digits not in json.dumps(res)
+    for record in caplog.records:
+        assert digits not in record.getMessage()
+
+    matches = []
+    for p in folder.rglob("*"):
+        if p.is_file():
+            data = p.read_bytes()
+            if digits.encode("ascii") in data:
+                matches.append(p)
+    assert matches == [roms / "wwe_135h.txt"]
+
+
+def test_video_key_endpoint(monkeypatch, tmp_path):
+    import backend.routers.tools as tools_router
+
+    routes = [
+        r for r in tools_router.router.routes
+        if getattr(r, "path", None) == "/api/tools/spike/video-key"
+        and "POST" in (getattr(r, "methods", None) or set())
+    ]
+    assert len(routes) == 1
+
+    folder, roms = _wwe_table_with_set(monkeypatch, tmp_path)
+
+    async def fake_table_folder(table_id):
+        return folder if table_id == 42 else None
+
+    monkeypatch.setattr(tools_router, "_spike_table_folder", fake_table_folder)
+
+    digits = "cd" * 16
+    req = tools_router.SpikeVideoKeyRequest(table_id=42, key=digits)
+    res = asyncio.run(tools_router.set_spike_video_key(req))
+    assert res["success"] is True
+    assert (roms / "wwe_135h.txt").read_bytes() == (digits + "\n").encode("ascii")
+
+    missing_req = tools_router.SpikeVideoKeyRequest(table_id=999, key=digits)
+    missing_res = asyncio.run(tools_router.set_spike_video_key(missing_req))
+    assert missing_res == {"success": False, "error": "Table not found"}
 
 
 def test_pipeline_places_prebuilt_spike1_set(monkeypatch, tmp_path):

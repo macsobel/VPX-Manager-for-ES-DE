@@ -141,7 +141,7 @@ def _stage_bytes(content: bytes, filename: str) -> Path | None:
 
 
 async def _run_spike_pipeline_if_game_code(
-    table_dir: Path, candidate_paths, staged_paths=(), on_detected=None
+    table_dir: Path, candidate_paths, staged_paths=(), on_detected=None, key=None
 ):
     """Run the Spike pipeline when a candidate file is Stern game code.
 
@@ -177,6 +177,7 @@ async def _run_spike_pipeline_if_game_code(
             spike_service.run_spike_pipeline,
             str(table_dir),
             [str(p) for p in staged_paths],
+            key=key,
         )
     except Exception as e:
         logger.error(f"Spike pipeline failed during upload: {e}")
@@ -1363,13 +1364,16 @@ async def upload_file_to_table(
     file_type: str = Form(...),
     file: UploadFile = File(...),
     job_id: str = Form(""),
+    spike_key: str = Form(""),
 ):
     """Upload one file to an existing table.
 
     When ``job_id`` names a running update job, each successful save
     is recorded on the job so its progress can be polled.
     """
-    result = await _upload_file_to_table_impl(table_id, request, file_type, file)
+    result = await _upload_file_to_table_impl(
+        table_id, request, file_type, file, spike_key=spike_key
+    )
     if job_id and isinstance(result, dict) and result.get("success"):
         _note_job_file_saved(job_id, file.filename or "file", result.get("destination"))
     return result
@@ -1380,6 +1384,7 @@ async def _upload_file_to_table_impl(
     request: Request,
     file_type: str = Form(...),
     file: UploadFile = File(...),
+    spike_key: str = "",
 ):
     """
     Upload a single file to an existing table's folder.
@@ -1420,7 +1425,7 @@ async def _upload_file_to_table_impl(
             is_image = False
         if is_image:
             spike_pipeline = await _run_spike_pipeline_if_game_code(
-                table_dir, [], [staged]
+                table_dir, [], [staged], key=spike_key or None
             )
             roms_dir = table_dir / "pinmame" / "roms"
             if roms_dir.is_dir() and any(roms_dir.glob("*.zip")):
@@ -1454,7 +1459,9 @@ async def _upload_file_to_table_impl(
             "file": filename,
             "destination": str(target),
         }
-        spike_pipeline = await _run_spike_pipeline_if_game_code(table_dir, [target])
+        spike_pipeline = await _run_spike_pipeline_if_game_code(
+            table_dir, [target], key=spike_key or None
+        )
         if spike_pipeline is not None:
             response["spike_pipeline"] = spike_pipeline
         return response
@@ -1760,7 +1767,9 @@ async def _upload_file_to_table_impl(
         response["spike_pipeline"] = spike_pipeline
         response["superseded_conversion"] = True
     else:
-        spike_pipeline = await _run_spike_pipeline_if_game_code(table_dir, [target])
+        spike_pipeline = await _run_spike_pipeline_if_game_code(
+            table_dir, [target], key=spike_key or None
+        )
         if spike_pipeline is not None:
             response["spike_pipeline"] = spike_pipeline
 

@@ -25,6 +25,13 @@ Safety rules:
   backup (``<table>.nix.before-vpmu-<stamp>``) is written first, all
   unrelated sections and visuals are preserved, and the updated file is
   written atomically via temp file + ``os.replace``.
+
+Alongside the Spike 2 single-display API, this module also provides a
+generalized layout-driven API (``ensure_layout_nix`` and friends) for any
+VPMU game with one or more displays: displays are stacked vertically in
+display-id order, fitted as one composed picture into the panel canvas
+when known, and validated or merged using the same backup and atomic-write
+safety rules.
 """
 
 from __future__ import annotations
@@ -633,5 +640,432 @@ def ensure_spike2_nix(vpx_path, panel=None) -> dict:
         return result
     except Exception as e:
         logger.warning(f"Spike: could not update {nix_path.name}: {e}")
+        result["error"] = str(e)
+        return result
+
+
+# Generalized multi-display VPMU layout API.
+
+_VPMU_DISPLAY_SRC_RE = re.compile(
+    r"^ctrl://vpmu/display\?id=(\d+)$", re.IGNORECASE
+)
+
+
+def _normalize_displays(displays) -> list[tuple[int, int]]:
+    """Normalize a sequence of (w, h) pairs or {"width", "height"} dicts."""
+    if not displays:
+        return []
+    out: list[tuple[int, int]] = []
+    for entry in displays:
+        if isinstance(entry, dict):
+            w, h = int(entry["width"]), int(entry["height"])
+        else:
+            w, h = int(entry[0]), int(entry[1])
+        out.append((w, h))
+    return out
+
+
+def composed_canvas(displays) -> tuple[int, int]:
+    """(width, height) of displays stacked vertically in display-id order."""
+    norm = _normalize_displays(displays)
+    if not norm:
+        return (0, 0)
+    return (max(w for w, _h in norm), sum(h for _w, h in norm))
+
+
+def layout_canvas(displays, panel=None) -> tuple[int, int]:
+    """The canvas in effect: valid ``panel`` when given, else composed canvas."""
+    if panel:
+        try:
+            w, h = int(panel[0]), int(panel[1])
+        except (TypeError, ValueError, IndexError):
+            pass
+        else:
+            if w > 0 and h > 0:
+                return (w, h)
+    return composed_canvas(displays)
+
+
+def layout_rects(displays, panel=None) -> list[tuple[int, int, int, int]]:
+    """List of (x, y, w, h) screen rects, one per display in id order."""
+    norm = _normalize_displays(displays)
+    if not norm:
+        return []
+    native: list[tuple[int, int, int, int]] = []
+    y_cur = 0
+    for w, h in norm:
+        native.append((0, y_cur, w, h))
+        y_cur += h
+
+    cw0, ch0 = composed_canvas(norm)
+    cw, ch = layout_canvas(norm, panel)
+    if (cw, ch) == (cw0, ch0):
+        return native
+
+    s = min(cw / cw0, ch / ch0)
+    scaled_w = int(round(cw0 * s))
+    scaled_h = int(round(ch0 * s))
+    ox = (cw - scaled_w) // 2
+    oy = (ch - scaled_h) // 2
+
+    rects: list[tuple[int, int, int, int]] = []
+    for x, y, w, h in native:
+        ex0 = ox + int(round(x * s))
+        ey0 = oy + int(round(y * s))
+        ex1 = ox + int(round((x + w) * s))
+        ey1 = oy + int(round((y + h) * s))
+        ex0 = max(0, min(cw - 1, ex0))
+        ey0 = max(0, min(ch - 1, ey0))
+        rw = max(1, min(cw - ex0, ex1 - ex0))
+        rh = max(1, min(ch - ey0, ey1 - ey0))
+        rects.append((ex0, ey0, rw, rh))
+    return rects
+
+
+def _layout_screen_lines(
+    displays, item_indent: str, prop_indent: str, newline: str, panel=None
+) -> list[str]:
+    norm = _normalize_displays(displays)
+    rects = layout_rects(norm, panel)
+    out: list[str] = []
+    for idx, ((nw, nh), (rx, ry, rw, rh)) in enumerate(zip(norm, rects)):
+        out.extend(
+            [
+                f"{item_indent}- Screen:{newline}",
+                f"{prop_indent}Rect: [{rx},{ry},{rw},{rh}]{newline}",
+                f"{prop_indent}Style: LCD{newline}",
+                f"{prop_indent}Size: [{nw}, {nh}]{newline}",
+                f"{prop_indent}Src: ctrl://VPMU/display?id={idx}{newline}",
+            ]
+        )
+    return out
+
+
+def layout_block(displays, panel=None) -> str:
+    """The canonical ``- ScoreView`` section for ``displays`` and ``panel``."""
+    norm = _normalize_displays(displays)
+    cw, ch = layout_canvas(norm, panel)
+    lines = [
+        "- ScoreView\n",
+        f"\tWidth: {cw}\n",
+        f"\tHeight: {ch}\n",
+        "\tFit: Contain\n",
+        "\n",
+        "\tVisuals:\n",
+    ]
+    lines.extend(_layout_screen_lines(norm, "\t\t", "\t\t\t", "\n", panel))
+    return "".join(lines)
+
+
+def canonical_layout_nix(displays, panel=None) -> str:
+    """A complete canonical ``.nix`` file for ``displays`` and ``panel``."""
+    norm = _normalize_displays(displays)
+    dims = " + ".join(f"{w}x{h}" for w, h in norm)
+    noun = "display" if len(norm) == 1 else "displays"
+    return (
+        f"# ScoreView layout for the VPMU {noun} ({dims})\n\n"
+        + layout_block(norm, panel)
+    )
+
+
+def inspect_layout_text(text: str, displays, panel=None) -> dict:
+    """Validate ``.nix`` text against a VPMU display layout and optional panel."""
+    norm = _normalize_displays(displays)
+    base = {
+        "valid": False,
+        "reason": "",
+        "has_scoreview": False,
+        "has_vpmu_screen": False,
+        "size": None,
+        "rect": None,
+        "canvas": None,
+        "sizes": [],
+        "rects": [],
+    }
+    lines = text.splitlines()
+    bounds = _find_scoreview_bounds(lines)
+    if bounds is None:
+        return {**base, "reason": "missing_scoreview"}
+    sec_start, sec_end = bounds
+    base["has_scoreview"] = True
+
+    _v_idx, _v_ind, screens = _parse_screen_blocks(lines, sec_start, sec_end)
+    if not screens:
+        return {**base, "reason": "missing_screen"}
+
+    vpmu_by_id: dict[int, list[dict]] = {}
+    for scr in screens:
+        src_entry = scr["props"].get("src")
+        if not src_entry:
+            continue
+        m = _VPMU_DISPLAY_SRC_RE.match(src_entry[1])
+        if m:
+            did = int(m.group(1))
+            vpmu_by_id.setdefault(did, []).append(scr)
+
+    if not vpmu_by_id:
+        return {**base, "reason": "missing_src"}
+    base["has_vpmu_screen"] = True
+
+    expected_ids = set(range(len(norm)))
+    if set(vpmu_by_id.keys()) != expected_ids or any(
+        len(vpmu_by_id[i]) != 1 for i in expected_ids
+    ):
+        if 0 in vpmu_by_id:
+            scr0 = vpmu_by_id[0][0]
+            s0 = scr0["props"].get("size")
+            r0 = scr0["props"].get("rect")
+            base["size"] = _parse_size(s0[1]) if s0 else None
+            base["rect"] = _parse_rect(r0[1]) if r0 else None
+        return {**base, "reason": "missing_src"}
+
+    ordered = [vpmu_by_id[i][0] for i in range(len(norm))]
+    found_sizes = []
+    for scr in ordered:
+        size_entry = scr["props"].get("size")
+        found_sizes.append(_parse_size(size_entry[1]) if size_entry else None)
+    base["sizes"] = found_sizes
+    if found_sizes:
+        base["size"] = found_sizes[0]
+
+    for found_sz, expected_sz in zip(found_sizes, norm):
+        if found_sz != expected_sz:
+            return {**base, "reason": "wrong_size"}
+
+    canvas_w, canvas_h = layout_canvas(norm, panel)
+    geo = _section_geometry(lines, sec_start, sec_end)
+    if geo["width"] is not None and geo["height"] is not None:
+        base["canvas"] = (geo["width"][1], geo["height"][1])
+        if base["canvas"] != (canvas_w, canvas_h):
+            return {**base, "reason": "wrong_canvas"}
+
+    expected_rects = layout_rects(norm, panel)
+    found_rects = []
+    for scr in ordered:
+        rect_entry = scr["props"].get("rect")
+        if rect_entry is None:
+            base["rects"] = found_rects
+            if found_rects:
+                base["rect"] = found_rects[0]
+            return {**base, "reason": "missing_rect"}
+        rect_val = _parse_rect(rect_entry[1])
+        if rect_val is None:
+            base["rects"] = found_rects
+            if found_rects:
+                base["rect"] = found_rects[0]
+            return {**base, "reason": "bad_rect"}
+        found_rects.append(rect_val)
+    base["rects"] = found_rects
+    if found_rects:
+        base["rect"] = found_rects[0]
+
+    for rect_val, exp_rect in zip(found_rects, expected_rects):
+        rx, ry, rw, rh = rect_val
+        if rx < 0 or ry < 0 or rx + rw > canvas_w or ry + rh > canvas_h:
+            return {**base, "reason": "wrong_rect"}
+        if rect_val != exp_rect:
+            return {**base, "reason": "wrong_rect"}
+
+    return {**base, "valid": True}
+
+
+def merge_layout_nix_text(text: str, displays, panel=None) -> str:
+    """Return ``text`` merged with the canonical VPMU ScoreView screens.
+
+    Preserves all unrelated sections, comments, and non-VPMU visuals.
+    If ``text`` is already valid for ``displays`` and ``panel``, returns
+    ``text`` unchanged.
+    """
+    norm = _normalize_displays(displays)
+    if not norm:
+        return text
+    if inspect_layout_text(text, norm, panel=panel)["valid"]:
+        return text
+
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=True)
+    plain_lines = [ln.rstrip("\r\n") for ln in lines]
+
+    def _ensure_trailing_nl(lst: list[str]):
+        if lst and not lst[-1].endswith(("\n", "\r")):
+            lst[-1] = lst[-1] + newline
+
+    bounds = _find_scoreview_bounds(plain_lines)
+    if bounds is None:
+        _ensure_trailing_nl(lines)
+        if lines and lines[-1].strip() != "":
+            lines.append(newline)
+        block = layout_block(norm, panel).replace("\n", newline)
+        lines.append(block)
+        return "".join(lines)
+
+    sec_start, sec_end = bounds
+    unit = _detect_indent_unit(plain_lines, sec_start, sec_end)
+
+    v_idx, _v_ind, screens = _parse_screen_blocks(plain_lines, sec_start, sec_end)
+    saved_item_indent = screens[0]["indent"] if screens else None
+    saved_prop_indent = (
+        screens[0]["prop_indent"] if screens and screens[0]["prop_indent"] else None
+    )
+
+    vpmu_screens = [
+        scr
+        for scr in screens
+        if scr["props"].get("src")
+        and _VPMU_DISPLAY_SRC_RE.match(scr["props"]["src"][1])
+    ]
+    if vpmu_screens:
+        for scr in reversed(vpmu_screens):
+            del_end = scr["end"]
+            while del_end > scr["start"] + 1 and not plain_lines[del_end - 1].strip():
+                del_end -= 1
+            del lines[scr["start"]:del_end]
+        plain_lines = [ln.rstrip("\r\n") for ln in lines]
+        sec_start, sec_end = _find_scoreview_bounds(plain_lines)
+
+    canvas_w, canvas_h = layout_canvas(norm, panel)
+    geo = _section_geometry(plain_lines, sec_start, sec_end)
+    child_indent = geo["child_indent"] or unit
+    inserted = False
+    insert_at = sec_start + 1
+    for key, val in (("Width", canvas_w), ("Height", canvas_h)):
+        entry = geo[key.lower()]
+        new_line = f"{child_indent}{key}: {val}{newline}"
+        if entry is not None:
+            lines[entry[0]] = new_line
+        else:
+            lines.insert(insert_at, new_line)
+            insert_at += 1
+            inserted = True
+    if inserted:
+        plain_lines = [ln.rstrip("\r\n") for ln in lines]
+        sec_start, sec_end = _find_scoreview_bounds(plain_lines)
+
+    v_idx, v_ind, screens = _parse_screen_blocks(plain_lines, sec_start, sec_end)
+
+    if v_idx is not None:
+        v_prefix = plain_lines[v_idx][:v_ind]
+        if screens:
+            item_indent = screens[0]["indent"]
+            prop_indent = screens[0]["prop_indent"] or (item_indent + unit)
+        else:
+            item_indent = saved_item_indent or (v_prefix + unit)
+            prop_indent = saved_prop_indent or (item_indent + unit)
+        insert_at = sec_end
+        for i in range(v_idx + 1, sec_end):
+            st = plain_lines[i].strip()
+            if st and not st.startswith("#") and _indent_len(plain_lines[i]) <= v_ind:
+                insert_at = i
+                break
+        while insert_at > v_idx + 1 and not plain_lines[insert_at - 1].strip():
+            insert_at -= 1
+        if insert_at > 0 and not lines[insert_at - 1].endswith(("\n", "\r")):
+            lines[insert_at - 1] = lines[insert_at - 1] + newline
+        new_block = _layout_screen_lines(norm, item_indent, prop_indent, newline, panel)
+        lines[insert_at:insert_at] = new_block
+        return "".join(lines)
+
+    insert_at = sec_end
+    while insert_at > sec_start + 1 and not plain_lines[insert_at - 1].strip():
+        insert_at -= 1
+    if insert_at > 0 and not lines[insert_at - 1].endswith(("\n", "\r")):
+        lines[insert_at - 1] = lines[insert_at - 1] + newline
+    visuals_block = [
+        f"{newline}",
+        f"{unit}Visuals:{newline}",
+        *_layout_screen_lines(norm, unit * 2, unit * 3, newline, panel),
+    ]
+    lines[insert_at:insert_at] = visuals_block
+    return "".join(lines)
+
+
+def inspect_layout(nix_path, displays, panel=None) -> dict:
+    """Inspect a ``<table>.nix`` file on disk against ``displays``. Never raises."""
+    nix_path = Path(nix_path)
+    empty = {
+        "valid": False,
+        "has_scoreview": False,
+        "has_vpmu_screen": False,
+        "size": None,
+        "rect": None,
+        "canvas": None,
+        "sizes": [],
+        "rects": [],
+    }
+    if not nix_path.is_file():
+        return {
+            "exists": False,
+            "reason": "missing",
+            "path": str(nix_path),
+            **empty,
+        }
+    try:
+        text = nix_path.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return {
+            "exists": True,
+            "reason": f"unreadable: {e}",
+            "path": str(nix_path),
+            **empty,
+        }
+    info = inspect_layout_text(text, displays, panel=panel)
+    return {"exists": True, "path": str(nix_path), **info}
+
+
+def ensure_layout_nix(vpx_path, displays, panel=None) -> dict:
+    """Ensure ``<table>.nix`` beside ``vpx_path`` matches ``displays``.
+
+    Creates the file when absent, merges cleanly (with a timestamped
+    backup) when present and missing or wrong, and leaves valid files
+    untouched. ``displays`` entries may be ``{"width", "height"}``
+    dicts or ``(w, h)`` pairs; an empty layout returns ok with no action
+    and never creates or touches a file. Never raises; returns
+    ``{"ok", "changed", "action", "path", "backup", "error"}``.
+    """
+    vpx_path = Path(vpx_path)
+    nix_path = vpx_path.with_suffix(".nix")
+    result = {
+        "ok": False,
+        "changed": False,
+        "action": "none",
+        "path": str(nix_path),
+        "backup": None,
+        "error": "",
+    }
+    try:
+        norm = _normalize_displays(displays)
+        if not norm:
+            result.update({"ok": True, "changed": False, "action": "none"})
+            return result
+
+        if not nix_path.is_file():
+            _write_atomic(nix_path, canonical_layout_nix(norm, panel))
+            result.update({"ok": True, "changed": True, "action": "created"})
+            logger.info(f"VPMU layout: created ScoreView layout {nix_path.name}")
+            return result
+
+        existing = nix_path.read_text(encoding="utf-8", errors="replace")
+        if inspect_layout_text(existing, norm, panel=panel)["valid"]:
+            result.update({"ok": True, "changed": False, "action": "ok"})
+            return result
+
+        merged = merge_layout_nix_text(existing, norm, panel=panel)
+        backup = _backup_nix(nix_path)
+        _write_atomic(nix_path, merged)
+        result.update(
+            {
+                "ok": True,
+                "changed": True,
+                "action": "merged",
+                "backup": str(backup),
+            }
+        )
+        logger.info(
+            f"VPMU layout: updated ScoreView layout {nix_path.name} "
+            f"(backup saved as {backup.name})"
+        )
+        return result
+    except Exception as e:
+        logger.warning(f"VPMU layout: could not update {nix_path.name}: {e}")
         result["error"] = str(e)
         return result

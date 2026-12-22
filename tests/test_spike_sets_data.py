@@ -8,6 +8,7 @@ parser and license-gate tests use small synthetic snippets only.
 """
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -84,6 +85,125 @@ def test_sets_data_shim_matches_loader():
     assert sets_data.SPIKE1_SETS == db.SPIKE1_SETS
     assert sets_data.CGC_ROMS == db.CGC_ROMS
     assert sets_data.FH2_ROMS == db.FH2_ROMS
+    assert sets_data.WW_ROMS == db.WW_ROMS
+    assert sets_data.TOTAN_FILES == db.TOTAN_FILES
+    assert sets_data.CGC_SETS == db.CGC_SETS
+    assert sets_data.PEDRETTI_SETS == db.PEDRETTI_SETS
+    assert sets_data.SPOOKY_SETS == db.SPOOKY_SETS
+    assert sets_data.PROC_SETS == db.PROC_SETS
+
+
+def test_cgc_sets_content():
+    assert len(db.CGC_SETS) == 7
+    by_set = {s["set"]: s for s in db.CGC_SETS}
+    assert by_set["mmr_300"]["roms"] == "mm"
+    assert by_set["mmr_300"]["display_layout"] == [
+        {"width": 1280, "height": 320}
+    ]
+    assert by_set["pulpf_102"]["display_layout"] == []
+    assert by_set["pulpf_102"]["roms"] == "pf"
+    assert all(s["family"] == "cgc" for s in db.CGC_SETS)
+    assert all(s["input_kind"] == "card_image" for s in db.CGC_SETS)
+
+
+def test_pedretti_sets_content():
+    assert len(db.PEDRETTI_SETS) == 3
+    by_set = {s["set"]: s for s in db.PEDRETTI_SETS}
+    assert by_set["fh2_11"]["roms"] == "fh2_roms"
+    assert by_set["fh2_11"]["display_layout"] == [
+        {"width": 1280, "height": 390},
+        {"width": 480, "height": 800},
+    ]
+    assert by_set["whirltc_070"]["roms"] == "ww_roms"
+    totan = by_set["totanr_0992"]
+    assert totan["roms"] == "totan_files"
+    assert totan["input_kind"] == "card_image"
+    assert totan["display_layout"] == [{"width": 1920, "height": 445}]
+
+
+def test_spooky_sets_content():
+    assert len(db.SPOOKY_SETS) == 2
+    by_set = {s["set"]: s for s in db.SPOOKY_SETS}
+    entry = by_set["evildead_261030"]
+    assert entry["unity"] == {
+        "version": "2022.3.6f1",
+        "changeset": "b9e6e7e9fa2d",
+    }
+    assert entry["playable"] == {
+        "windows": True,
+        "macos": False,
+        "linux": False,
+    }
+    assert entry["parts"] == [
+        {"kind": "unity_player", "detail": "Unity 2022.3.6f1", "approx_mb": 18}
+    ]
+    assert entry["key_required"] is False
+    assert entry["input_kind"] == "ed"
+    assert entry["display_layout"] == [{"width": 1280, "height": 720}]
+    assert "folder" not in entry
+    scooby = by_set["scooby_260930"]
+    assert scooby["input_kind"] == "scooby"
+    assert scooby["folder"] == "uptest"
+    assert scooby["unity"] == {
+        "version": "2022.3.36f1",
+        "changeset": "95a4219250e5",
+    }
+    assert scooby["parts"] == [
+        {"kind": "unity_player", "detail": "Unity 2022.3.36f1", "approx_mb": 18}
+    ]
+    assert scooby["display_layout"] == [
+        {"width": 1280, "height": 720},
+        {"width": 540, "height": 960},
+    ]
+    assert scooby["key_required"] is False
+
+
+def test_proc_sets_content():
+    assert len(db.PROC_SETS) == 4
+    by_set = {s["set"]: s for s in db.PROC_SETS}
+    acnc = by_set["acnc_1105"]
+    assert acnc["maker"] == "Spooky Pinball"
+    assert acnc["family"] == "spooky"
+    assert acnc["unity"]["version"] == "2019.3.0b10"
+    assert len(acnc["parts"]) == 2
+    assert acnc["display_layout"] == [{"width": 1368, "height": 768}]
+    assert "folder" not in acnc
+    rickmorty = by_set["rickmorty_230322"]
+    assert rickmorty["maker"] == "Spooky Pinball"
+    assert rickmorty["family"] == "spooky"
+    assert rickmorty["folder"] == "RickAndMorty"
+    assert rickmorty["package"] == "rm-gamecode-20230322.pkg"
+    assert rickmorty["parts"] == [
+        {"kind": "python_kit", "detail": "Python 2.7 and its packages",
+         "approx_mb": 31}
+    ]
+    assert rickmorty["display_layout"] == [{"width": 1368, "height": 768}]
+    houdini = by_set["houdini_211025"]
+    assert houdini["maker"] == "American Pinball"
+    assert houdini["family"] == "american_pinball"
+    assert houdini["display_layout"] == [
+        {"width": 1368, "height": 768},
+        {"width": 640, "height": 480},
+    ]
+    assert all(s["key_required"] is True for s in db.PROC_SETS)
+    assert all(s["input_kind"] == "pkg" for s in db.PROC_SETS)
+
+
+def test_spike_metadata_present():
+    s2 = next(s for s in db.SPIKE2_SETS if s["set"] == "swars_131h")
+    assert s2["family"] == "spike2"
+    assert s2["input_kind"] == "card_image"
+    assert s2["display_layout"] == [{"width": 1360, "height": 768}]
+    assert s2["playable"] == {"windows": True, "macos": True, "linux": True}
+    s1 = next(s for s in db.SPIKE1_SETS if s["set"] == "gbust_117h")
+    assert s1["family"] == "spike1"
+    assert s1["input_kind"] == "spk"
+    assert s1["display_layout"] == []
+
+
+def test_ww_roms_and_totan_files():
+    assert len(db.WW_ROMS) == 2
+    assert len(db.TOTAN_FILES) == 12
 
 
 # ── Parser (synthetic snippet) ──────────────────────────────────────
@@ -121,6 +241,303 @@ def test_parser_synthetic_snippet():
     }
     assert named["kernel"] == ("boot/zImage", 0x005C2EA8, 0xEEC4346E)
     assert named["own"] == inline["own"]
+
+
+SETS_DATA_SNIPPET_PROC = r"""
+static const KnownFile demo_files[] = {
+   { "demo.bin", 0x100, 0x11223344 },
+};
+static const KnownFile demo2_files[] = {
+   { "demo2.bin", 0x200, 0x55667788 },
+};
+const std::span<const KnownFile> ww_roms(demo_files);
+const std::span<const KnownFile> totan_files(demo2_files);
+const SpookyGame spooky_games[] = {
+   { "DemoSpook", "dspook_100", "Demo Spook (1.0)", "1.0", ".ed", "unity", "2020.1.1f1", "cs123", demo_files },
+   { "ScoobyDemo", "scooby_260930", "Scooby Demo (26.09.30)", "26.09.30", ".scooby", "unity", "2022.3.36f1", "cs789", demo2_files, "uptest/" },
+};
+const ProcGame proc_games[] = {
+   { "AC Demo", "ac_100", "AC Demo (1.0)", "1.0", "ac.pkg", "uptest", "2019.3.0b10", "cs456", demo_files, DEMO_KIT },
+   { "H Demo", "h_100", "H Demo (1.0)", "1.0", "h.pkg", nullptr, nullptr, nullptr, demo2_files, DEMO_KIT, "hfolder", "American Pinball", demo_more },
+   { "RM Demo", "rickmorty_230322", "RM Demo (23.03.22)", "23.03.22", "rm.pkg", nullptr, nullptr, nullptr, demo2_files, DEMO_KIT, "RickAndMorty" },
+};
+"""
+
+
+def test_parser_proc_and_spooky_snippet():
+    parsed = regen.parse_sets_data(SETS_DATA_SNIPPET_PROC)
+    assert parsed["ww_roms"] == [("demo.bin", 0x100, 0x11223344)]
+    assert parsed["totan_files"] == [("demo2.bin", 0x200, 0x55667788)]
+    assert len(parsed["spooky_games"]) == 2
+    spooky, scooby = parsed["spooky_games"]
+    assert spooky["set"] == "dspook_100"
+    assert spooky["unity"] == "2020.1.1f1"
+    assert spooky["files"] == [("demo.bin", 0x100, 0x11223344)]
+    assert spooky["folder"] is None
+    assert scooby["set"] == "scooby_260930"
+    assert scooby["extension"] == ".scooby"
+    assert scooby["folder"] == "uptest/"
+    assert len(parsed["proc_games"]) == 3
+    ac_row, h_row, rm_row = parsed["proc_games"]
+    assert ac_row["set"] == "ac_100"
+    assert ac_row["folder"] is None
+    assert ac_row["maker"] is None
+    assert h_row["set"] == "h_100"
+    assert h_row["folder"] == "hfolder"
+    assert h_row["maker"] == "American Pinball"
+    assert rm_row["set"] == "rickmorty_230322"
+    assert rm_row["folder"] == "RickAndMorty"
+    assert rm_row["maker"] is None
+
+
+def test_parser_rejects_malformed_spooky_row():
+    bad_snippet = r"""
+static const KnownFile demo_files[] = {
+   { "demo.bin", 0x100, 0x11223344 },
+};
+const SpookyGame spooky_games[] = {
+   { "DemoSpook", "dspook_100", "Demo Spook (1.0)", "1.0", ".ed", "unity", "2020.1.1f1", "cs123", demo_files },
+   { "Broken", "broken_100", demo_files },
+};
+"""
+    parsed = regen.parse_sets_data(bad_snippet)
+    assert [g["set"] for g in parsed["spooky_games"]] == ["dspook_100"]
+    assert parsed["rows_seen"]["spooky"] == 2
+    assert len(parsed["quarantine"]) == 1
+    q = parsed["quarantine"][0]
+    assert q["set"] == "broken_100"
+    assert q["family"] == "spooky"
+    assert q["reason"]
+    payload = regen.build_payload(parsed, "2026-12-22")
+    assert [s["set"] for s in payload["data"]["spooky_sets"]] == ["dspook_100"]
+    assert payload["quarantine"] == [q]
+
+
+def test_parser_rejects_malformed_proc_row():
+    bad_snippet = r"""
+static const KnownFile demo_files[] = {
+   { "demo.bin", 0x100, 0x11223344 },
+};
+const ProcGame proc_games[] = {
+   { "AC Demo", "ac_100", "AC Demo (1.0)", "1.0", "ac.pkg", "uptest", "2019.3.0b10", "cs456", demo_files, DEMO_KIT },
+   { "Broken", "broken_100", demo_files },
+};
+"""
+    parsed = regen.parse_sets_data(bad_snippet)
+    assert [g["set"] for g in parsed["proc_games"]] == ["ac_100"]
+    assert parsed["rows_seen"]["spooky"] == 2
+    assert len(parsed["quarantine"]) == 1
+    q = parsed["quarantine"][0]
+    assert q["set"] == "broken_100"
+    assert q["family"] == "spooky"
+    assert q["reason"]
+    payload = regen.build_payload(parsed, "2026-12-22")
+    assert [s["set"] for s in payload["data"]["proc_sets"]] == ["ac_100"]
+    assert payload["quarantine"] == [q]
+
+
+def test_generator_quarantines_new_shape_row(tmp_path):
+    snippet = r"""
+static const KnownFile demo_files[] = {
+   { "demo.bin", 0x100, 0x11223344 },
+};
+const SpookyGame spooky_games[] = {
+   { "DemoSpook", "dspook_100", "Demo Spook (1.0)", "1.0", ".ed", "unity", "2020.1.1f1", "cs123", demo_files },
+   { "FutureSpook", "future_100", "Future Spook (1.0)", "1.0", ".ed", "unity", "2023.1.0f1", "cs999", demo_files, "future/", 42 },
+};
+"""
+    parsed = regen.parse_sets_data(snippet)
+    assert [g["set"] for g in parsed["spooky_games"]] == ["dspook_100"]
+    assert parsed["rows_seen"]["spooky"] == 2
+    assert len(parsed["quarantine"]) == 1
+    assert parsed["quarantine"][0]["set"] == "future_100"
+    assert parsed["quarantine"][0]["family"] == "spooky"
+    assert parsed["quarantine"][0]["reason"]
+
+    data_path = tmp_path / "sets_db.json"
+    manifest_path = tmp_path / "sets_db.manifest.json"
+    payload, changed, _old = regen.write_database(
+        parsed, db_version="2026-12-22",
+        data_path=data_path, manifest_path=manifest_path,
+    )
+    assert changed
+    assert [s["set"] for s in payload["data"]["spooky_sets"]] == ["dspook_100"]
+    assert [q["set"] for q in payload["quarantine"]] == ["future_100"]
+
+
+def test_generator_reconciliation_mismatch_fails():
+    unidentifiable_snippet = r"""
+static const KnownFile demo_files[] = {
+   { "demo.bin", 0x100, 0x11223344 },
+};
+const SpookyGame spooky_games[] = {
+   { "DemoSpook", "dspook_100", "Demo Spook (1.0)", "1.0", ".ed", "unity", "2020.1.1f1", "cs123", demo_files },
+   { 1, 2, 3 },
+};
+"""
+    with pytest.raises(ValueError):
+        regen.parse_sets_data(unidentifiable_snippet)
+
+
+def test_render_manifest_includes_quarantined_set_names():
+    parsed = {
+        "quarantine": [
+            {"set": "zeta_100", "family": "spooky", "reason": "bad shape"},
+            {"set": "alpha_100", "family": "cgc", "reason": "unknown span"},
+        ],
+    }
+    payload = regen.build_payload(parsed, "2026-12-22")
+    data_bytes = regen.render_data_file(payload)
+    manifest = json.loads(regen.render_manifest(payload, data_bytes))
+    assert manifest["quarantined"] == ["alpha_100", "zeta_100"]
+
+
+def test_parse_sources_merges_quarantine_and_rows_seen():
+    bad_data = r"""
+static const KnownFile demo_files[] = {
+   { "demo.bin", 0x100, 0x11223344 },
+};
+const ProcGame proc_games[] = {
+   { "Broken AP", "broken_ap_100", "American Pinball", demo_files },
+};
+"""
+    bad_cpp = SETS_CPP_SNIPPET + r"""
+const CgcGame bad_cgc = {
+   "Bad CGC", "bad_cgc_100", 123
+};
+"""
+    merged = regen.parse_sources(bad_data, bad_cpp)
+    assert [q["set"] for q in merged["quarantine"]] == [
+        "broken_ap_100",
+        "bad_cgc_100",
+    ]
+    assert merged["quarantine"][0]["family"] == "american_pinball"
+    assert merged["quarantine"][1]["family"] == "cgc"
+    assert merged["rows_seen"]["american_pinball"] == 1
+    assert merged["rows_seen"]["cgc"] == 3
+    assert merged["rows_seen"]["pedretti"] == 2
+
+
+def test_write_database_build_level_quarantine_and_mismatch(tmp_path):
+    # A spooky row with an unknown extension parses cleanly, fails loader
+    # per-set validation in write_database, and lands in quarantine while
+    # still reconciling against rows_seen.
+    snippet = r"""
+static const KnownFile demo_files[] = {
+   { "demo.bin", 0x100, 0x11223344 },
+};
+const SpookyGame spooky_games[] = {
+   { "DemoSpook", "dspook_100", "Demo Spook (1.0)", "1.0", ".ed", "unity", "2020.1.1f1", "cs123", demo_files },
+   { "NewKind", "newkind_100", "New Kind (1.0)", "1.0", ".future", "unity", "2022.3.6f1", "cs456", demo_files },
+};
+"""
+    parsed = regen.parse_sets_data(snippet)
+    assert len(parsed["spooky_games"]) == 2
+    assert parsed["quarantine"] == []
+
+    data_path = tmp_path / "sets_db.json"
+    manifest_path = tmp_path / "sets_db.manifest.json"
+    payload, changed, _old = regen.write_database(
+        parsed, db_version="2026-12-22",
+        data_path=data_path, manifest_path=manifest_path,
+    )
+    assert changed
+    assert [s["set"] for s in payload["data"]["spooky_sets"]] == ["dspook_100"]
+    assert [q["set"] for q in payload["quarantine"]] == ["newkind_100"]
+    assert payload["quarantine"][0]["family"] == "spooky"
+
+    # A rows_seen mismatch must raise ValueError and write nothing.
+    bad_parsed = regen.parse_sets_data(snippet)
+    bad_parsed["rows_seen"]["spooky"] = 99
+    bad_data_path = tmp_path / "bad_sets_db.json"
+    bad_manifest_path = tmp_path / "bad_sets_db.manifest.json"
+    with pytest.raises(ValueError, match="reconciliation mismatch"):
+        regen.write_database(
+            bad_parsed, db_version="2026-12-22",
+            data_path=bad_data_path, manifest_path=bad_manifest_path,
+        )
+    assert not bad_data_path.exists()
+    assert not bad_manifest_path.exists()
+
+
+def test_build_payload_format_v3_spooky_and_proc():
+    parsed = regen.parse_sets_data(SETS_DATA_SNIPPET_PROC)
+    payload = regen.build_payload(parsed, "2026-12-22")
+    assert payload["format_version"] == 3
+    spooky_by_set = {s["set"]: s for s in payload["data"]["spooky_sets"]}
+    assert spooky_by_set["dspook_100"]["input_kind"] == "ed"
+    assert "folder" not in spooky_by_set["dspook_100"]
+    scooby = spooky_by_set["scooby_260930"]
+    assert scooby["input_kind"] == "scooby"
+    assert scooby["folder"] == "uptest"
+    assert scooby["display_layout"] == [
+        {"width": 1280, "height": 720},
+        {"width": 540, "height": 960},
+    ]
+    assert scooby["parts"] == [
+        {"kind": "unity_player", "detail": "Unity 2022.3.36f1", "approx_mb": 18},
+    ]
+    proc_by_set = {s["set"]: s for s in payload["data"]["proc_sets"]}
+    assert "folder" not in proc_by_set["ac_100"]
+    assert proc_by_set["h_100"]["folder"] == "hfolder"
+    rm = proc_by_set["rickmorty_230322"]
+    assert rm["folder"] == "RickAndMorty"
+    assert rm["maker"] == "Spooky Pinball"
+    assert rm["family"] == "spooky"
+    assert rm["display_layout"] == [{"width": 1368, "height": 768}]
+    assert rm["parts"] == [
+        {"kind": "python_kit", "detail": "Python 2.7 and its packages", "approx_mb": 31},
+    ]
+
+
+SETS_CPP_SNIPPET = r"""
+const CgcGame pf_game = {
+   "Pulp Fiction", "pulpf_102", "Pulp Fiction (1.02)", "1.02",
+   "emmc.img", "/home/pf/app", "/home/pf", ".dat", "assets",
+   false, { "skip.txt" }, { ".bak" }, { "/home/extra" },
+   cgc_roms_pf
+};
+const CgcGame mm_game = {
+   "Medieval Madness", "mmr_300", "Medieval Madness Remake (3.00)", "3.00",
+   VPMU_WPC_REMAKE,
+   cgc_roms_mm
+};
+const PedrettiKit fh2_kit = {
+   "FunHouse 2.0", "fh2_11", "FunHouse 2.0 (1.1)", "1.1",
+   "fh2.img", { "pkg1.bin" }, "pkg1", { "snd1.bin" }, "fw.bin",
+   0x1000, 0x2000, 0xCAFEBABE, "classic.rom", "noclassic.rom",
+   fh2_roms
+};
+namespace totan {
+const char* const set = "totanr_0992";
+const char* const title = "Tales of the Arabian Nights (0.992)";
+const char* const version = "0.992";
+}
+"""
+
+
+def test_parse_sets_cpp_snippet():
+    parsed = regen.parse_sets_cpp(SETS_CPP_SNIPPET)
+    assert len(parsed["cgc_games"]) == 2
+    explicit, macro = parsed["cgc_games"]
+    assert explicit["set"] == "pulpf_102"
+    assert explicit["recursive"] is False
+    assert explicit["roms_span"] == "cgc_roms_pf"
+    assert macro["set"] == "mmr_300"
+    assert macro["emmc"] == "emmc.img"
+    assert macro["program"] == "/home/debian/emumm/emumm"
+    assert macro["recursive"] is True
+    assert "desktop.ini" in macro["skip"]
+    assert len(parsed["pedretti_kits"]) == 1
+    kit = parsed["pedretti_kits"][0]
+    assert kit["set"] == "fh2_11"
+    assert kit["classic_crc"] == 0xCAFEBABE
+    assert isinstance(kit["classic_crc"], int)
+    assert parsed["totan"] == {
+        "set": "totanr_0992",
+        "title": "Tales of the Arabian Nights (0.992)",
+        "version": "0.992",
+    }
 
 
 # ── License gate ────────────────────────────────────────────────────

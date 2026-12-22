@@ -4,7 +4,7 @@ No real network: every check runs against a fake ``opener`` (the
 ``opener(url, timeout) -> bytes`` seam in db_update._fetch), and the
 support directory is a pytest ``tmp_path``.  Fixture databases are
 small payloads the real loader (sets_db.parse_database_bytes) accepts
-(format_version 1, top-level ``db_version`` date, ``upstream`` repo
+(format_version 3, top-level ``db_version`` date, ``upstream`` repo
 stamp, empty data lists).
 """
 
@@ -39,7 +39,7 @@ def _bundled_version():
 
 def _payload_bytes(db_version, attribution="Test attribution", fh2_roms=None):
     obj = {
-        "format_version": 1,
+        "format_version": 3,
         "db_version": db_version,
         "upstream": {"repo": "VPMUnleashed/vpmu", "commit": None},
         "attribution": attribution,
@@ -49,6 +49,12 @@ def _payload_bytes(db_version, attribution="Test attribution", fh2_roms=None):
             "spike1_sets": [],
             "cgc_roms": {},
             "fh2_roms": fh2_roms or [],
+            "ww_roms": [],
+            "totan_files": [],
+            "cgc_sets": [],
+            "pedretti_sets": [],
+            "spooky_sets": [],
+            "proc_sets": [],
         },
     }
     return json.dumps(obj).encode("utf-8")
@@ -56,7 +62,7 @@ def _payload_bytes(db_version, attribution="Test attribution", fh2_roms=None):
 
 def _manifest_bytes(db_version, raw=None, sha256=None, size=None):
     manifest = {
-        "format_version": 1,
+        "format_version": 3,
         "db_version": db_version,
         "data_file": "sets_db.json",
         "sha256": sha256
@@ -314,6 +320,62 @@ def test_current_db_info_reports_last_check(tmp_path):
     assert info["last_check"] == NOW
     assert info["last_check_iso"] is not None
     assert info["last_check_iso"].startswith("2023-11-14")
+
+
+def _write_downloaded_db(tmp_path, mutate):
+    obj = json.loads(sets_db.bundled_path().read_bytes())
+    mutate(obj)
+    target = sets_db.downloaded_path(tmp_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(obj), encoding="utf-8")
+
+
+def test_current_db_info_waiting_sets_from_skipped(tmp_path):
+    def mutate(obj):
+        clone = dict(obj["data"]["spooky_sets"][0])
+        clone["set"] = "waiting_skip_100"
+        clone["input_kind"] = "hologram"
+        obj["data"]["spooky_sets"].append(clone)
+        obj["data"]["spooky_sets"][0]["title"] += " (fixture)"
+
+    _write_downloaded_db(tmp_path, mutate)
+    assert db_update.current_db_info(tmp_path)["waiting_sets"] == [
+        {"set": "waiting_skip_100", "sources": ["skipped"]}
+    ]
+
+
+def test_current_db_info_waiting_sets_from_quarantine(tmp_path):
+    def mutate(obj):
+        obj["quarantine"] = [
+            {"set": "waiting_quar_100", "family": "spooky", "reason": "fixture"}
+        ]
+        obj["data"]["spooky_sets"][0]["title"] += " (fixture)"
+
+    _write_downloaded_db(tmp_path, mutate)
+    assert db_update.current_db_info(tmp_path)["waiting_sets"] == [
+        {"set": "waiting_quar_100", "sources": ["quarantine"]}
+    ]
+
+
+def test_current_db_info_waiting_sets_union_dedupes(tmp_path):
+    def mutate(obj):
+        clone = dict(obj["data"]["spooky_sets"][0])
+        clone["set"] = "waiting_both_100"
+        clone["input_kind"] = "hologram"
+        obj["data"]["spooky_sets"].append(clone)
+        obj["quarantine"] = [
+            {"set": "waiting_both_100", "family": "spooky", "reason": "fixture"}
+        ]
+        obj["data"]["spooky_sets"][0]["title"] += " (fixture)"
+
+    _write_downloaded_db(tmp_path, mutate)
+    assert db_update.current_db_info(tmp_path)["waiting_sets"] == [
+        {"set": "waiting_both_100", "sources": ["quarantine", "skipped"]}
+    ]
+
+
+def test_current_db_info_waiting_sets_empty_when_none(tmp_path):
+    assert db_update.current_db_info(tmp_path)["waiting_sets"] == []
 
 
 # ── Startup thread wrapper ──────────────────────────────────────────

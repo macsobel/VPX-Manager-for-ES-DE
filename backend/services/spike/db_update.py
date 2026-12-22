@@ -291,8 +291,8 @@ def _validate_manifest(raw):
         raise ValueError(f"manifest is not valid JSON: {e}") from e
     if not isinstance(manifest, dict):
         raise ValueError("manifest is not a JSON object")
-    if not _is_int(manifest.get("format_version")) or manifest["format_version"] != 1:
-        raise ValueError("manifest format_version is not 1")
+    if not _is_int(manifest.get("format_version")) or manifest["format_version"] != 3:
+        raise ValueError("manifest format_version is not 3")
     db_version = manifest.get("db_version")
     if not _valid_date_string(db_version):
         version = manifest.get("version")
@@ -510,8 +510,11 @@ def current_db_info(support_dir=None):
     Keys: ``db_version`` (the ``YYYY-MM-DD`` version date, or None),
     ``source`` (``"bundled"`` or ``"downloaded"``), ``version`` (the
     loader's version dict, or None), ``upstream_repo`` /
-    ``upstream_commit`` (the source stamp), and ``last_check`` /
-    ``last_check_iso`` from the update state file.
+    ``upstream_commit`` (the source stamp), ``last_check`` /
+    ``last_check_iso`` from the update state file, and
+    ``waiting_sets`` (the union of the loaded database's skipped sets
+    and quarantine entries, deduped by set name, each with the sources
+    it came from).
     """
     info = {
         "db_version": None,
@@ -521,6 +524,7 @@ def current_db_info(support_dir=None):
         "upstream_commit": None,
         "last_check": None,
         "last_check_iso": None,
+        "waiting_sets": [],
     }
     try:
         support_dir = _resolve_support_dir(support_dir)
@@ -557,6 +561,19 @@ def current_db_info(support_dir=None):
                 value = None
             if isinstance(value, str):
                 info[key] = value
+        by_name = {}
+        for attr, source_name in (
+            ("skipped_sets", "skipped"),
+            ("quarantine", "quarantine"),
+        ):
+            for record in _field(db, attr) or []:
+                name = _field(record, "set")
+                if isinstance(name, str) and name:
+                    by_name.setdefault(name, set()).add(source_name)
+        info["waiting_sets"] = [
+            {"set": name, "sources": sorted(sources)}
+            for name, sources in sorted(by_name.items())
+        ]
     except Exception as e:
         logger.warning(f"sets-db status unavailable: {e}")
     return info

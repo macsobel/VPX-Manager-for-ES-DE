@@ -39,6 +39,7 @@ from backend.services.spike_service import (
     convert_table,
     place_set,
     run_spike_pipeline,
+    set_video_key,
     table_spike_status,
 )
 
@@ -726,6 +727,13 @@ class SpikeConvertRequest(BaseModel):
 
 class SpikeBuildRequest(BaseModel):
     table_id: int
+    key: str | None = None
+    parts_consent: bool = False
+
+
+class SpikeVideoKeyRequest(BaseModel):
+    table_id: int
+    key: str = ""
 
 
 async def _spike_table_folder(table_id: int):
@@ -803,7 +811,26 @@ async def build_spike_table(req: SpikeBuildRequest):
     if folder is None:
         return {"success": False, "error": "Table not found"}
     return _spike_write(
-        req.table_id, folder, run_spike_pipeline, "tool:spike-build"
+        req.table_id,
+        folder,
+        lambda f: run_spike_pipeline(
+            f, key=req.key, parts_consent=req.parts_consent
+        ),
+        "tool:spike-build",
+    )
+
+
+@router.post("/spike/video-key")
+async def set_spike_video_key(req: SpikeVideoKeyRequest):
+    """Store a video key in <set>.txt beside a video_key Spike 1 set."""
+    folder = await _spike_table_folder(req.table_id)
+    if folder is None:
+        return {"success": False, "error": "Table not found"}
+    return _spike_write(
+        req.table_id,
+        folder,
+        lambda f: set_video_key(f, req.key),
+        "tool:spike-video-key",
     )
 
 

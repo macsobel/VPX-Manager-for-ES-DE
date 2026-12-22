@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from backend.services.spike_service import (
+    _required_set_from_check,
     check_wiring,
     convert_table,
     inspect_spike_file,
@@ -208,6 +209,44 @@ def test_check_wiring_extracts_c_game_name():
     script = 'Option Explicit\nConst cGameName = "dpool_116"\nLoadVPM "", "spike2.vbs", 3.61\n'
     result = check_wiring(script)
     assert _field(result, "c_game_name", "cGameName", "game_name") == "dpool_116"
+
+
+def test_check_wiring_scriptless_spooky_is_wired():
+    script = (
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'Set Controller = CreateObject("VPMU.Controller")\n'
+        'Controller.GameName = "evildead_261030"\n'
+        "Controller.Run\n"
+    )
+    result = check_wiring(script)
+    assert result["wiring"] == "wired"
+    assert result["c_game_name"] == "evildead_261030"
+    assert _required_set_from_check(result) == "evildead_261030"
+
+
+def test_check_wiring_scriptless_american_pinball_is_wired():
+    script = (
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'Set Controller = CreateObject("VPMU.Controller")\n'
+        'Controller.GameName = "houdini_211025"\n'
+        "Controller.Run\n"
+    )
+    result = check_wiring(script)
+    assert result["wiring"] == "wired"
+    assert result["c_game_name"] == "houdini_211025"
+
+
+def test_check_wiring_variable_controller_gamename_keeps_c_game_name():
+    script = (
+        'Const cGameName = "dpool_116"\n'
+        'ExecuteGlobal GetTextFile("controller.vbs")\n'
+        'Set Controller = CreateObject("VPMU.Controller")\n'
+        "Controller.GameName = cGameName\n"
+        "Controller.Run\n"
+    )
+    result = check_wiring(script)
+    assert result["wiring"] == "wired"
+    assert result["c_game_name"] == "dpool_116"
 
 
 # ── place_set ───────────────────────────────────────────────────────

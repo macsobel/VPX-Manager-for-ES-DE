@@ -2677,9 +2677,25 @@ const ToolsPage = {
         const lastChecked = info.last_check_iso
             ? `Last checked ${new Date(info.last_check_iso).toLocaleString()}`
             : 'Not checked yet';
+        const waiting = Array.isArray(info.waiting_sets) ? info.waiting_sets : [];
+        let waitingNote = '';
+        if (waiting.length > 0) {
+            const names = waiting.map(w => this._pacEsc(w.set));
+            const lead = names.length === 1
+                ? '1 set needs a newer VPX Manager'
+                : `${names.length} sets need a newer VPX Manager`;
+            const tail = names.length === 1
+                ? 'It will appear once VPX Manager is updated.'
+                : 'They will appear once VPX Manager is updated.';
+            if (names.length <= 5) {
+                waitingNote = `<div style="margin-top: 0.5rem;">${lead}: <strong style="color: var(--text-primary);">${names.join(', ')}</strong>. ${tail}</div>`;
+            } else {
+                waitingNote = `<div style="margin-top: 0.5rem;">${lead}. ${tail}</div><details style="margin-top: 0.25rem;"><summary style="color: var(--text-tertiary); font-size: 0.82rem; cursor: pointer;">Show the ${names.length} sets</summary><div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem; line-height: 1.5;">${names.join(', ')}</div></details>`;
+            }
+        }
         el.innerHTML = `
             <div>Game database: <strong style="color: var(--text-primary);">${this._pacEsc(version)}</strong> (${source}${upstream})</div>
-            <div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">${lastChecked}</div>
+            <div style="color: var(--text-tertiary); font-size: 0.82rem; margin-top: 0.25rem;">${lastChecked}</div>${waitingNote}
         `;
         if (info.db_version) {
             const dbTone = info.outcome === 'error' ? 'muted' : 'emerald';
