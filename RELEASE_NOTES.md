@@ -1,3 +1,23 @@
+## What's New in v93
+
+- **Sets and building for every VPMU family**: The VPMU tool now covers all five families VPMU supports: Spike 1 and Spike 2, Chicago Gaming, Pedretti Gaming, Spooky Pinball, and American Pinball. Sets for every family build in the manager from the game software you supply, including card images, .code packages, and the newer Spooky package formats.
+
+- **Keys and build parts, out in the open**: Some game updates are encrypted. When a set needs a key, the Add and Edit Table pages ask for it beside the set, use it for that build only, and never save it. When a build needs parts VPMU does not ship, the manager says what would be downloaded and asks first; cancelling downloads nothing and stops the build.
+
+- **Key entry matches VPMU 1.3.0**: Keys are accepted in the same forms VPMU 1.3.0 accepts, including spaced and comma-separated hex, with the same guidance wording.
+
+- **Tables recognized across all families**: The tables list and detail view recognize tables for every family, including Spooky and American Pinball tables that start VPMU themselves with no system script. An original game wired for PinMAME is never mistaken for its remake.
+
+- **Script patcher patterns for the new families**: The patcher writes the right VPMU start for each family, covering the Chicago Gaming sets, the WPC and System 11 remakes, and the Pedretti kits, and it leaves tables that are already correct untouched.
+
+- **Per-game display layouts**: Tables for the new families get a display layout matched to their game, including the two-screen games (FunHouse 2.0, Houdini, and Scooby-Doo).
+
+- **A game database that keeps up**: The database moves to a new format built for change. When VPMU adds a game type this version does not know yet, database updates keep working for every table it does know, and the Tools page names any sets that are waiting on a newer VPX Manager instead of passing over them silently.
+
+- **Setup guide wording**: The setup wizard's VPMU section now names all five families it covers.
+
+- **WWE WrestleMania video key**: One Spike 1 set's LCD videos need a key file beside the set. When that file is missing or does not hold a key, the table's detail card offers a video key field and writes the key beside the set; it is not stored anywhere else.
+
 ## What's New in v92
 
 - **Sets database download hardened**: When the manager fetches the Spike sets database, it now validates every redirect before following it, the same protection the plugin catalog download got in v91. A download steered to an unexpected address is refused instead of followed.
