@@ -7,16 +7,20 @@
   "proc_sets": 4,
   "spike1_sets": 18,
   "spike2_root": 25,
-  "spike2_sets": 73,
+  "spike2_sets": 77,
   "spooky_sets": 2,
   "totan_files": 12,
   "ww_roms": 2
  },
  "data_file": "sets_db.json",
- "db_version": "2026-12-22",
+ "db_version": "2026-12-23",
  "format_version": 3,
- "quarantined": [],
- "sha256": "6a66be93351a7d0fc6582c828c175539c3d904d99262b59ba129147e877ae8c0",
- "size": 273103,
- "upstream_commit": "d6391d6965b7220476e6e4f7c55c3a65716e2b7c"
+ "quarantined": [
+  "halloween_119",
+  "tbl_115",
+  "ultraman_119"
+ ],
+ "sha256": "5f30285a3222f6adcd10796ca2ef24ad984458d3198da227cb025a304c91d0d7",
+ "size": 281658,
+ "upstream_commit": "c725e287d8f8ff8c80f208ccb7b9277a91a693e8"
 }

@@ -9004,6 +9004,250 @@
      }
     ],
     "family": "spike2",
+    "folder": "king_kong_le",
+    "input_kind": "card_image",
+    "kernel": [
+     "boot/zImage",
+     6041256,
+     4005835886
+    ],
+    "key_required": false,
+    "own": [
+     [
+      "coil4_lednode-LPC1313-1_44_0.hex",
+      69313,
+      2599265166
+     ],
+     [
+      "coil4node-LPC1112_101-1_44_0.hex",
+      34692,
+      3624268671
+     ],
+     [
+      "coil4node-LPC1112_201-1_44_0.hex",
+      34692,
+      726863185
+     ],
+     [
+      "coil4node-LPC1313-1_44_0.hex",
+      69313,
+      1128113125
+     ],
+     [
+      "conagent",
+      256460,
+      2471350159
+     ],
+     [
+      "game",
+      8992724,
+      1469707552
+     ],
+     [
+      "hdmi_ws2812node-LPC1313-1_44_0.hex",
+      40460,
+      756531820
+     ],
+     [
+      "hdminode-LPC1313-1_44_0.hex",
+      37576,
+      3515333329
+     ],
+     [
+      "lcdnode-LPC1113_302-1_44_0.hex",
+      49125,
+      16028102
+     ],
+     [
+      "magsensornode-LPC812-1_44_0.hex",
+      34692,
+      2142293721
+     ],
+     [
+      "node4-LPC1124_303-1_44_0.hex",
+      40460,
+      1545342879
+     ],
+     [
+      "node4-LPC812-1_44_0.hex",
+      34692,
+      4143404479
+     ],
+     [
+      "pinnode-LPC1112_101-1_44_0.hex",
+      34692,
+      3142950834
+     ],
+     [
+      "pinnode-LPC1112_201-1_44_0.hex",
+      34692,
+      95476404
+     ],
+     [
+      "pinnode-LPC1313-1_44_0.hex",
+      72210,
+      2743510302
+     ],
+     [
+      "tmc2590node-LPC1313-1_44_0.hex",
+      37576,
+      2514047969
+     ],
+     [
+      "tmc5041node-LPC1313-1_44_0.hex",
+      43344,
+      1509825557
+     ],
+     [
+      "ws2812node-LPC1313-1_44_0.hex",
+      40460,
+      3307471708
+     ],
+     [
+      "ws2812pinnode-LPC1313-1_44_0.hex",
+      52009,
+      3618666566
+     ]
+    ],
+    "parts": [],
+    "playable": {
+     "linux": true,
+     "macos": true,
+     "windows": true
+    },
+    "set": "kkong_103h",
+    "title": "King Kong: Myth of Terror Island LE 1.03.0"
+   },
+   {
+    "display_layout": [
+     {
+      "height": 768,
+      "width": 1360
+     }
+    ],
+    "family": "spike2",
+    "folder": "king_kong_pro",
+    "input_kind": "card_image",
+    "kernel": [
+     "boot/zImage",
+     6041256,
+     4005835886
+    ],
+    "key_required": false,
+    "own": [
+     [
+      "coil4_lednode-LPC1313-1_44_0.hex",
+      69313,
+      2599265166
+     ],
+     [
+      "coil4node-LPC1112_101-1_44_0.hex",
+      34692,
+      3624268671
+     ],
+     [
+      "coil4node-LPC1112_201-1_44_0.hex",
+      34692,
+      726863185
+     ],
+     [
+      "coil4node-LPC1313-1_44_0.hex",
+      69313,
+      1128113125
+     ],
+     [
+      "conagent",
+      256460,
+      1618974861
+     ],
+     [
+      "game",
+      8902856,
+      964826559
+     ],
+     [
+      "hdmi_ws2812node-LPC1313-1_44_0.hex",
+      40460,
+      756531820
+     ],
+     [
+      "hdminode-LPC1313-1_44_0.hex",
+      37576,
+      3515333329
+     ],
+     [
+      "lcdnode-LPC1113_302-1_44_0.hex",
+      49125,
+      16028102
+     ],
+     [
+      "magsensornode-LPC812-1_44_0.hex",
+      34692,
+      2142293721
+     ],
+     [
+      "node4-LPC1124_303-1_44_0.hex",
+      40460,
+      1545342879
+     ],
+     [
+      "node4-LPC812-1_44_0.hex",
+      34692,
+      4143404479
+     ],
+     [
+      "pinnode-LPC1112_101-1_44_0.hex",
+      34692,
+      3142950834
+     ],
+     [
+      "pinnode-LPC1112_201-1_44_0.hex",
+      34692,
+      95476404
+     ],
+     [
+      "pinnode-LPC1313-1_44_0.hex",
+      72210,
+      2743510302
+     ],
+     [
+      "tmc2590node-LPC1313-1_44_0.hex",
+      37576,
+      2514047969
+     ],
+     [
+      "tmc5041node-LPC1313-1_44_0.hex",
+      43344,
+      1509825557
+     ],
+     [
+      "ws2812node-LPC1313-1_44_0.hex",
+      40460,
+      3307471708
+     ],
+     [
+      "ws2812pinnode-LPC1313-1_44_0.hex",
+      52009,
+      3618666566
+     ]
+    ],
+    "parts": [],
+    "playable": {
+     "linux": true,
+     "macos": true,
+     "windows": true
+    },
+    "set": "kkong_103",
+    "title": "King Kong: Myth of Terror Island Pro 1.03.0"
+   },
+   {
+    "display_layout": [
+     {
+      "height": 768,
+      "width": 1360
+     }
+    ],
+    "family": "spike2",
     "folder": "jurassic_park_le",
     "input_kind": "card_image",
     "kernel": [
@@ -11913,6 +12157,250 @@
     },
     "set": "ff_105",
     "title": "Foo Fighters Pro 1.05.0"
+   },
+   {
+    "display_layout": [
+     {
+      "height": 768,
+      "width": 1360
+     }
+    ],
+    "family": "spike2",
+    "folder": "foo_fighters_le",
+    "input_kind": "card_image",
+    "kernel": [
+     "boot/zImage",
+     6041256,
+     4005835886
+    ],
+    "key_required": false,
+    "own": [
+     [
+      "coil4_lednode-LPC1313-1_44_0.hex",
+      69313,
+      1046186352
+     ],
+     [
+      "coil4node-LPC1112_101-1_44_0.hex",
+      34692,
+      2266622517
+     ],
+     [
+      "coil4node-LPC1112_201-1_44_0.hex",
+      34692,
+      1551141433
+     ],
+     [
+      "coil4node-LPC1313-1_44_0.hex",
+      69313,
+      887352082
+     ],
+     [
+      "conagent",
+      256460,
+      2330855307
+     ],
+     [
+      "game",
+      62879628,
+      360284948
+     ],
+     [
+      "hdmi_ws2812node-LPC1313-1_44_0.hex",
+      40460,
+      706814606
+     ],
+     [
+      "hdminode-LPC1313-1_44_0.hex",
+      37576,
+      2469536662
+     ],
+     [
+      "lcdnode-LPC1113_302-1_44_0.hex",
+      49125,
+      180653515
+     ],
+     [
+      "magsensornode-LPC812-1_44_0.hex",
+      34692,
+      2034157443
+     ],
+     [
+      "node4-LPC1124_303-1_44_0.hex",
+      40460,
+      3479175483
+     ],
+     [
+      "node4-LPC812-1_44_0.hex",
+      34692,
+      869618921
+     ],
+     [
+      "pinnode-LPC1112_101-1_44_0.hex",
+      34692,
+      254016218
+     ],
+     [
+      "pinnode-LPC1112_201-1_44_0.hex",
+      34692,
+      1502803604
+     ],
+     [
+      "pinnode-LPC1313-1_44_0.hex",
+      72210,
+      4046065927
+     ],
+     [
+      "tmc2590node-LPC1313-1_44_0.hex",
+      37576,
+      102731290
+     ],
+     [
+      "tmc5041node-LPC1313-1_44_0.hex",
+      43344,
+      2832261685
+     ],
+     [
+      "ws2812node-LPC1313-1_44_0.hex",
+      40460,
+      3063217526
+     ],
+     [
+      "ws2812pinnode-LPC1313-1_44_0.hex",
+      52009,
+      1913017390
+     ]
+    ],
+    "parts": [],
+    "playable": {
+     "linux": true,
+     "macos": true,
+     "windows": true
+    },
+    "set": "ff_106h",
+    "title": "Foo Fighters LE 1.06.0"
+   },
+   {
+    "display_layout": [
+     {
+      "height": 768,
+      "width": 1360
+     }
+    ],
+    "family": "spike2",
+    "folder": "foo_fighters_pro",
+    "input_kind": "card_image",
+    "kernel": [
+     "boot/zImage",
+     6041256,
+     4005835886
+    ],
+    "key_required": false,
+    "own": [
+     [
+      "coil4_lednode-LPC1313-1_44_0.hex",
+      69313,
+      1046186352
+     ],
+     [
+      "coil4node-LPC1112_101-1_44_0.hex",
+      34692,
+      2266622517
+     ],
+     [
+      "coil4node-LPC1112_201-1_44_0.hex",
+      34692,
+      1551141433
+     ],
+     [
+      "coil4node-LPC1313-1_44_0.hex",
+      69313,
+      887352082
+     ],
+     [
+      "conagent",
+      256460,
+      2560762035
+     ],
+     [
+      "game",
+      62812148,
+      1351000032
+     ],
+     [
+      "hdmi_ws2812node-LPC1313-1_44_0.hex",
+      40460,
+      706814606
+     ],
+     [
+      "hdminode-LPC1313-1_44_0.hex",
+      37576,
+      2469536662
+     ],
+     [
+      "lcdnode-LPC1113_302-1_44_0.hex",
+      49125,
+      180653515
+     ],
+     [
+      "magsensornode-LPC812-1_44_0.hex",
+      34692,
+      2034157443
+     ],
+     [
+      "node4-LPC1124_303-1_44_0.hex",
+      40460,
+      3479175483
+     ],
+     [
+      "node4-LPC812-1_44_0.hex",
+      34692,
+      869618921
+     ],
+     [
+      "pinnode-LPC1112_101-1_44_0.hex",
+      34692,
+      254016218
+     ],
+     [
+      "pinnode-LPC1112_201-1_44_0.hex",
+      34692,
+      1502803604
+     ],
+     [
+      "pinnode-LPC1313-1_44_0.hex",
+      72210,
+      4046065927
+     ],
+     [
+      "tmc2590node-LPC1313-1_44_0.hex",
+      37576,
+      102731290
+     ],
+     [
+      "tmc5041node-LPC1313-1_44_0.hex",
+      43344,
+      2832261685
+     ],
+     [
+      "ws2812node-LPC1313-1_44_0.hex",
+      40460,
+      3063217526
+     ],
+     [
+      "ws2812pinnode-LPC1313-1_44_0.hex",
+      52009,
+      1913017390
+     ]
+    ],
+    "parts": [],
+    "playable": {
+     "linux": true,
+     "macos": true,
+     "windows": true
+    },
+    "set": "ff_106",
+    "title": "Foo Fighters Pro 1.06.0"
    },
    {
     "display_layout": [
@@ -15990,11 +16478,27 @@
    ]
   ]
  },
- "db_version": "2026-12-22",
+ "db_version": "2026-12-23",
  "format_version": 3,
- "quarantine": [],
+ "quarantine": [
+  {
+   "family": "spooky",
+   "reason": "spooky_games row did not match expected shape",
+   "set": "halloween_119"
+  },
+  {
+   "family": "spooky",
+   "reason": "spooky_games row did not match expected shape",
+   "set": "ultraman_119"
+  },
+  {
+   "family": "spooky",
+   "reason": "data.proc_sets[4].maker: must be one of ['American Pinball', 'Spooky Pinball'] (got 'Dutch Pinball')",
+   "set": "tbl_115"
+  }
+ ],
  "upstream": {
-  "commit": "d6391d6965b7220476e6e4f7c55c3a65716e2b7c",
+  "commit": "c725e287d8f8ff8c80f208ccb7b9277a91a693e8",
   "repo": "VPMUnleashed/vpmu"
  }
 }
