@@ -90,14 +90,14 @@ jobs:
       with:
         python-version: '3.11'
 
-    # Only what the database test subset needs: the subset's imports
-    # (tests/test_spike_sets_data.py, tests/test_spike_db_loader.py,
-    # tests/test_spike_set_builder.py and the backend modules they pull
-    # in) are standard-library only, so pytest alone is enough.
+    # Only what the database test subset needs. The subset is almost
+    # standard-library only, but the set builder pulls in pycryptodome
+    # (pkg.py's AES packaging) and httpx (family_builder.py), both of
+    # which are already in the app's requirements.txt.
     - name: Install test dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install pytest
+        pip install pytest pycryptodome httpx
 
     # License gate lives inside the regen script: if any VPMU source
     # file lacks the exact BSD-3-Clause first line, this step exits
