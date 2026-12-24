@@ -18,6 +18,8 @@ memory.
 
 from __future__ import annotations
 
+import hashlib
+import io
 import os
 import struct
 import zlib
@@ -33,6 +35,10 @@ _SURROUNDING_CHARS = " \t\r\n\u00a0\u200b\ufeff"
 
 PKG_KEY_FORMAT = (
     "The key is 32 characters, or the same key as 64 hex digits (0-9, a-f)."
+)
+OPENPGP_PASSPHRASE_FORMAT = (
+    "The passphrase is typed as it is: every letter, digit and sign counts, "
+    "and capitals too."
 )
 VIDEO_KEY_FORMAT = "The key is 32 hex digits (0-9, a-f)."
 
@@ -52,6 +58,10 @@ _LOCAL_HEADER_SIZE = 30
 
 class PkgError(Exception):
     """Raised when a .pkg file, key, or zip structure is invalid."""
+
+
+class WrongKeyError(PkgError):
+    """Raised when a key or passphrase does not open an encrypted package."""
 
 
 def package_path(name: str) -> str:
@@ -680,3 +690,361 @@ def read_plain_member(path, member: ZipMember):
         raise PkgError(f"Cannot open {name}: {exc}") from exc
     with f:
         yield from read_zip_member(f, member, name)
+
+
+# ── OpenPGP passphrase-encrypted files (RFC 4880) ──────────────────────────
+# Ported from VPMU's rombuild/package.cpp (BSD-3-Clause): reads OpenPGP
+# passphrase-only messages (SKESK tag 3 v4, AES-256, S2K 0/1/3 with SHA-256
+# or SHA-1, SEIPD tag 18 v1, AES-256 OpenPGP CFB, Literal Data tag 11).
+
+_PGP_SKESK = 3
+_PGP_COMPRESSED = 8
+_PGP_SED = 9
+_PGP_MARKER = 10
+_PGP_LITERAL = 11
+_PGP_SEIPD = 18
+
+_PGP_AES256 = 9
+_PGP_SHA1 = 2
+_PGP_SHA256 = 8
+
+
+def _pgp_new_length(first: int, next_byte) -> tuple[int, bool]:
+    if first < 192:
+        return first, False
+    if first < 224:
+        return ((first - 192) << 8) + next_byte() + 192, False
+    if first == 255:
+        v = 0
+        for _ in range(4):
+            v = (v << 8) | next_byte()
+        return v, False
+    return 1 << (first & 0x1F), True
+
+
+def _pgp_header(next_byte) -> tuple[int, int, bool, bool]:
+    """Return (tag, length, partial, indeterminate)."""
+    b = next_byte()
+    if not (b & 0x80):
+        return -1, 0, False, False
+    if b & 0x40:
+        tag = b & 0x3F
+        length, partial = _pgp_new_length(next_byte(), next_byte)
+        return tag, length, partial, False
+    tag = (b >> 2) & 0x0F
+    kind = b & 3
+    if kind == 3:
+        return tag, 0, False, True
+    length = 0
+    for _ in range(1 << kind):
+        length = (length << 8) | next_byte()
+    return tag, length, False, False
+
+
+def _pgp_parse_skesk(f, file: str) -> tuple[int, int, bytes, int, int]:
+    """Parse SKESK header; return (s2k, hash_alg, salt, count, data_at)."""
+    f.seek(0, os.SEEK_END)
+    length = f.tell()
+    at = 0
+
+    def _next() -> int:
+        nonlocal at
+        if at >= length:
+            raise PkgError(f"{file} ends early. Is the file complete?")
+        b = f.read(1)
+        if len(b) != 1:
+            raise PkgError(f"{file} ends early. Is the file complete?")
+        at += 1
+        return b[0]
+
+    other = f"{file} is not a file VPMU can open: "
+    while True:
+        f.seek(at)
+        tag, pkt_len, partial, indeterminate = _pgp_header(_next)
+        if tag != _PGP_MARKER:
+            break
+        at += pkt_len
+
+    if tag != _PGP_SKESK or partial or indeterminate or pkt_len < 4 or pkt_len > 64:
+        raise PkgError(other + "it is not encrypted with a passphrase alone (OpenPGP).")
+    body = bytes(_next() for _ in range(pkt_len))
+    if body[0] != 4 or body[1] != _PGP_AES256:
+        raise PkgError(other + "its cipher is not AES-256.")
+    s2k = body[2]
+    hash_alg = body[3]
+    s2k_sizes = {0: 2, 1: 10, 3: 11}
+    s2k_size = s2k_sizes.get(s2k, 0)
+    if not s2k_size or hash_alg not in (_PGP_SHA256, _PGP_SHA1):
+        raise PkgError(
+            other + "its key is not made of the passphrase with SHA-256 or SHA-1."
+        )
+    if pkt_len != 2 + s2k_size:
+        raise PkgError(
+            other + "its key is a session key of its own, not the passphrase's."
+        )
+    salt = body[4:12] if s2k >= 1 else b""
+    count = body[12] if s2k == 3 else 0
+    return s2k, hash_alg, salt, count, at
+
+
+def _pgp_derive_key(
+    s2k: int, hash_alg: int, salt: bytes, count_byte: int, passphrase: str
+) -> bytes:
+    data = (salt if s2k >= 1 else b"") + passphrase.encode("utf-8")
+    target = len(data)
+    if s2k == 3:
+        target = max(target, (16 + (count_byte & 15)) << ((count_byte >> 4) + 6))
+    if target == 0:
+        hashed = b""
+    else:
+        reps = (target + len(data) - 1) // len(data)
+        hashed = (data * reps)[:target]
+
+    if hash_alg == _PGP_SHA1:
+        out = bytearray()
+        zeros = 0
+        while len(out) < 32:
+            h = hashlib.sha1()
+            if zeros:
+                h.update(b"\x00" * zeros)
+            h.update(hashed)
+            out.extend(h.digest())
+            zeros += 1
+        return bytes(out[:32])
+    return hashlib.sha256(hashed).digest()
+
+
+def _pgp_data_problem(tag: int, version: int) -> str:
+    if tag == _PGP_SED:
+        return "its data has no integrity check (an old OpenPGP kind)."
+    if tag != _PGP_SEIPD:
+        return "no encrypted data follows its passphrase's packet."
+    if version != 1:
+        return "its encrypted data is of a later kind."
+    return ""
+
+
+def openpgp_is_passphrase_file(path) -> bool:
+    """Return True when the file starts with an OpenPGP v4 SKESK packet."""
+    try:
+        with open(os.fspath(path), "rb") as f:
+            h = f.read(3)
+        if len(h) != 3:
+            return False
+        return (h[0] == 0x8C and h[2] == 4) or (
+            h[0] == 0xC3 and h[1] < 192 and h[2] == 4
+        )
+    except OSError:
+        return False
+
+
+def openpgp_unreadable(path) -> str:
+    """Return an error reason if *path* cannot be opened as an OpenPGP
+    AES-256 SEIPD passphrase message, or '' when it can."""
+    fs_path = os.fspath(path)
+    file = os.path.basename(fs_path)
+    try:
+        with open(fs_path, "rb") as f:
+            _s2k, _hash_alg, _salt, _count, data_at = _pgp_parse_skesk(f, file)
+            f.seek(0, os.SEEK_END)
+            length = f.tell()
+            at = data_at
+            f.seek(at)
+
+            def _next() -> int:
+                nonlocal at
+                if at >= length:
+                    raise PkgError(f"{file} ends early. Is the file complete?")
+                b = f.read(1)
+                if len(b) != 1:
+                    raise PkgError(f"{file} ends early. Is the file complete?")
+                at += 1
+                return b[0]
+
+            tag, _pkt_len, _partial, _indet = _pgp_header(_next)
+            version = _next() if tag == _PGP_SEIPD else -1
+            why = _pgp_data_problem(tag, version)
+            if why:
+                return f"{file} is not a file VPMU can open: {why}"
+            return ""
+    except (PkgError, OSError) as exc:
+        return str(exc)
+
+
+class _OpenPgpStream(io.RawIOBase):
+    """Streaming reader over the literal data inside an OpenPGP SEIPD file."""
+
+    def __init__(self, path: str, passphrase: str):
+        self._file = os.path.basename(path)
+        self._f = open(path, "rb")
+        try:
+            s2k, hash_alg, salt, count_byte, data_at = _pgp_parse_skesk(
+                self._f, self._file
+            )
+            key = _pgp_derive_key(s2k, hash_alg, salt, count_byte, passphrase)
+            self._aes = AES.new(key, AES.MODE_ECB)
+            self._f.seek(0, os.SEEK_END)
+            total_len = self._f.tell()
+            self._f.seek(data_at)
+            self._left = total_len - data_at
+
+            tag, pkt_len, partial, indet = _pgp_header(self._file_byte)
+            self._body = self._left if indet else pkt_len
+            self._body_partial = partial
+            version = self._body_byte() if tag == _PGP_SEIPD else -1
+            why = _pgp_data_problem(tag, version)
+            if why:
+                raise PkgError(f"{self._file} is not a file VPMU can open: {why}")
+
+            self._prev = bytearray(16)
+            self._ks = bytearray(self._aes.encrypt(bytes(self._prev)))
+            self._at = 0
+
+            prefix = bytes(self._plain_byte() for _ in range(18))
+            if prefix[14] != prefix[16] or prefix[15] != prefix[17]:
+                raise WrongKeyError(
+                    f"That passphrase does not open {self._file}. "
+                    "Check it and type it again."
+                )
+
+            lit_tag, lit_len, lit_partial, lit_indet = _pgp_header(self._plain_byte)
+            if lit_tag == _PGP_COMPRESSED:
+                raise PkgError(
+                    f"{self._file} is not a file VPMU can open: "
+                    "the file in it is compressed."
+                )
+            if lit_tag != _PGP_LITERAL:
+                raise PkgError(
+                    f"{self._file} is not a file VPMU can open: it holds no file."
+                )
+            self._lit = (1 << 62) if lit_indet else lit_len
+            self._lit_partial = lit_partial
+
+            # Skip literal packet header: format (1), name_len (1), name, date (4)
+            self._lit_byte()
+            name_len = self._lit_byte()
+            for _ in range(name_len + 4):
+                self._lit_byte()
+        except Exception:
+            self._f.close()
+            raise
+
+    def readable(self) -> bool:
+        return True
+
+    def _file_byte(self) -> int:
+        if self._left <= 0:
+            raise PkgError(f"{self._file} ends early. Is the file complete?")
+        b = self._f.read(1)
+        if len(b) != 1:
+            raise PkgError(f"{self._file} ends early. Is the file complete?")
+        self._left -= 1
+        return b[0]
+
+    def _next_body_part(self) -> bool:
+        if not self._body_partial:
+            return False
+        self._body, self._body_partial = _pgp_new_length(
+            self._file_byte(), self._file_byte
+        )
+        return True
+
+    def _body_byte(self) -> int:
+        while self._body == 0:
+            if not self._next_body_part():
+                raise PkgError(f"{self._file} ends early. Is the file complete?")
+        self._body -= 1
+        return self._file_byte()
+
+    def _plain(self, n: int) -> bytes:
+        out = bytearray()
+        while len(out) < n:
+            while self._body == 0:
+                if not self._next_body_part():
+                    return bytes(out)
+            k = min(n - len(out), self._body, self._left)
+            if k <= 0:
+                raise PkgError(f"{self._file} ends early. Is the file complete?")
+            raw = self._f.read(k)
+            if not raw:
+                raise PkgError(f"{self._file} ends early. Is the file complete?")
+            self._body -= len(raw)
+            self._left -= len(raw)
+            buf = bytearray(raw)
+            prev = self._prev
+            ks = self._ks
+            at = self._at
+            aes_enc = self._aes.encrypt
+            for i in range(len(buf)):
+                if at == 16:
+                    ks = bytearray(aes_enc(bytes(prev)))
+                    at = 0
+                c = buf[i]
+                buf[i] = c ^ ks[at]
+                prev[at] = c
+                at += 1
+            self._ks = ks
+            self._at = at
+            out.extend(buf)
+        return bytes(out)
+
+    def _plain_byte(self) -> int:
+        b = self._plain(1)
+        if len(b) != 1:
+            raise PkgError(f"{self._file} ends early. Is the file complete?")
+        return b[0]
+
+    def _next_lit_part(self) -> bool:
+        if not self._lit_partial:
+            return False
+        self._lit, self._lit_partial = _pgp_new_length(
+            self._plain_byte(), self._plain_byte
+        )
+        return True
+
+    def _lit_byte(self) -> int:
+        while self._lit == 0:
+            if not self._next_lit_part():
+                raise PkgError(f"{self._file} ends early. Is the file complete?")
+        self._lit -= 1
+        return self._plain_byte()
+
+    def read(self, size: int = -1) -> bytes:
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
+        if size == 0:
+            return b""
+        chunks = []
+        remaining = size if (size is not None and size > 0) else None
+        while remaining is None or remaining > 0:
+            if self._lit == 0 and not self._next_lit_part():
+                break
+            want = self._lit if remaining is None else min(remaining, self._lit)
+            want = min(want, _CHUNK_SIZE)
+            data = self._plain(want)
+            if not data:
+                break
+            self._lit -= len(data)
+            chunks.append(data)
+            if remaining is not None:
+                remaining -= len(data)
+        return b"".join(chunks)
+
+    def readinto(self, b) -> int:
+        data = self.read(len(b))
+        n = len(data)
+        b[:n] = data
+        return n
+
+    def close(self) -> None:
+        if not self.closed:
+            try:
+                self._f.close()
+            finally:
+                super().close()
+
+
+def open_openpgp(path, passphrase: str) -> io.BufferedReader:
+    """Open an OpenPGP passphrase-encrypted file as a buffered binary stream."""
+    raw = _OpenPgpStream(os.fspath(path), passphrase)
+    return io.BufferedReader(raw, buffer_size=_CHUNK_SIZE)

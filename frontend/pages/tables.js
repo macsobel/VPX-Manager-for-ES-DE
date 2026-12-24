@@ -1183,12 +1183,13 @@ const TablesPage = {
             pedretti: 'Pedretti (VPMU)',
             spooky: 'Spooky (VPMU)',
             american_pinball: 'American Pinball (VPMU)',
+            dutch_pinball: 'Dutch Pinball (VPMU)',
         };
         const rawSystem = (status.set_info && status.set_info.family) || status.system;
         const systemLabel = rawSystem ? (familyLabels[rawSystem] || rawSystem) : '';
         const showPlayLaterNote = Boolean(
             status.set_info
-            && (status.set_info.family === 'spooky' || status.set_info.family === 'american_pinball')
+            && (status.set_info.family === 'spooky' || status.set_info.family === 'american_pinball' || status.set_info.family === 'dutch_pinball')
             && status.set_info.playable_here === false
         );
         return `
@@ -1337,6 +1338,7 @@ const TablesPage = {
         const action = this._spikeActionFor(status);
         const autoFix = this._spikeAutoFixFor(status);
         const showKeyField = Boolean(status.set_info && status.set_info.key_required && status.set_status !== 'present');
+        const isPassphraseKey = Boolean(status.set_info && status.set_info.family === 'spooky' && status.set_info.input_kind === 'pkg');
         const showVideoKeyField = Boolean(
             status.system === 'spike1'
             && status.video_key
@@ -1350,9 +1352,9 @@ const TablesPage = {
                     ${this._spikeStatusHtml(status)}
                     ${showKeyField ? `
                         <div style="margin-top: var(--space-md); margin-bottom: var(--space-md);">
-                            <label for="spike-key-input" style="display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px;">Game software key</label>
-                            <input type="password" class="input-field" id="spike-key-input" autocomplete="off" placeholder="Type or paste the key for this set's game software">
-                            <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">This set's game software is encrypted. Type or paste its key: the key is 32 characters, or the same key as 64 hex digits (0-9, a-f). It is used for this build only and is never saved.</div>
+                            <label for="spike-key-input" style="display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px;">${isPassphraseKey ? 'Game software passphrase' : 'Game software key'}</label>
+                            <input type="password" class="input-field" id="spike-key-input" autocomplete="off" placeholder="${isPassphraseKey ? "Type or paste the passphrase for this set's game software" : "Type or paste the key for this set's game software"}">
+                            <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">${isPassphraseKey ? "This set's game software is encrypted. Type or paste its passphrase: it is typed as it is, every letter, digit and sign counts, and capitals too. It is used for this build only and is never saved." : "This set's game software is encrypted. Type or paste its key: the key is 32 characters, or the same key as 64 hex digits (0-9, a-f). It is used for this build only and is never saved."}</div>
                         </div>
                     ` : ''}
                     ${showVideoKeyField ? `

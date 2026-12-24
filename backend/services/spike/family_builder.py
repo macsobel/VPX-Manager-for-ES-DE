@@ -23,7 +23,7 @@ from typing import NamedTuple
 
 import httpx
 
-from . import diskimg, family_recipes, pkg, set_builder, sets_db
+from . import diskimg, family_recipes, pkg, pyinstaller, set_builder, sets_db
 from .set_builder import BuildError
 
 __all__ = [
@@ -379,21 +379,35 @@ def _list_tar_bytes(data: bytes):
     return _list_tar_stream(io.BytesIO(data))
 
 
-def _list_tar_gz(path):
+@contextlib.contextmanager
+def _open_gz_stream(path, open_raw=None):
+    if open_raw is None:
+        with gzip.open(os.fspath(path), "rb") as gz:
+            yield gz
+        return
+    raw = open_raw()
+    try:
+        with gzip.GzipFile(fileobj=raw, mode="rb") as gz:
+            yield gz
+    finally:
+        raw.close()
+
+
+def _list_tar_gz(path, open_raw=None):
     """Stream the gzipped tar at path once and return its regular files."""
     try:
-        with gzip.open(os.fspath(path), "rb") as gz:
+        with _open_gz_stream(path, open_raw=open_raw) as gz:
             return _list_tar_stream(gz)
-    except BuildError:
+    except (BuildError, pkg.PkgError):
         raise
     except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
         raise BuildError("not a gzipped tar") from exc
 
 
-def _tar_member_chunks(path, entry):
+def _tar_member_chunks(path, entry, open_raw=None):
     """Stream the gzipped tar again, skip to entry.offset, yield entry.size bytes."""
     try:
-        with gzip.open(os.fspath(path), "rb") as gz:
+        with _open_gz_stream(path, open_raw=open_raw) as gz:
             if entry.offset > 0 and not _skip_exact_stream(gz, entry.offset):
                 raise BuildError("not a gzipped tar")
             remaining = entry.size
@@ -403,7 +417,7 @@ def _tar_member_chunks(path, entry):
                     raise BuildError("not a gzipped tar")
                 remaining -= len(chunk)
                 yield chunk
-    except BuildError:
+    except (BuildError, pkg.PkgError):
         raise
     except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
         raise BuildError("not a gzipped tar") from exc
@@ -450,12 +464,14 @@ def _match_spooky_ed(code_map, basename, db):
     return candidates, chosen
 
 
-def identify_spooky_ed(package_path, db=None):
+def identify_spooky_ed(package_path, db=None, key=None):
     """{"matched_set": <set name or None>, "candidate_sets": [...],
     "file_count": <members in the code map, 0 when unreadable>} for
-    a Spooky .ed package: list the tar, build the code map, and run
-    the same identification build_spooky_ed uses (ROM sizes, code
-    prefix tie-break). Never raises."""
+    a Spooky .ed / .scooby / OpenPGP .pkg package: list the tar, build
+    the code map, and run the same identification build_spooky_ed uses
+    (ROM sizes, code prefix tie-break). For an encrypted OpenPGP .pkg
+    without a key, match by the database's recorded package prefix.
+    Never raises, and never stores the key anywhere."""
     try:
         db = _load_db(db)
         package_path = Path(package_path)
@@ -469,8 +485,33 @@ def identify_spooky_ed(package_path, db=None):
             and lower_name.endswith("." + e["input_kind"].lower())
         ]
         candidate_sets = [c["set"] for c in candidates]
+        is_openpgp = lower_name.endswith(".pkg") and pkg.openpgp_is_passphrase_file(
+            package_path
+        )
+        open_raw = None
+        if is_openpgp:
+            if key is None:
+                matched = None
+                for cand in candidates:
+                    pkg_prefix = (cand.get("package") or "").lower()
+                    if pkg_prefix and lower_name.startswith(pkg_prefix):
+                        matched = cand["set"]
+                        break
+                return {
+                    "matched_set": matched,
+                    "candidate_sets": candidate_sets,
+                    "file_count": 0,
+                }
+            passphrase = key.rstrip("\r\n")
+            if not passphrase:
+                return {
+                    "matched_set": None,
+                    "candidate_sets": candidate_sets,
+                    "file_count": 0,
+                }
+            open_raw = lambda p=package_path, pw=passphrase: pkg.open_openpgp(p, pw)
         try:
-            tar_entries = _list_tar_gz(package_path)
+            tar_entries = _list_tar_gz(package_path, open_raw=open_raw)
         except Exception:
             return {
                 "matched_set": None,
@@ -508,9 +549,15 @@ def identify_spooky_ed(package_path, db=None):
 
 
 def build_spooky_ed(
-    package_path, out_dir, expected_set=None, db=None, platform=None, progress=None
+    package_path,
+    out_dir,
+    expected_set=None,
+    db=None,
+    key=None,
+    platform=None,
+    progress=None,
 ):
-    """Build a PinMAME ROM set from a Spooky Pinball .ed package."""
+    """Build a PinMAME ROM set from a Spooky Pinball .ed / .scooby / .pkg package."""
     db = _load_db(db)
     platform = _resolve_platform(platform)
     result = _family_result()
@@ -525,9 +572,39 @@ def build_spooky_ed(
     out_dir = Path(out_dir)
 
     try:
+        open_raw = None
+        if basename.lower().endswith(".pkg") and pkg.openpgp_is_passphrase_file(
+            package_path
+        ):
+            stage("opening package")
+            why = pkg.openpgp_unreadable(package_path)
+            if why:
+                result["error"] = why
+                return result
+            if key is None:
+                result["error"] = (
+                    f"{basename} is encrypted with a passphrase VPMU does not "
+                    "have: build the set in VPMU's window, which asks for it, "
+                    "or with VPMU --build, which reads it."
+                )
+                return result
+            passphrase = key.rstrip("\r\n")
+            if not passphrase:
+                result["error"] = (
+                    "No passphrase was given: the set is not built."
+                )
+                return result
+            # Validate passphrase up front (raises WrongKeyError on mismatch).
+            with pkg.open_openpgp(package_path, passphrase):
+                pass
+            open_raw = lambda p=package_path, pw=passphrase: pkg.open_openpgp(p, pw)
+
         stage("reading package")
         try:
-            tar_entries = _list_tar_gz(package_path)
+            tar_entries = _list_tar_gz(package_path, open_raw=open_raw)
+        except pkg.PkgError as exc:
+            result["error"] = str(exc)
+            return result
         except BuildError:
             result["error"] = (
                 f"{basename} is not a Spooky Pinball game's package "
@@ -616,7 +693,7 @@ def build_spooky_ed(
             (
                 write_prefix + rel,
                 entry.size,
-                (lambda e=entry: _tar_member_chunks(package_path, e)),
+                (lambda e=entry, r=open_raw: _tar_member_chunks(package_path, e, open_raw=r)),
             )
             for idx, rel, entry in norm_entries
             if last_index[rel] == idx
@@ -648,7 +725,7 @@ def build_spooky_ed(
         result["total_bytes"] = total_bytes
         result["error"] = None
         return result
-    except BuildError as exc:
+    except (BuildError, pkg.PkgError) as exc:
         result["error"] = str(exc)
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
@@ -1054,6 +1131,13 @@ def _assemble_python_kit(kit, part_paths):
 # -- P-ROC (.pkg / decrypted .zip) builder ---------------------------------
 
 
+def _proc_rom_of_program(entry, name: str) -> bool:
+    """True when *name* is a .py/.pyc ROM extracted from entry['program']."""
+    return bool(entry.get("program")) and (
+        name.endswith(".py") or name.endswith(".pyc")
+    )
+
+
 def _match_proc_code_map(code_map, proc_sets):
     """Match a P-ROC code map against proc_sets by ROM sizes and CRCs.
 
@@ -1068,12 +1152,17 @@ def _match_proc_code_map(code_map, proc_sets):
             continue
         folder = first_parts[1]
         prefix = f"game/{folder}/"
+        update_folder = entry.get("update_folder")
+        in_zip = f"{update_folder}/" if update_folder else ""
+        program = entry.get("program")
         ok = True
         for name, size, crc in entry_files:
             if not name.startswith(prefix):
                 ok = False
                 break
-            rel = name[len(prefix) :]
+            if _proc_rom_of_program(entry, name):
+                continue
+            rel = in_zip + name[len(prefix) :]
             m = code_map.get(rel)
             if (
                 m is None
@@ -1082,28 +1171,102 @@ def _match_proc_code_map(code_map, proc_sets):
             ):
                 ok = False
                 break
+        if ok and program and (in_zip + program) not in code_map:
+            ok = False
         if ok:
             return entry, folder
     return None, None
 
 
+def _assets_at(path: str) -> int:
+    """Index of the first 'assets/' path segment, or -1."""
+    start = 0
+    while True:
+        at = path.find("assets/", start)
+        if at == -1:
+            return -1
+        if at == 0 or path[at - 1] == "/":
+            return at
+        start = at + 1
+
+
+def _proc_cabinet_assets(program: str, members, cabinet_path: Path, cabinet_file: str):
+    """Select assets from a cabinet /game zip, mirroring VPMU's proc_cabinet_assets.
+
+    Returns ``(assets, version_folder)`` where ``assets`` is a list of
+    ``(rel_below_assets, ZipMember)`` ordered with the newest version
+    folder's assets first, then shared /game/assets.
+    """
+    by_path = {}
+    for m in members:
+        if m.name.endswith("/"):
+            continue
+        p = pkg.package_path(m.name)
+        if p and not p.endswith("/"):
+            by_path.setdefault(p, m)
+
+    versions = {}
+    for p in by_path:
+        at = _assets_at(p)
+        if at < 0:
+            continue
+        parent = p[:at]
+        if parent not in versions and (parent + program) in by_path:
+            delta_m = by_path.get(parent + "delta")
+            if delta_m is None:
+                versions[parent] = 0
+            else:
+                delta_bytes = b"".join(pkg.read_plain_member(cabinet_path, delta_m))
+                versions[parent] = len(delta_bytes)
+
+    if not versions:
+        raise BuildError(
+            f"{cabinet_file} holds no folder of the game's (its program "
+            f"{program} and assets/): it is not a copy of a cabinet's /game."
+        )
+    version_folder = max(versions.items(), key=lambda kv: kv[1])[0]
+
+    version_assets = []
+    shared_assets = []
+    for p, m in by_path.items():
+        at = _assets_at(p)
+        if at < 0:
+            continue
+        parent = p[:at]
+        rel = p[at + len("assets/") :]
+        if parent == version_folder:
+            version_assets.append((rel, m))
+        elif parent not in versions:
+            shared_assets.append((rel, m))
+
+    if not shared_assets:
+        raise BuildError(
+            f"{cabinet_file} holds no shared assets (the cabinet's "
+            "/game/assets): the game's set needs them too."
+        )
+    return version_assets + shared_assets, version_folder
+
+
 def identify_proc_package(package_path, db=None, key=None):
     """{"matched_set": <set name or None>, "candidate_sets": [...],
     "file_count": <members in the code map, 0 when unknown>}.
-    Without a key: match only by the database's recorded package
-    file name (PROC_SETS entries' "package", case-insensitive
-    against the base name); file_count is 0. With a key: open the
-    package like build_proc_package does and identify by ROM sizes
-    and CRCs; a wrong key or unreadable package gives matched_set
-    None. Never raises, and never stores the key anywhere."""
+    For an encrypted .pkg without a key: match by the database's recorded
+    package file name (PROC_SETS entries' "package", case-insensitive).
+    For a plain .zip (such as Dutch Pinball's TBL-v1.15.zip) or when a
+    key is given: open the package like build_proc_package does and
+    identify by ROM sizes and CRCs. Never raises, and never stores the
+    key anywhere."""
     try:
         db = _load_db(db)
         package_path = Path(package_path)
         basename = package_path.name
         proc_sets = list(getattr(db, "PROC_SETS", None) or [])
         candidate_sets = [e["set"] for e in proc_sets]
+        is_plain_zip = basename.lower().endswith(".zip") and pkg.pkg_zip_length(
+            package_path
+        ) is None
 
-        if key is None:
+        if key is None and not is_plain_zip:
             lower_name = basename.lower()
             matched = None
             for entry in proc_sets:
@@ -1117,7 +1280,7 @@ def identify_proc_package(package_path, db=None, key=None):
                 "file_count": 0,
             }
 
-        if key == "":
+        if key == "" and not is_plain_zip:
             return {
                 "matched_set": None,
                 "candidate_sets": candidate_sets,
@@ -1192,6 +1355,7 @@ def build_proc_package(
     fetcher=None,
     platform=None,
     progress=None,
+    cabinet_assets_path=None,
 ):
     """Build a PinMAME ROM set from a P-ROC .pkg or decrypted .zip update."""
     db = _load_db(db)
@@ -1311,6 +1475,24 @@ def build_proc_package(
                 return result
 
             prefix = f"game/{chosen_folder}/"
+            update_folder = chosen.get("update_folder")
+            in_zip = f"{update_folder}/" if update_folder else ""
+            needs_cabinet = bool(chosen.get("cabinet_assets"))
+            game_name = (chosen.get("title") or set_name).split(" (")[0]
+
+            if cabinet_assets_path is not None and not needs_cabinet:
+                raise BuildError(
+                    f"{Path(cabinet_assets_path).name} is not part of "
+                    f"{game_name}'s set."
+                )
+            if cabinet_assets_path is None and needs_cabinet:
+                raise BuildError(
+                    f"{game_name}'s updates hold only the files that changed: "
+                    "choose a copy of a cabinet's /game too (a zip of it, "
+                    "with its version folder and assets/), which the set "
+                    "takes the rest of the game's assets from."
+                )
+
             if platform == "linux" and chosen.get("unity") is not None:
                 player = None
                 for name, _size, _crc in chosen.get("files", []):
@@ -1420,22 +1602,80 @@ def build_proc_package(
                 python_files = _assemble_python_kit(kit, part_paths)
 
             stage("writing set zip")
-            write_entries = [
-                (
-                    prefix + rel,
-                    m.size,
-                    (lambda mem=m: read_member(mem)),
-                )
-                for rel, m in ordered_members
-            ]
-            for py_rel, py_bytes in python_files:
+            write_entries = []
+            taken_lower = set()
+            for rel, m in ordered_members:
+                if in_zip:
+                    if not rel.startswith(in_zip):
+                        raise BuildError(
+                            f"{basename} holds {m.name}, a file outside its "
+                            f"folder {in_zip}: it is not an update VPMU takes."
+                        )
+                    dest_rel = rel[len(in_zip) :]
+                else:
+                    dest_rel = rel
+                dest_name = prefix + dest_rel
+                taken_lower.add(dest_name.lower())
                 write_entries.append(
                     (
-                        "player/linux/python/" + py_rel,
+                        dest_name,
+                        m.size,
+                        (lambda mem=m: read_member(mem)),
+                    )
+                )
+
+            for py_rel, py_bytes in python_files:
+                dest_name = "player/linux/python/" + py_rel
+                taken_lower.add(dest_name.lower())
+                write_entries.append(
+                    (
+                        dest_name,
                         len(py_bytes),
                         (lambda data=py_bytes: iter((data,))),
                     )
                 )
+
+            program_name = chosen.get("program")
+            if program_name:
+                stage("extracting game python")
+                prog_member = code_map[in_zip + program_name]
+                prog_bytes = b"".join(read_member(prog_member))
+                tops = set(chosen.get("modules") or ())
+                extracted = pyinstaller.extract_python(
+                    prog_bytes, tops=tops, what=f"{basename}'s {program_name}"
+                )
+                for py_rel, py_bytes in extracted:
+                    dest_name = prefix + py_rel
+                    taken_lower.add(dest_name.lower())
+                    write_entries.append(
+                        (
+                            dest_name,
+                            len(py_bytes),
+                            (lambda data=py_bytes: iter((data,))),
+                        )
+                    )
+
+            if needs_cabinet:
+                stage("reading cabinet assets")
+                cab_path = Path(cabinet_assets_path)
+                cab_name = cab_path.name
+                cab_members = pkg.list_plain_zip(cab_path)
+                assets, _version_folder = _proc_cabinet_assets(
+                    program_name or "start", cab_members, cab_path, cab_name
+                )
+                for rel, m in assets:
+                    dest_name = prefix + "assets/" + rel
+                    key_lower = dest_name.lower()
+                    if key_lower in taken_lower:
+                        continue
+                    taken_lower.add(key_lower)
+                    write_entries.append(
+                        (
+                            dest_name,
+                            m.size,
+                            (lambda mem=m, p=cab_path: pkg.read_plain_member(p, mem)),
+                        )
+                    )
 
             crc_expect = {
                 name: crc for name, _size, crc in chosen.get("files", [])
@@ -1464,7 +1704,7 @@ def build_proc_package(
             result["total_bytes"] = total_bytes
             result["error"] = None
             return result
-    except (BuildError, pkg.PkgError) as exc:
+    except (BuildError, pkg.PkgError, pyinstaller.PyInstallerError) as exc:
         result["error"] = str(exc)
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"

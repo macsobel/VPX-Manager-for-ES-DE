@@ -117,6 +117,10 @@ _SINGLE_RE = re.compile(
     r"static\s+const\s+KnownFile\s+(\w+)\s*=\s*\{\s*" + _STR +
     r"\s*,\s*" + _NUM + r"\s*,\s*" + _NUM + r"\s*\}\s*;"
 )
+_STRING_ARRAY_RE = re.compile(
+    r"static\s+const\s+char\s*\*\s*const\s+(\w+)\s*\[\s*\]\s*=\s*\{(.*?)\};",
+    re.DOTALL,
+)
 
 
 def _unescape(s: str) -> str:
@@ -151,6 +155,26 @@ def parse_known_file_singles(text: str) -> dict:
                      int(m.group(4), 0))
         for m in _SINGLE_RE.finditer(text)
     }
+
+
+def parse_string_arrays(text: str) -> dict[str, list[str]]:
+    """All ``static const char* const <name>[] = { ... };`` arrays."""
+    return {
+        m.group(1): _parse_str_list(m.group(2))
+        for m in _STRING_ARRAY_RE.finditer(text)
+    }
+
+
+def _proc_maker_family() -> dict[str, str]:
+    """Single source of truth for P-ROC maker -> family mapping."""
+    return dict(_load_sets_db_module()._PROC_MAKER_FAMILY)
+
+
+def _proc_family_for_chunk(chunk: str, maker_map: dict[str, str]) -> str:
+    for maker, family in maker_map.items():
+        if maker in chunk:
+            return family
+    return "spooky"
 
 
 def _block(text: str, decl_re: str) -> str | None:
@@ -337,12 +361,15 @@ def parse_sets_data(text: str) -> dict:
     """
     arrays = parse_known_file_arrays(text)
     singles = parse_known_file_singles(text)
+    str_arrays = parse_string_arrays(text)
+    maker_map = _proc_maker_family()
     quarantine: list[dict] = []
     rows_seen: dict[str, int] = {
         "spike1": 0,
         "spike2": 0,
         "spooky": 0,
         "american_pinball": 0,
+        "dutch_pinball": 0,
     }
 
     def resolve(name: str):
@@ -474,7 +501,9 @@ def parse_sets_data(text: str) -> dict:
         spooky_re = re.compile(
             r"\{\s*"
             + r"\s*,\s*".join([_STR] * 8)
-            + r"\s*,\s*(\w+)(?:\s*,\s*" + _STR + r")?\s*\}",
+            + r"\s*,\s*(\w+)"
+            + r"(?:\s*,\s*" + _OPT_STR + r"(?:\s*,\s*" + _OPT_STR + r")?)?"
+            + r"\s*\}",
             re.DOTALL,
         )
         chunks = _row_chunks(block)
@@ -502,6 +531,7 @@ def parse_sets_data(text: str) -> dict:
                     "changeset": _unescape(r.group(8)),
                     "files": resolve(r.group(9)),
                     "folder": _opt_unescape(r.group(10)),
+                    "package": _opt_unescape(r.group(11)),
                 })
             except ValueError as exc:
                 quarantine.append(_quarantine_entry(
@@ -515,9 +545,9 @@ def parse_sets_data(text: str) -> dict:
             )
 
     # proc_games[]: after the roms span, the tail is positional in C++
-    # struct field order: kit span, then folder, then maker, then
-    # more-kit span. Quoted strings in the tail, in order, are first =
-    # folder and second = maker.
+    # struct field order: [0] kit span, [1] folder, [2] maker,
+    # [3] more_kit span, [4] update_folder, [5] program,
+    # [6] modules span, [7] cabinet_assets bool.
     proc_games = []
     block = _block(text, r"const\s+ProcGame\s+proc_games\s*\[\s*\]")
     if block is not None:
@@ -527,41 +557,84 @@ def parse_sets_data(text: str) -> dict:
             + r"\s*,\s*"
             + r"\s*,\s*".join([_OPT_STR] * 3)
             + r"\s*,\s*(\w+)"
-            + r"((?:\s*,\s*(?:nullptr|\w+|" + _STR + r"))*)"
+            + r"((?:\s*,\s*(?:nullptr|\{\}|\w+|" + _STR + r"))*)"
             + r"\s*\}",
             re.DOTALL,
         )
-        tail_tok_re = re.compile(r"(nullptr)|" + _STR + r"|(\w+)")
+        tail_tok_re = re.compile(r"(nullptr)|(\{\})|" + _STR + r"|(\w+)")
         chunks = _row_chunks(block)
         block_quarantined = 0
         for chunk in chunks:
             r = proc_re.fullmatch(chunk)
             if r is None:
-                family = (
-                    "american_pinball"
-                    if "American Pinball" in chunk
-                    else "spooky"
-                )
+                family = _proc_family_for_chunk(chunk, maker_map)
                 quarantine.append(_quarantine_entry(
                     chunk, 1, family,
                     "proc_games row did not match expected shape",
                     "proc_games",
                 ))
-                rows_seen[family] += 1
+                rows_seen[family] = rows_seen.get(family, 0) + 1
                 block_quarantined += 1
                 continue
             try:
-                # Positional tail rule (C++ struct field order: kit span,
-                # folder, maker, more-kit span): the quoted strings in the
-                # tail, in order, are first = folder and second = maker.
-                # One quoted string sets folder with maker = None; two set
-                # folder then maker; none leave both as None.
-                quoted: list = []
+                tail_items: list[tuple[str, object]] = []
                 for t in tail_tok_re.finditer(r.group(10)):
-                    if t.group(2) is not None:
-                        quoted.append(_unescape(t.group(2)))
-                folder = quoted[0] if len(quoted) >= 1 else None
-                maker = quoted[1] if len(quoted) >= 2 else None
+                    if t.group(1) is not None:
+                        tail_items.append(("nullptr", None))
+                    elif t.group(2) is not None:
+                        tail_items.append(("empty", None))
+                    elif t.group(3) is not None:
+                        tail_items.append(("str", _unescape(t.group(3))))
+                    elif t.group(4) is not None:
+                        ident = t.group(4)
+                        if ident == "true":
+                            tail_items.append(("bool", True))
+                        elif ident == "false":
+                            tail_items.append(("bool", False))
+                        else:
+                            tail_items.append(("ident", ident))
+
+                def _tail_str(idx: int) -> str | None:
+                    if idx >= len(tail_items):
+                        return None
+                    kind, val = tail_items[idx]
+                    if kind == "str":
+                        return val  # type: ignore[return-value]
+                    if kind == "nullptr":
+                        return None
+                    raise ValueError(f"proc_games tail[{idx}] expected string or nullptr, got {kind}")
+
+                def _tail_ident(idx: int) -> str | None:
+                    if idx >= len(tail_items):
+                        return None
+                    kind, val = tail_items[idx]
+                    if kind == "ident":
+                        return val  # type: ignore[return-value]
+                    if kind in ("empty", "nullptr"):
+                        return None
+                    raise ValueError(f"proc_games tail[{idx}] expected identifier or {{}}, got {kind}")
+
+                folder = _tail_str(1)
+                maker = _tail_str(2)
+                more_kit = _tail_ident(3)
+                update_folder = _tail_str(4)
+                program = _tail_str(5)
+                modules_ref = _tail_ident(6)
+                modules = None
+                if modules_ref is not None:
+                    if modules_ref not in str_arrays:
+                        raise ValueError(
+                            f"reference to unknown string array {modules_ref!r}"
+                        )
+                    modules = list(str_arrays[modules_ref])
+                cabinet_assets = False
+                if len(tail_items) > 7:
+                    if tail_items[7][0] != "bool":
+                        raise ValueError(
+                            f"proc_games tail[7] expected bool, got {tail_items[7][0]}"
+                        )
+                    cabinet_assets = bool(tail_items[7][1])
+
                 proc_games.append({
                     "name": _unescape(r.group(1)),
                     "set": _unescape(r.group(2)),
@@ -574,23 +647,20 @@ def parse_sets_data(text: str) -> dict:
                     "files": resolve(r.group(9)),
                     "folder": folder,
                     "maker": maker,
+                    "more_kit": more_kit,
+                    "update_folder": update_folder,
+                    "program": program,
+                    "modules": modules,
+                    "cabinet_assets": cabinet_assets,
                 })
-                family = (
-                    "american_pinball"
-                    if maker == "American Pinball"
-                    else "spooky"
-                )
-                rows_seen[family] += 1
+                family = maker_map.get(maker or "Spooky Pinball", "spooky")
+                rows_seen[family] = rows_seen.get(family, 0) + 1
             except ValueError as exc:
-                family = (
-                    "american_pinball"
-                    if "American Pinball" in chunk
-                    else "spooky"
-                )
+                family = _proc_family_for_chunk(chunk, maker_map)
                 quarantine.append(_quarantine_entry(
                     chunk, 1, family, str(exc), "proc_games",
                 ))
-                rows_seen[family] += 1
+                rows_seen[family] = rows_seen.get(family, 0) + 1
                 block_quarantined += 1
         if len(chunks) != len(proc_games) + block_quarantined:
             raise ValueError(
@@ -818,6 +888,12 @@ PARTS_BY_SET = {
     "scooby_260930": [
         {"kind": "unity_player", "detail": "Unity 2022.3.36f1", "approx_mb": 18},
     ],
+    "halloween_119": [
+        {"kind": "unity_player", "detail": "Unity 2022.3.36f1", "approx_mb": 18},
+    ],
+    "ultraman_119": [
+        {"kind": "unity_player", "detail": "Unity 2022.3.36f1", "approx_mb": 18},
+    ],
     "acnc_1105": [
         {"kind": "unity_player", "detail": "Unity 2019.3.0b10", "approx_mb": 11},
         {"kind": "python_kit", "detail": "Python 2.7 and its packages", "approx_mb": 31},
@@ -830,6 +906,9 @@ PARTS_BY_SET = {
     ],
     "hotwheels_211024": [
         {"kind": "python_kit", "detail": "Python 2.7 and its packages", "approx_mb": 32},
+    ],
+    "tbl_115": [
+        {"kind": "python_kit", "detail": "Python 2.7 and its packages", "approx_mb": 42},
     ],
 }
 
@@ -858,7 +937,9 @@ DISPLAY_LAYOUT_BY_SET = {
         {"width": 1280, "height": 720},
         {"width": 540, "height": 960},
     ],
-    # P-ROC (Spooky / American Pinball)
+    "halloween_119": [{"width": 1280, "height": 720}],
+    "ultraman_119": [{"width": 1280, "height": 720}],
+    # P-ROC (Spooky / American Pinball / Dutch Pinball)
     "acnc_1105": [{"width": 1368, "height": 768}],
     "rickmorty_230322": [{"width": 1368, "height": 768}],
     "houdini_211025": [
@@ -866,6 +947,7 @@ DISPLAY_LAYOUT_BY_SET = {
         {"width": 640, "height": 480},
     ],
     "hotwheels_211024": [{"width": 1368, "height": 768}],
+    "tbl_115": [{"width": 1366, "height": 512}],
 }
 
 
@@ -877,7 +959,7 @@ DISPLAY_LAYOUT_BY_SET = {
 #: field: the text that used to head the generated sets_data.py module.
 ATTRIBUTION_TEXT = """GENERATED by regen_sets_data.py: do not edit by hand.
 
-ROM set database for the machine families VPMU supports (Stern Spike 1 and 2, Chicago Gaming, Pedretti, Spooky, American Pinball): for each set, the files PinMAME checks, by name, size and CRC-32.
+ROM set database for the machine families VPMU supports (Stern Spike 1 and 2, Chicago Gaming, Pedretti, Spooky, American Pinball, Dutch Pinball): for each set, the files PinMAME checks, by name, size and CRC-32.
 
 Source: https://github.com/VPMUnleashed/vpmu
     src/vpmu-app/rombuild/sets_data.cpp (with sets.h / sets.cpp)
@@ -982,6 +1064,8 @@ def build_payload(parsed: dict, db_version: str,
 
     spooky_sets = []
     for g in parsed.get("spooky_games", ()):
+        package = g.get("package")
+        ext_kind = g["extension"].removeprefix(".")
         entry = {
             "set": g["set"],
             "title": g["title"],
@@ -993,8 +1077,8 @@ def build_payload(parsed: dict, db_version: str,
                 else None
             ),
             "family": "spooky",
-            "input_kind": g["extension"].removeprefix("."),
-            "key_required": False,
+            "input_kind": ext_kind,
+            "key_required": bool(package) or ext_kind.lower() == "pkg",
             "parts": _parts_for_set(g["set"], g["unity"]),
             "playable": dict(PLAYABLE_WINDOWS_ONLY),
             "display_layout": _display_layout_for_set(g["set"]),
@@ -1002,20 +1086,25 @@ def build_payload(parsed: dict, db_version: str,
         folder = g.get("folder")
         if isinstance(folder, str) and folder:
             entry["folder"] = folder.rstrip("/")
+        if isinstance(package, str) and package:
+            entry["package"] = package
         spooky_sets.append(entry)
 
+    maker_map = _proc_maker_family()
     proc_sets = []
     for g in parsed.get("proc_games", ()):
         # sets.h gives ProcGame::maker the default "Spooky Pinball";
         # rows that name no maker (Alice Cooper's Nightmare Castle)
         # take that default.
         maker = g["maker"] or "Spooky Pinball"
-        family = "american_pinball" if maker == "American Pinball" else "spooky"
+        family = maker_map.get(maker, "spooky")
+        pkg_name = g["package"]
+        is_pkg = pkg_name.lower().endswith(".pkg")
         entry = {
             "set": g["set"],
             "title": g["title"],
             "code": g["code"],
-            "package": g["package"],
+            "package": pkg_name,
             "maker": maker,
             "files": _file_list(g["files"]),
             "unity": (
@@ -1024,14 +1113,24 @@ def build_payload(parsed: dict, db_version: str,
                 else None
             ),
             "family": family,
-            "input_kind": "pkg",
-            "key_required": True,
+            "input_kind": "zip" if pkg_name.lower().endswith(".zip") else "pkg",
+            "key_required": is_pkg,
             "parts": _parts_for_set(g["set"], g["unity"]),
             "playable": dict(PLAYABLE_WINDOWS_ONLY),
             "display_layout": _display_layout_for_set(g["set"]),
         }
         if g.get("folder") is not None:
             entry["folder"] = g["folder"]
+        if g.get("more_kit") is not None:
+            entry["more_kit"] = g["more_kit"]
+        if g.get("update_folder") is not None:
+            entry["update_folder"] = g["update_folder"]
+        if g.get("program") is not None:
+            entry["program"] = g["program"]
+        if g.get("modules") is not None:
+            entry["modules"] = list(g["modules"])
+        if g.get("cabinet_assets"):
+            entry["cabinet_assets"] = True
         proc_sets.append(entry)
 
     data = {

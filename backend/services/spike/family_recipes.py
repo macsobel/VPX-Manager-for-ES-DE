@@ -280,13 +280,26 @@ AP_PYTHON27_MORE = [
           538761, "20dbb4f2fcff1887acd7a20a92e6425dd78e23465f6fdfe5bd3aa9e194d78cba", "sdl"),
 ]
 
-# Which kit a P-ROC set takes, by the set's maker as the database
-# records it: Spooky's game takes the plain kit; American Pinball's
-# games take the kit plus AP_PYTHON27_MORE (on Windows; VPMU's Linux
-# build refuses those games, and the Manager builds their game files
-# without the kit, so the Linux table here is the plain kit too and
-# the parts stay informational there).
-PROC_KIT_MAKERS = {"American Pinball"}
+# What Dutch Pinball's games import besides the kit: numpy 1.16.6
+# (Windows wheel in VPMU's dp_python27_more table).
+DP_PYTHON27_MORE = [
+    _part("numpy-1.16.6-cp27-cp27m-win_amd64.whl", "PyPI",
+          _PYPI + "14/ef/9f2eeb4ff0c733ad9149f17266e388c308e171fdb8c2415dbb472e2bbc0f/numpy-1.16.6-cp27-cp27m-win_amd64.whl",
+          11864111, "7a5a1f49a643aa1ab3e0579da0a48b8a48ea4369eb63c5065459d0a37f430237", "wheel"),
+]
+
+# Extra kit parts by C++ span name and by maker. Spooky's games take
+# the plain kit; American Pinball's take AP_PYTHON27_MORE; Dutch
+# Pinball's take DP_PYTHON27_MORE (Windows only in VPMU's tables).
+PROC_MORE_KITS = {
+    "ap_python27_more": AP_PYTHON27_MORE,
+    "dp_python27_more": DP_PYTHON27_MORE,
+}
+PROC_MORE_KIT_BY_MAKER = {
+    "American Pinball": AP_PYTHON27_MORE,
+    "Dutch Pinball": DP_PYTHON27_MORE,
+}
+PROC_KIT_MAKERS = set(PROC_MORE_KIT_BY_MAKER)
 
 
 def python_kit_for(set_entry, platform):
@@ -298,8 +311,11 @@ def python_kit_for(set_entry, platform):
     """
     if platform == "windows":
         parts = list(PYTHON27_KIT_WINDOWS)
-        if set_entry.get("maker") in PROC_KIT_MAKERS:
-            parts += AP_PYTHON27_MORE
+        more_name = set_entry.get("more_kit")
+        if more_name and more_name in PROC_MORE_KITS:
+            parts += PROC_MORE_KITS[more_name]
+        elif set_entry.get("maker") in PROC_MORE_KIT_BY_MAKER:
+            parts += PROC_MORE_KIT_BY_MAKER[set_entry["maker"]]
         return parts
     if platform == "linux":
         return list(PYTHON27_KIT_LINUX)

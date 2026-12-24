@@ -439,6 +439,43 @@ def test_tables_js_video_key_field_contract():
     assert key_format_sentence in upload_text
 
 
+def test_frontend_openpgp_passphrase_hint_contract():
+    aes_hint = (
+        "This set's game software is encrypted. Type or paste its key: "
+        "the key is 32 characters, or the same key as 64 hex digits (0-9, a-f). "
+        "It is used for this build only and is never saved."
+    )
+    passphrase_hint = (
+        "This set's game software is encrypted. Type or paste its passphrase: "
+        "it is typed as it is, every letter, digit and sign counts, and capitals too. "
+        "It is used for this build only and is never saved."
+    )
+    for filename in ("tables.js", "upload.js"):
+        text = (FRONTEND_PAGES / filename).read_text(encoding="utf-8")
+        assert "family === 'spooky'" in text
+        assert "input_kind === 'pkg'" in text
+        assert "Game software key" in text
+        assert "Game software passphrase" in text
+        assert "Type or paste the key for this set's game software" in text
+        assert "Type or paste the passphrase for this set's game software" in text
+        assert aes_hint in text
+        assert passphrase_hint in text
+
+    # WWE / Spike 1 video key hint in tables.js remains untouched.
+    tables_text = (FRONTEND_PAGES / "tables.js").read_text(encoding="utf-8")
+    assert "The game's LCD videos need this key, which is not in the set." in tables_text
+
+    # Upload flow's spike_expected payload carries input_kind alongside family.
+    exp = spike_service.expected_for_script(
+        'Const cGameName = "halloween_119"\n'
+        'Set Controller = CreateObject("VPMU.Controller")\n'
+    )
+    assert exp is not None
+    assert exp["family"] == "spooky"
+    assert exp["input_kind"] == "pkg"
+    assert exp["key_required"] is True
+
+
 def test_tools_js_sets_waiting_note_contract():
     text = (FRONTEND_PAGES / "tools.js").read_text(encoding="utf-8")
 

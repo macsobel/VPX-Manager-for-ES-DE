@@ -570,6 +570,20 @@ def inspect_spike_file(path):
                     "This zip holds a raw SD-card image, but its game "
                     "and version can't be told from the file name.")
                 return info
+            # A plain P-ROC update zip (such as Dutch Pinball's TBL-v1.15.zip).
+            try:
+                from backend.services.spike import family_builder
+                proc_ident = family_builder.identify_proc_package(path)
+                if proc_ident.get("matched_set"):
+                    matched_entry = set_builder.set_entry(proc_ident["matched_set"])
+                    info["kind"] = "vpmu_package"
+                    info["system"] = (
+                        matched_entry.get("family") if matched_entry else "spooky"
+                    )
+                    info["detail"] = "a VPMU P-ROC game software update zip"
+                    return info
+            except Exception:
+                pass
         # Any other zip (readable or not) is just a ROM zip.
         info["kind"] = "rom_zip"
         return info
@@ -843,12 +857,14 @@ def expected_for_script(script_text):
     if entry is not None:
         key_required = bool(entry.get("key_required", False))
         family = entry.get("family")
+        input_kind = entry.get("input_kind")
         playable_here = (
             (entry.get("playable") or {}).get(_platform_key()) is not False
         )
     else:
         key_required = False
         family = None
+        input_kind = None
         playable_here = True
     expected = set_builder.expected_image(required)
     if expected is None:
@@ -860,6 +876,7 @@ def expected_for_script(script_text):
             "image_display": None,
             "key_required": key_required,
             "family": family,
+            "input_kind": input_kind,
             "playable_here": playable_here,
         }
     return {
@@ -868,6 +885,7 @@ def expected_for_script(script_text):
         **expected,
         "key_required": key_required,
         "family": family,
+        "input_kind": input_kind,
         "playable_here": playable_here,
     }
 
@@ -1266,6 +1284,7 @@ def classify_game_code_file(path, required_set):
                 ".scooby": "scooby",
                 ".code": "code_package",
                 ".img": "card_image",
+                ".zip": "zip",
             }
             fits = suffix == ".7z"
             if not fits and suffix in suffix_to_kind:
@@ -2267,8 +2286,54 @@ def _check_readiness():
         return None
 
 
+def _detect_cabinet_assets_zip(table_folder, entry, package_path=None):
+    """Auto-detect a single cabinet /game zip in table_folder for sets
+    whose database entry has cabinet_assets=True.
+
+    Looks for top-level .zip files in table_folder other than the set's
+    own update package (derived from entry['package'], plus package_path
+    itself when supplied). Returns the single candidate Path if exactly
+    one exists, else None (zero or 2+ candidates leave it unset).
+    """
+    if not entry or not entry.get("cabinet_assets"):
+        return None
+    table_folder = Path(table_folder)
+    if not table_folder.is_dir():
+        return None
+    own_pkg_name = (entry.get("package") or "").lower()
+    own_path_resolved = None
+    if package_path is not None:
+        try:
+            own_path_resolved = Path(package_path).resolve()
+        except OSError:
+            own_path_resolved = Path(package_path)
+    candidates = []
+    for child in sorted(table_folder.iterdir()):
+        if not child.is_file() or child.suffix.lower() != ".zip":
+            continue
+        if own_pkg_name and child.name.lower() == own_pkg_name:
+            continue
+        if own_path_resolved is not None:
+            try:
+                if child.resolve() == own_path_resolved:
+                    continue
+            except OSError:
+                if child == own_path_resolved:
+                    continue
+        candidates.append(child)
+    if len(candidates) == 1:
+        return candidates[0]
+    return None
+
+
 def _ensure_set_placed(
-    table_folder, status, classified, key=None, parts_consent=False, fetcher=None
+    table_folder,
+    status,
+    classified,
+    key=None,
+    parts_consent=False,
+    fetcher=None,
+    cabinet_assets_path=None,
 ):
     """Get the required set into pinmame/roms from matching game code.
 
@@ -2322,9 +2387,17 @@ def _ensure_set_placed(
 
     for c in matches:
         if c["kind"] in ("sd_image", "spk", "vpmu_package"):
+            entry = set_builder.set_entry(required)
+            effective_cabinet = (
+                cabinet_assets_path
+                if cabinet_assets_path is not None
+                else _detect_cabinet_assets_zip(
+                    table_folder, entry, package_path=c["path"]
+                )
+            )
             if c["kind"] == "vpmu_package" or _system_for_set(required) in ("cgc", "pedretti"):
                 suffix = Path(c["path"]).suffix.lower()
-                if c["kind"] == "vpmu_package" and suffix in (".pkg", ".ed", ".scooby", ".code"):
+                if c["kind"] == "vpmu_package" and suffix in (".pkg", ".ed", ".scooby", ".code", ".zip"):
                     built = set_builder.build_set(
                         c["path"],
                         out_dir=roms_dir,
@@ -2332,6 +2405,7 @@ def _ensure_set_placed(
                         key=key,
                         parts_consent=parts_consent,
                         fetcher=fetcher,
+                        cabinet_assets_path=effective_cabinet,
                     )
                     build_info = {
                         "parts_needed": built.get("parts_needed"),
@@ -2347,11 +2421,12 @@ def _ensure_set_placed(
                             f"Additional parts are required to build {required}."
                         )
                         return steps, err, build_info
-                    entry = set_builder.set_entry(required)
-                    if entry is not None and entry.get("key_required"):
-                        # The CLI route cannot supply the key this set
-                        # needs, so its error would only mask the build's
-                        # own key guidance. Report the build outcome.
+                    if entry is not None and (
+                        entry.get("key_required") or entry.get("cabinet_assets")
+                    ):
+                        # The CLI route cannot supply the key or cabinet
+                        # assets zip this set needs, so its error would
+                        # only mask the build's own guidance.
                         return steps, built["error"] or (
                             f"Could not build the {required} set from {c['file']}."
                         ), build_info
@@ -2372,6 +2447,7 @@ def _ensure_set_placed(
                 key=key,
                 parts_consent=parts_consent,
                 fetcher=fetcher,
+                cabinet_assets_path=effective_cabinet,
             )
             build_info = {
                 "parts_needed": built.get("parts_needed"),
@@ -2571,7 +2647,12 @@ def _run_spike1_pipeline(table_folder, status, result, staged_files):
 
 
 def run_spike_pipeline(
-    table_folder, extra_files=None, key=None, parts_consent=False, fetcher=None
+    table_folder,
+    extra_files=None,
+    key=None,
+    parts_consent=False,
+    fetcher=None,
+    cabinet_assets_path=None,
 ):
     """Run the whole Spike setup for one table folder.
 
@@ -2730,6 +2811,7 @@ def run_spike_pipeline(
             key=key,
             parts_consent=parts_consent,
             fetcher=fetcher,
+            cabinet_assets_path=cabinet_assets_path,
         )
         result["parts_needed"] = build_info.get("parts_needed")
         result["parts_info"] = build_info.get("parts_info", [])

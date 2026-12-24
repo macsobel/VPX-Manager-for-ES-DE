@@ -122,7 +122,7 @@ def test_pedretti_sets_content():
 
 
 def test_spooky_sets_content():
-    assert len(db.SPOOKY_SETS) == 2
+    assert len(db.SPOOKY_SETS) == 4
     by_set = {s["set"]: s for s in db.SPOOKY_SETS}
     entry = by_set["evildead_261030"]
     assert entry["unity"] == {
@@ -141,9 +141,11 @@ def test_spooky_sets_content():
     assert entry["input_kind"] == "ed"
     assert entry["display_layout"] == [{"width": 1280, "height": 720}]
     assert "folder" not in entry
+    assert "package" not in entry
     scooby = by_set["scooby_260930"]
     assert scooby["input_kind"] == "scooby"
     assert scooby["folder"] == "uptest"
+    assert "package" not in scooby
     assert scooby["unity"] == {
         "version": "2022.3.36f1",
         "changeset": "95a4219250e5",
@@ -157,9 +159,33 @@ def test_spooky_sets_content():
     ]
     assert scooby["key_required"] is False
 
+    for set_name, pkg_prefix in (
+        ("halloween_119", "code_H78"),
+        ("ultraman_119", "code_UM"),
+    ):
+        s = by_set[set_name]
+        assert s["family"] == "spooky"
+        assert s["input_kind"] == "pkg"
+        assert s["key_required"] is True
+        assert s["package"] == pkg_prefix
+        assert "folder" not in s
+        assert s["unity"] == {
+            "version": "2022.3.36f1",
+            "changeset": "95a4219250e5",
+        }
+        assert s["parts"] == [
+            {"kind": "unity_player", "detail": "Unity 2022.3.36f1", "approx_mb": 18}
+        ]
+        assert s["playable"] == {
+            "windows": True,
+            "macos": False,
+            "linux": False,
+        }
+        assert s["display_layout"] == [{"width": 1280, "height": 720}]
+
 
 def test_proc_sets_content():
-    assert len(db.PROC_SETS) == 4
+    assert len(db.PROC_SETS) == 5
     by_set = {s["set"]: s for s in db.PROC_SETS}
     acnc = by_set["acnc_1105"]
     assert acnc["maker"] == "Spooky Pinball"
@@ -185,8 +211,50 @@ def test_proc_sets_content():
         {"width": 1368, "height": 768},
         {"width": 640, "height": 480},
     ]
-    assert all(s["key_required"] is True for s in db.PROC_SETS)
-    assert all(s["input_kind"] == "pkg" for s in db.PROC_SETS)
+    for name in ("acnc_1105", "rickmorty_230322", "houdini_211025", "hotwheels_211024"):
+        assert by_set[name]["key_required"] is True
+        assert by_set[name]["input_kind"] == "pkg"
+
+    tbl = by_set["tbl_115"]
+    assert tbl["maker"] == "Dutch Pinball"
+    assert tbl["family"] == "dutch_pinball"
+    assert tbl["package"] == "TBL-v1.15.zip"
+    assert tbl["input_kind"] == "zip"
+    assert tbl["key_required"] is False
+    assert tbl["folder"] == "code"
+    assert tbl["more_kit"] == "dp_python27_more"
+    assert tbl["update_folder"] == "1.15"
+    assert tbl["program"] == "start"
+    assert tbl["modules"] == [
+        "dp", "game", "requests", "urllib3", "chardet", "six", "backports"
+    ]
+    assert tbl["cabinet_assets"] is True
+    assert tbl["unity"] is None
+    assert tbl["playable"] == {
+        "windows": True,
+        "macos": False,
+        "linux": False,
+    }
+    assert tbl["display_layout"] == [{"width": 1366, "height": 512}]
+    assert tbl["parts"] == [
+        {"kind": "python_kit", "detail": "Python 2.7 and its packages",
+         "approx_mb": 42}
+    ]
+
+
+def test_proc_maker_family_single_source_of_truth():
+    assert regen._proc_maker_family() == sets_db._PROC_MAKER_FAMILY
+    assert sets_db._PROC_MAKER_FAMILY["Dutch Pinball"] == "dutch_pinball"
+
+
+def test_tbl_python_kit_includes_dp_more_parts():
+    from backend.services.spike import family_recipes
+
+    tbl = next(s for s in db.PROC_SETS if s["set"] == "tbl_115")
+    win_kit = family_recipes.python_kit_for(tbl, "windows")
+    files = {p["file"] for p in win_kit}
+    assert "numpy-1.16.6-cp27-cp27m-win_amd64.whl" in files
+    assert "python-2.7.18.amd64.msi" in files
 
 
 def test_spike_metadata_present():

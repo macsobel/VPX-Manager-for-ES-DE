@@ -261,7 +261,7 @@ const ToolsPage = {
                             <div class="card">
                                 <div class="card-body">
                                     <p style="color: var(--text-secondary); margin-bottom: 1rem; line-height: 1.5; font-size: 0.9rem;">
-                                        Manage the VPMU plugin and game database for Stern Spike 1 &amp; Spike 2, Chicago Gaming, and Pedretti Gaming tables. (Spike 3 is not supported yet.)
+                                        Manage the VPMU plugin and game database for Stern Spike 1 &amp; Spike 2, Chicago Gaming, Pedretti Gaming, Spooky Pinball, American Pinball, and Dutch Pinball tables. (Spike 3 is not supported yet.)
                                     </p>
                                     <button class="btn btn-primary" onclick="ToolsPage.openSpikePanel()">
                                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -414,7 +414,7 @@ const ToolsPage = {
                 <div class="detail-panel-body" id="vpmu-card-body">
                     <div style="padding: 0.5rem;">
                         <p style="color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.5; font-size: 0.9rem;">
-                            Everything VPX needs for VPMU tables (Stern Spike 2, Chicago Gaming, and Pedretti Gaming) plus PinMAME Spike 1 support. Spike 1 and Spike 2 are supported; Spike 3 is not supported yet.
+                            Everything VPX needs for VPMU tables (Stern Spike 2, Chicago Gaming, Pedretti Gaming, Spooky Pinball, American Pinball, and Dutch Pinball) plus PinMAME Spike 1 support. Spike 1 and Spike 2 are supported; Spike 3 is not supported yet.
                         </p>
                         <div style="background: rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 1rem;">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
@@ -422,7 +422,7 @@ const ToolsPage = {
                                 <span id="pill-vpmu" class="badge" style="display: none; font-size: 0.72rem; font-weight: 600;"></span>
                             </div>
                             <p style="color: var(--text-secondary); margin-bottom: 0.85rem; line-height: 1.5; font-size: 0.88rem;">
-                                Runs Stern Spike 2, Chicago Gaming (CGC), and Pedretti Gaming tables in VPX, and provides the ROM builder CLI.
+                                Runs Stern Spike 2, Chicago Gaming (CGC), Pedretti Gaming, Spooky Pinball, American Pinball, and Dutch Pinball tables in VPX, and provides the ROM builder CLI.
                             </p>
                             <div id="vpmu-update-status" style="color: var(--text-secondary); font-size: 0.88rem; line-height: 1.5; margin-bottom: 1rem;">
                                 Checking…

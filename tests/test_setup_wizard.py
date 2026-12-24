@@ -333,6 +333,7 @@ def test_spike_section_copy_names_all_families_at_company_level():
     assert "Stern Spike 1 &amp; Spike 2" in WIZARD_JS
     assert "Spooky Pinball" in WIZARD_JS
     assert "American Pinball" in WIZARD_JS
+    assert "Dutch Pinball" in WIZARD_JS
     assert "Spike 3 is not supported yet" not in WIZARD_JS
     assert "wiz-spike-enabled" in WIZARD_JS
 

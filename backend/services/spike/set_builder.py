@@ -594,7 +594,19 @@ def identify_source(source_path, db=None, key=None):
             "game_file_count": info["file_count"],
         }
     if lower_name.endswith(".pkg"):
-        from . import family_builder
+        from . import family_builder, pkg
+        if pkg.openpgp_is_passphrase_file(source_path):
+            info = family_builder.identify_spooky_ed(source_path, db, key=key)
+            return {
+                "system": "spooky",
+                "source": "pkg",
+                "game_folder": None,
+                "matched_set": info["matched_set"],
+                "candidate_sets": info["candidate_sets"],
+                "kernel_found": False,
+                "root_partition_found": False,
+                "game_file_count": info["file_count"],
+            }
         info = family_builder.identify_proc_package(source_path, db, key=key)
         matched_set = info["matched_set"]
         system = "spooky"
@@ -613,6 +625,26 @@ def identify_source(source_path, db=None, key=None):
             "root_partition_found": False,
             "game_file_count": info["file_count"],
         }
+    if lower_name.endswith(".zip"):
+        from . import family_builder
+        info = family_builder.identify_proc_package(source_path, db, key=key)
+        if info["matched_set"] is not None:
+            matched_set = info["matched_set"]
+            system = "spooky"
+            for entry in (getattr(db, "PROC_SETS", None) or []):
+                if entry.get("set") == matched_set:
+                    system = entry.get("family") or "spooky"
+                    break
+            return {
+                "system": system,
+                "source": "zip",
+                "game_folder": None,
+                "matched_set": matched_set,
+                "candidate_sets": info["candidate_sets"],
+                "kernel_found": False,
+                "root_partition_found": False,
+                "game_file_count": info["file_count"],
+            }
     if lower_name.endswith(".code"):
         from . import family_recipes
         pedretti_sets = list(getattr(db, "PEDRETTI_SETS", None) or [])
@@ -804,6 +836,8 @@ def set_entry(set_name, db=None):
                     "family": entry.get("family") or fallback_family,
                     "key_required": bool(entry.get("key_required", False)),
                     "input_kind": entry.get("input_kind"),
+                    "package": entry.get("package"),
+                    "cabinet_assets": bool(entry.get("cabinet_assets", False)),
                     "playable": (
                         dict(playable)
                         if isinstance(playable, dict)
@@ -881,7 +915,8 @@ _SPIKE3_NAME_RE = re.compile(r"spike\s*3", re.IGNORECASE)
 
 
 def _family_image_result(image_path, out_dir, expected_set, db, progress,
-                         parts_consent=False, parts_root=None, fetcher=None):
+                         parts_consent=False, parts_root=None, fetcher=None,
+                         cabinet_assets_path=None):
     """Try the Chicago Gaming and Pedretti TOTAN image builders for
     an image no Stern set matched. Returns a family result when one
     of them handled the image, else None. A result counts as
@@ -931,7 +966,8 @@ def _family_image_result(image_path, out_dir, expected_set, db, progress,
             res = family_builder.build_proc_package(
                 image_path, out_dir, expected_set=expected_set, db=db,
                 parts_consent=parts_consent, parts_root=parts_root,
-                fetcher=fetcher, progress=progress)
+                fetcher=fetcher, progress=progress,
+                cabinet_assets_path=cabinet_assets_path)
             if _handled(res):
                 return res
         except Exception:
@@ -960,7 +996,7 @@ def _family_image_result(image_path, out_dir, expected_set, db, progress,
 
 def build_set(image_path, out_dir, expected_set=None, db=None,
               progress=None, key=None, parts_consent=False,
-              parts_root=None, fetcher=None):
+              parts_root=None, fetcher=None, cabinet_assets_path=None):
     """Build the set zip for a Stern or family source.
 
     The source may be a Stern SD image or .spk, a Spooky .ed, a P-ROC
@@ -985,11 +1021,25 @@ def build_set(image_path, out_dir, expected_set=None, db=None,
             image_path, out_dir, expected_set=expected_set,
             db=db, progress=progress)
     if lower_name.endswith(".pkg"):
-        from . import family_builder
+        from . import family_builder, pkg
+        if pkg.openpgp_is_passphrase_file(image_path):
+            return family_builder.build_spooky_ed(
+                image_path, out_dir, expected_set=expected_set,
+                db=db, key=key, progress=progress)
         return family_builder.build_proc_package(
             image_path, out_dir, expected_set=expected_set, db=db,
             key=key, parts_consent=parts_consent,
-            parts_root=parts_root, fetcher=fetcher, progress=progress)
+            parts_root=parts_root, fetcher=fetcher, progress=progress,
+            cabinet_assets_path=cabinet_assets_path)
+    if lower_name.endswith(".zip"):
+        from . import family_builder
+        ident = family_builder.identify_proc_package(image_path, db, key=key)
+        if ident["matched_set"] is not None:
+            return family_builder.build_proc_package(
+                image_path, out_dir, expected_set=expected_set, db=db,
+                key=key, parts_consent=parts_consent,
+                parts_root=parts_root, fetcher=fetcher, progress=progress,
+                cabinet_assets_path=cabinet_assets_path)
     if lower_name.endswith(".code"):
         from . import family_builder
         return family_builder.build_pedretti_set(
@@ -1034,7 +1084,8 @@ def build_set(image_path, out_dir, expected_set=None, db=None,
         pass
     return _build_set_spike2(image_path, out_dir, expected_set, db,
                              progress, parts_consent=parts_consent,
-                             parts_root=parts_root, fetcher=fetcher)
+                             parts_root=parts_root, fetcher=fetcher,
+                             cabinet_assets_path=cabinet_assets_path)
 
 
 def _build_set_spike1(collections, out_dir, expected_set, db, progress,
@@ -1195,7 +1246,7 @@ def _build_set_spike1(collections, out_dir, expected_set, db, progress,
 
 def _build_set_spike2(image_path, out_dir, expected_set=None, db=None,
                       progress=None, parts_consent=False, parts_root=None,
-                      fetcher=None):
+                      fetcher=None, cabinet_assets_path=None):
     """Build a Spike 2 set zip from a Stern SD-card image."""
     db = _load_db(db)
     result = _result()
@@ -1217,7 +1268,8 @@ def _build_set_spike2(image_path, out_dir, expected_set=None, db=None,
                 family = _family_image_result(
                     image_path, out_dir, expected_set, db, progress,
                     parts_consent=parts_consent, parts_root=parts_root,
-                    fetcher=fetcher)
+                    fetcher=fetcher,
+                    cabinet_assets_path=cabinet_assets_path)
                 if family is not None:
                     return family
                 result["error"] = _NO_SET_ERROR
