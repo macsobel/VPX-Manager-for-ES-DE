@@ -1239,7 +1239,7 @@ class SetupWizard {
                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem;">
                         <div>
                             <div style="font-weight: 700; color: var(--text-primary); margin-bottom: 2px;">VPMU (optional)</div>
-                            <div style="font-size: 0.8rem; color: var(--text-tertiary); line-height: 1.5;">Supports Stern Spike 1 &amp; Spike 2, Chicago Gaming, Pedretti Gaming, Spooky Pinball, and American Pinball tables.</div>
+                            <div style="font-size: 0.8rem; color: var(--text-tertiary); line-height: 1.5;">Supports Stern Spike 1 &amp; Spike 2, Chicago Gaming, Pedretti Gaming, Spooky Pinball, American Pinball, and Dutch Pinball tables.</div>
                         </div>
                         <label class="switch" style="flex-shrink: 0;">
                             <input type="checkbox" id="wiz-spike-enabled">
@@ -1248,7 +1248,7 @@ class SetupWizard {
                     </div>
                     <div id="wiz-spike-body" style="display: none; margin-top: 1.25rem;">
                         <p style="color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin: 0 0 1rem;">
-                            VPMU is a VPX plugin that adds support for Stern Spike 1 and Spike 2, Chicago Gaming, Pedretti Gaming, Spooky Pinball, and American Pinball tables. Turning this on installs VPMU so VPX is ready for those tables. You can manage updates and game sets anytime in the VPMU tool on the Tools page.
+                            VPMU is a VPX plugin that adds support for Stern Spike 1 and Spike 2, Chicago Gaming, Pedretti Gaming, Spooky Pinball, American Pinball, and Dutch Pinball tables. Turning this on installs VPMU so VPX is ready for those tables. You can manage updates and game sets anytime in the VPMU tool on the Tools page.
                         </p>
                         <div id="wiz-vpmu-status" style="color: var(--text-secondary); font-size: 0.95rem; line-height: 1.5; margin-bottom: 1rem;">Checking…</div>
                         ${this._progressHtml('vpmu')}

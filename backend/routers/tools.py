@@ -729,6 +729,7 @@ class SpikeBuildRequest(BaseModel):
     table_id: int
     key: str | None = None
     parts_consent: bool = False
+    cabinet_assets_path: str | None = None
 
 
 class SpikeVideoKeyRequest(BaseModel):
@@ -814,7 +815,10 @@ async def build_spike_table(req: SpikeBuildRequest):
         req.table_id,
         folder,
         lambda f: run_spike_pipeline(
-            f, key=req.key, parts_consent=req.parts_consent
+            f,
+            key=req.key,
+            parts_consent=req.parts_consent,
+            cabinet_assets_path=req.cabinet_assets_path,
         ),
         "tool:spike-build",
     )

@@ -19,7 +19,7 @@ const UploadPage = {
         vpsType: '',
         deletedFiles: [], // List of relative paths to delete on server
         spikeExpected: null, // {set, folder, version, image_display} when the table needs a built set
-        spikeSetInfo: null, // {key_required, family, playable_here} from spike status
+        spikeSetInfo: null, // {key_required, family, input_kind, playable_here} from spike status
         spikeIndex: [], // All known sets [{set, folder, version}] for local match checks
     },
     _searchTimeout: null,
@@ -673,15 +673,16 @@ const UploadPage = {
         const prevKey = existingKeyEl ? existingKeyEl.value : '';
         const parts = [];
         if (info && info.key_required) {
+            const isPassphraseKey = info.family === 'spooky' && info.input_kind === 'pkg';
             parts.push(`
                 <div class="input-group" style="margin-top: var(--space-sm);">
-                    <label class="input-label" for="rom-spike-key">Game software key</label>
-                    <input type="password" class="input-field" id="rom-spike-key" autocomplete="off" placeholder="Type or paste the key for this set's game software">
-                    <div style="margin-top: 4px; font-size: 0.78rem; color: var(--text-muted);">This set's game software is encrypted. Type or paste its key: the key is 32 characters, or the same key as 64 hex digits (0-9, a-f). It is used for this build only and is never saved.</div>
+                    <label class="input-label" for="rom-spike-key">${isPassphraseKey ? 'Game software passphrase' : 'Game software key'}</label>
+                    <input type="password" class="input-field" id="rom-spike-key" autocomplete="off" placeholder="${isPassphraseKey ? "Type or paste the passphrase for this set's game software" : "Type or paste the key for this set's game software"}">
+                    <div style="margin-top: 4px; font-size: 0.78rem; color: var(--text-muted);">${isPassphraseKey ? "This set's game software is encrypted. Type or paste its passphrase: it is typed as it is, every letter, digit and sign counts, and capitals too. It is used for this build only and is never saved." : "This set's game software is encrypted. Type or paste its key: the key is 32 characters, or the same key as 64 hex digits (0-9, a-f). It is used for this build only and is never saved."}</div>
                 </div>
             `);
         }
-        if (info && (info.family === 'spooky' || info.family === 'american_pinball') && info.playable_here === false) {
+        if (info && (info.family === 'spooky' || info.family === 'american_pinball' || info.family === 'dutch_pinball') && info.playable_here === false) {
             parts.push(`
                 <div style="margin-top: var(--space-sm); font-size: 0.82rem; color: var(--text-muted); line-height: 1.45;">
                     This set builds now, and it will play when VPMU support for this platform ships.

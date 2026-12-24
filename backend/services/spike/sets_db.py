@@ -117,10 +117,12 @@ _PART_KINDS = {"unity_player", "python_kit"}
 _PLAYABLE_KEYS = {"windows", "macos", "linux"}
 _PEDRETTI_ROMS = {"fh2_roms", "ww_roms", "totan_files"}
 _PEDRETTI_INPUT_KINDS = {"code_package", "card_image"}
-_SPOOKY_INPUT_KINDS = {"ed", "scooby"}
+_SPOOKY_INPUT_KINDS = {"ed", "scooby", "pkg"}
+_PROC_INPUT_KINDS = {"pkg", "zip"}
 _PROC_MAKER_FAMILY = {
     "Spooky Pinball": "spooky",
     "American Pinball": "american_pinball",
+    "Dutch Pinball": "dutch_pinball",
 }
 _DATA_KEYS = {
     "spike2_root",
@@ -455,6 +457,8 @@ def _partition_payload(obj) -> tuple[dict, list[dict]]:
             _validate_path_segment(entry["set"], f"{where}.set")
             if "folder" in entry:
                 _validate_path_segment(entry["folder"], f"{where}.folder")
+            if "package" in entry:
+                _validate_text_field(entry["package"], f"{where}.package")
             _validate_text_field(entry["title"], f"{where}.title")
             _validate_text_field(entry["code"], f"{where}.code")
             _validate_file_list(entry["files"], f"{where}.files")
@@ -478,6 +482,24 @@ def _partition_payload(obj) -> tuple[dict, list[dict]]:
             _validate_path_segment(entry["set"], f"{where}.set")
             if "folder" in entry:
                 _validate_path_segment(entry["folder"], f"{where}.folder")
+            if "more_kit" in entry:
+                _validate_text_field(entry["more_kit"], f"{where}.more_kit")
+            if "update_folder" in entry:
+                _validate_text_field(
+                    entry["update_folder"], f"{where}.update_folder"
+                )
+            if "program" in entry:
+                _validate_path_segment(entry["program"], f"{where}.program")
+            if "modules" in entry:
+                mods = entry["modules"]
+                if not isinstance(mods, list) or any(
+                    not isinstance(m, str) or not m for m in mods
+                ):
+                    _fail(f"{where}.modules: expected a list of non-empty strings")
+            if "cabinet_assets" in entry and not isinstance(
+                entry["cabinet_assets"], bool
+            ):
+                _fail(f"{where}.cabinet_assets: expected a bool")
             _validate_text_field(entry["title"], f"{where}.title")
             _validate_text_field(entry["code"], f"{where}.code")
             _validate_text_field(entry["package"], f"{where}.package")
@@ -488,12 +510,14 @@ def _partition_payload(obj) -> tuple[dict, list[dict]]:
                       f"{sorted(_PROC_MAKER_FAMILY)} (got {maker!r})")
             _validate_file_list(entry["files"], f"{where}.files")
             _validate_unity(entry["unity"], f"{where}.unity")
-            _validate_metadata(entry, where, _PROC_MAKER_FAMILY[maker], {"pkg"})
+            _validate_metadata(
+                entry, where, _PROC_MAKER_FAMILY[maker], _PROC_INPUT_KINDS
+            )
             clean_proc_sets.append(entry)
         except SetsDBError as exc:
             family = (
-                "american_pinball"
-                if isinstance(entry, dict) and entry.get("maker") == "American Pinball"
+                _PROC_MAKER_FAMILY.get(entry.get("maker"), "spooky")
+                if isinstance(entry, dict)
                 else "spooky"
             )
             skipped_records.append({
@@ -658,6 +682,7 @@ class SetsDatabase:
             {
                 "set": s["set"],
                 **({"folder": s["folder"]} if "folder" in s else {}),
+                **({"package": s["package"]} if "package" in s else {}),
                 "title": s["title"],
                 "code": s["code"],
                 "files": _tuples(s["files"]),
@@ -670,6 +695,23 @@ class SetsDatabase:
             {
                 "set": s["set"],
                 **({"folder": s["folder"]} if "folder" in s else {}),
+                **({"more_kit": s["more_kit"]} if "more_kit" in s else {}),
+                **(
+                    {"update_folder": s["update_folder"]}
+                    if "update_folder" in s
+                    else {}
+                ),
+                **({"program": s["program"]} if "program" in s else {}),
+                **(
+                    {"modules": list(s["modules"])}
+                    if "modules" in s
+                    else {}
+                ),
+                **(
+                    {"cabinet_assets": bool(s["cabinet_assets"])}
+                    if "cabinet_assets" in s
+                    else {}
+                ),
                 "title": s["title"],
                 "code": s["code"],
                 "package": s["package"],
