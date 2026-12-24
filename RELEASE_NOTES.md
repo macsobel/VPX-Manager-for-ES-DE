@@ -1,3 +1,11 @@
+## What's New in v94
+
+- **Three more VPMU games**: The VPMU tool now builds sets for The Big Lebowski (Dutch Pinball), Halloween, and Ultraman (Spooky Pinball), the games VPMU 1.4.0 added. The setup wizard and Tools page name Dutch Pinball alongside the other families.
+
+- **Passphrases for the PinHeck games**: Halloween and Ultraman updates are encrypted with a passphrase rather than a key. Their key field asks for the passphrase and accepts it exactly as typed, capitals and all. As always, it is used for the build only and never saved.
+
+- **Big Lebowski cabinet files**: A Big Lebowski update carries only the files that changed. If a zip of the cabinet's game files sits in the table folder, the build finds it on its own and takes the remaining game files from it, so the set comes out complete.
+
 ## What's New in v93
 
 - **Sets and building for every VPMU family**: The VPMU tool now covers all five families VPMU supports: Spike 1 and Spike 2, Chicago Gaming, Pedretti Gaming, Spooky Pinball, and American Pinball. Sets for every family build in the manager from the game software you supply, including card images, .code packages, and the newer Spooky package formats.
