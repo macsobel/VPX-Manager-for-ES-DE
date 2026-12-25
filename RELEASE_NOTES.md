@@ -1,3 +1,9 @@
+## What's New in v95
+
+- **Bride of Pinbot 2.0**: The VPMU tool now builds Dutch Pinball's Bride of Pinbot 2.0. Its updates hold only the files that changed, and the set can take the rest from a copy of a cabinet's game files or from the full version 1.16 update, whichever you have.
+
+- **A sturdier game database**: The daily database update now takes new VPMU games in stride. A game shaped in a way this version does not know yet no longer holds up the update: it waits, named in the Tools page, and every other game keeps flowing. Texas Chainsaw Massacre (Spooky Pinball) arrived in the database this way.
+
 ## What's New in v94
 
 - **Three more VPMU games**: The VPMU tool now builds sets for The Big Lebowski (Dutch Pinball), Halloween, and Ultraman (Spooky Pinball), the games VPMU 1.4.0 added. The setup wizard and Tools page name Dutch Pinball alongside the other families.
