@@ -446,32 +446,44 @@ def test_unknown_top_level_and_data_keys_ignored():
 
 def test_graceful_degradation_unknown_maker_skips_only_that_entry(monkeypatch):
     """Simulating an older loader that does not know Dutch Pinball:
-    the regenerated bundled database loads cleanly, skipping only tbl_115
-    into skipped_sets without rejecting the whole database."""
+    the regenerated bundled database loads cleanly, skipping only the
+    Dutch Pinball entries into skipped_sets without rejecting the whole database."""
     raw = Path(sets_db.__file__).with_name("sets_db.json").read_bytes()
+    baseline = sets_db.parse_database_bytes(raw, "downloaded")
+    expected_dutch = {
+        s["set"] for s in baseline.PROC_SETS if s["maker"] == "Dutch Pinball"
+    }
+    assert expected_dutch
+
     older_map = {
         k: v for k, v in sets_db._PROC_MAKER_FAMILY.items()
         if k != "Dutch Pinball"
     }
     monkeypatch.setattr(sets_db, "_PROC_MAKER_FAMILY", older_map)
     db = sets_db.parse_database_bytes(raw, "downloaded")
-    assert len(db.SPOOKY_SETS) == 4
-    assert len(db.PROC_SETS) == 4
-    skipped_names = [s["set"] for s in db.skipped_sets]
-    assert skipped_names == ["tbl_115"]
+    assert len(db.SPOOKY_SETS) == len(baseline.SPOOKY_SETS)
+    assert {s["set"] for s in db.PROC_SETS} == (
+        {s["set"] for s in baseline.PROC_SETS} - expected_dutch
+    )
+    assert {s["set"] for s in db.skipped_sets} == expected_dutch
 
 
 def test_graceful_degradation_unknown_spooky_input_kind_skips_only_that_entry(
     monkeypatch,
 ):
     """Simulating an older loader that does not know spooky input_kind 'pkg':
-    halloween_119 and ultraman_119 are skipped while the rest of the DB loads."""
+    spooky pkg entries are skipped while the rest of the DB loads."""
     raw = Path(sets_db.__file__).with_name("sets_db.json").read_bytes()
+    baseline = sets_db.parse_database_bytes(raw, "downloaded")
+    expected_pkg = {
+        s["set"] for s in baseline.SPOOKY_SETS if s["input_kind"] == "pkg"
+    }
+    assert expected_pkg
+
     monkeypatch.setattr(sets_db, "_SPOOKY_INPUT_KINDS", {"ed", "scooby"})
     db = sets_db.parse_database_bytes(raw, "downloaded")
-    assert [s["set"] for s in db.SPOOKY_SETS] == ["evildead_261030", "scooby_260930"]
-    assert len(db.PROC_SETS) == 5
-    assert sorted(s["set"] for s in db.skipped_sets) == [
-        "halloween_119",
-        "ultraman_119",
-    ]
+    assert {s["set"] for s in db.SPOOKY_SETS} == (
+        {s["set"] for s in baseline.SPOOKY_SETS} - expected_pkg
+    )
+    assert len(db.PROC_SETS) == len(baseline.PROC_SETS)
+    assert {s["set"] for s in db.skipped_sets} == expected_pkg

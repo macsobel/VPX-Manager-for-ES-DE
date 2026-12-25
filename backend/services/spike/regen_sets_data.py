@@ -140,11 +140,85 @@ def _entry(match) -> tuple:
             int(match.group(3), 0))
 
 
-def parse_known_file_arrays(text: str) -> dict:
-    """All ``static const KnownFile <name>[] = { ... };`` arrays."""
-    arrays = {}
+def _strip_cpp_comments(text: str) -> str:
+    """Remove // and /* ... */ C++ comments while preserving string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_string = False
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            i = n if nl == -1 else nl
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        if ch == '"':
+            in_string = True
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+_STR_LIST_BODY_RE = re.compile(
+    r"^\s*(?:" + _STR_NC + r"(?:\s*,\s*" + _STR_NC + r")*\s*,?)?\s*$",
+    re.DOTALL,
+)
+
+
+def _parse_known_file_arrays_strict(
+    text: str,
+) -> tuple[dict[str, list], dict[str, str]]:
+    """Parse ``static const KnownFile <name>[] = { ... };`` arrays strictly.
+
+    Returns ``(arrays, errors)`` where ``errors[name]`` records the first
+    row in array ``name`` that failed ``_ENTRY_RE.fullmatch`` (or had
+    unbalanced braces), instead of silently skipping malformed rows.
+    """
+    arrays: dict[str, list] = {}
+    errors: dict[str, str] = {}
     for m in _ARRAY_RE.finditer(text):
-        arrays[m.group(1)] = [_entry(e) for e in _ENTRY_RE.finditer(m.group(2))]
+        name = m.group(1)
+        body = m.group(2)
+        try:
+            chunks = _row_chunks(body)
+        except ValueError as exc:
+            errors[name] = f"KnownFile array {name!r}: {exc}"
+            continue
+        entries = []
+        bad_reason = None
+        for idx, chunk in enumerate(chunks):
+            em = _ENTRY_RE.fullmatch(chunk)
+            if em is None:
+                bad_reason = (
+                    f"KnownFile array {name!r} row {idx} did not match "
+                    "expected shape"
+                )
+                break
+            entries.append(_entry(em))
+        if bad_reason is not None:
+            errors[name] = bad_reason
+        else:
+            arrays[name] = entries
+    return arrays, errors
+
+
+def parse_known_file_arrays(text: str) -> dict:
+    """All valid ``static const KnownFile <name>[] = { ... };`` arrays."""
+    arrays, _errors = _parse_known_file_arrays_strict(text)
     return arrays
 
 
@@ -157,12 +231,32 @@ def parse_known_file_singles(text: str) -> dict:
     }
 
 
+def _parse_string_arrays_strict(
+    text: str,
+) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """Parse ``static const char* const <name>[] = { ... };`` arrays strictly.
+
+    Returns ``(arrays, errors)`` where ``errors[name]`` records an array
+    whose body contains non-string tokens instead of silently dropping them.
+    """
+    arrays: dict[str, list[str]] = {}
+    errors: dict[str, str] = {}
+    for m in _STRING_ARRAY_RE.finditer(text):
+        name = m.group(1)
+        cleaned = _strip_cpp_comments(m.group(2))
+        if _STR_LIST_BODY_RE.fullmatch(cleaned) is None:
+            errors[name] = (
+                f"string array {name!r} contains unrecognized non-string tokens"
+            )
+            continue
+        arrays[name] = _parse_str_list(cleaned)
+    return arrays, errors
+
+
 def parse_string_arrays(text: str) -> dict[str, list[str]]:
-    """All ``static const char* const <name>[] = { ... };`` arrays."""
-    return {
-        m.group(1): _parse_str_list(m.group(2))
-        for m in _STRING_ARRAY_RE.finditer(text)
-    }
+    """All valid ``static const char* const <name>[] = { ... };`` arrays."""
+    arrays, _errors = _parse_string_arrays_strict(text)
+    return arrays
 
 
 def _proc_maker_family() -> dict[str, str]:
@@ -359,9 +453,9 @@ def parse_sets_data(text: str) -> dict:
     lists/dicts, so small synthetic snippets can be fed to this function
     in tests.
     """
-    arrays = parse_known_file_arrays(text)
+    arrays, array_errors = _parse_known_file_arrays_strict(text)
     singles = parse_known_file_singles(text)
-    str_arrays = parse_string_arrays(text)
+    str_arrays, str_array_errors = _parse_string_arrays_strict(text)
     maker_map = _proc_maker_family()
     quarantine: list[dict] = []
     rows_seen: dict[str, int] = {
@@ -373,6 +467,8 @@ def parse_sets_data(text: str) -> dict:
     }
 
     def resolve(name: str):
+        if name in array_errors:
+            raise ValueError(array_errors[name])
         if name not in arrays:
             raise ValueError(f"reference to unknown KnownFile array {name!r}")
         return list(arrays[name])
@@ -547,7 +643,9 @@ def parse_sets_data(text: str) -> dict:
     # proc_games[]: after the roms span, the tail is positional in C++
     # struct field order: [0] kit span, [1] folder, [2] maker,
     # [3] more_kit span, [4] update_folder, [5] program,
-    # [6] modules span, [7] cabinet_assets bool.
+    # [6] modules span, [7] cabinet_assets bool, [8] shared_assets bool,
+    # [9] full_version, [10] maker_pinmame. Any tail token beyond index
+    # 10 quarantines the row so new upstream fields are never dropped.
     proc_games = []
     block = _block(text, r"const\s+ProcGame\s+proc_games\s*\[\s*\]")
     if block is not None:
@@ -614,6 +712,16 @@ def parse_sets_data(text: str) -> dict:
                         return None
                     raise ValueError(f"proc_games tail[{idx}] expected identifier or {{}}, got {kind}")
 
+                def _tail_bool(idx: int, default: bool) -> bool:
+                    if idx >= len(tail_items):
+                        return default
+                    kind, val = tail_items[idx]
+                    if kind == "bool":
+                        return bool(val)
+                    raise ValueError(
+                        f"proc_games tail[{idx}] expected bool, got {kind}"
+                    )
+
                 folder = _tail_str(1)
                 maker = _tail_str(2)
                 more_kit = _tail_ident(3)
@@ -622,18 +730,23 @@ def parse_sets_data(text: str) -> dict:
                 modules_ref = _tail_ident(6)
                 modules = None
                 if modules_ref is not None:
+                    if modules_ref in str_array_errors:
+                        raise ValueError(str_array_errors[modules_ref])
                     if modules_ref not in str_arrays:
                         raise ValueError(
                             f"reference to unknown string array {modules_ref!r}"
                         )
                     modules = list(str_arrays[modules_ref])
-                cabinet_assets = False
-                if len(tail_items) > 7:
-                    if tail_items[7][0] != "bool":
-                        raise ValueError(
-                            f"proc_games tail[7] expected bool, got {tail_items[7][0]}"
-                        )
-                    cabinet_assets = bool(tail_items[7][1])
+                cabinet_assets = _tail_bool(7, False)
+                shared_assets = _tail_bool(8, True)
+                full_version = _tail_str(9)
+                maker_pinmame = _tail_str(10)
+                if len(tail_items) > 11:
+                    extra = len(tail_items) - 11
+                    raise ValueError(
+                        "proc_games tail has unrecognized fields beyond "
+                        f"index 10: {extra} extra"
+                    )
 
                 proc_games.append({
                     "name": _unescape(r.group(1)),
@@ -652,6 +765,9 @@ def parse_sets_data(text: str) -> dict:
                     "program": program,
                     "modules": modules,
                     "cabinet_assets": cabinet_assets,
+                    "shared_assets": shared_assets,
+                    "full_version": full_version,
+                    "maker_pinmame": maker_pinmame,
                 })
                 family = maker_map.get(maker or "Spooky Pinball", "spooky")
                 rows_seen[family] = rows_seen.get(family, 0) + 1
@@ -835,13 +951,26 @@ def parse_sets_cpp(text: str) -> dict:
     totan = {"set": "", "title": "", "version": ""}
     m = re.search(r"namespace\s+totan\s*\{(.*?)\}", text, re.DOTALL)
     if m:
-        ns_body = m.group(1)
-        for field_m in re.finditer(
+        ns_body = _strip_cpp_comments(m.group(1))
+        totan_field_re = re.compile(
             r"const\s+char\s*\*\s*const\s+(set|title|version)\s*=\s*"
-            + _STR + r"\s*;",
-            ns_body,
-        ):
+            + _STR + r"\s*;"
+        )
+        for field_m in totan_field_re.finditer(ns_body):
             totan[field_m.group(1)] = _unescape(field_m.group(2))
+        leftover = totan_field_re.sub("", ns_body).strip()
+        if leftover:
+            set_name = totan.get("set") or "totan"
+            rows_seen["pedretti"] += 1
+            quarantine.append({
+                "set": set_name,
+                "family": "pedretti",
+                "reason": (
+                    "namespace totan contains unrecognized declaration(s): "
+                    f"{leftover[:120]}"
+                ),
+            })
+            totan = {"set": "", "title": "", "version": ""}
     if totan.get("set"):
         rows_seen["pedretti"] += 1
 
@@ -910,6 +1039,9 @@ PARTS_BY_SET = {
     "tbl_115": [
         {"kind": "python_kit", "detail": "Python 2.7 and its packages", "approx_mb": 42},
     ],
+    "bop2_121": [
+        {"kind": "python_kit", "detail": "Python 2.7 and its packages", "approx_mb": 42},
+    ],
 }
 
 # Sizes of the displays as VPMU presents them to VPX (the PinMAME layout
@@ -948,6 +1080,7 @@ DISPLAY_LAYOUT_BY_SET = {
     ],
     "hotwheels_211024": [{"width": 1368, "height": 768}],
     "tbl_115": [{"width": 1366, "height": 512}],
+    "bop2_121": [{"width": 1932, "height": 588}],
 }
 
 
@@ -1131,6 +1264,9 @@ def build_payload(parsed: dict, db_version: str,
             entry["modules"] = list(g["modules"])
         if g.get("cabinet_assets"):
             entry["cabinet_assets"] = True
+        entry["shared_assets"] = bool(g.get("shared_assets", True))
+        entry["full_version"] = g.get("full_version")
+        entry["maker_pinmame"] = g.get("maker_pinmame")
         proc_sets.append(entry)
 
     data = {

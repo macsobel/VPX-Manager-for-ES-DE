@@ -596,3 +596,141 @@ def test_spike_service_tbl_115_auto_detects_cabinet_zip_and_explicit_wins(
     res_corrupt = spike_service.run_spike_pipeline(table_dir)
     assert res_corrupt["success"] is False
     assert res_corrupt["error"]
+
+
+# ── Bride of Pinbot 2.0 (bop2_121) builder tests ───────────────────────────
+
+
+def _bop2_fixture(tmp_path: Path):
+    start_py_src = b"print('bop2 start')\n"
+    dp_main_code = b"fake-pyc-bop2-dp-main"
+    game_main_code = b"fake-pyc-bop2-game-main"
+    launcher_code = b"fake-pyc-bop2-launcher"
+    requests_init_code = b"fake-pyc-bop2-requests"
+
+    start_exe = _make_pyinstaller27_binary(
+        scripts={"start": start_py_src + b"\x00"},
+        modules={
+            "dp.main": (False, dp_main_code),
+            "game.main": (False, game_main_code),
+            "game.modes.launcher": (False, launcher_code),
+            "requests": (True, requests_init_code),
+        },
+    )
+    machine_yaml = b"PRGame:\n  machineType: wpc\n"
+    pinmame_exe = b"MZ-fake-pinmamep-exe"
+    update_asset = b"bop2-1.21-updated-sound"
+
+    pyc_hdr = b"\x03\xf3\x0d\x0a\x00\x00\x00\x00"
+    dp_main_pyc = pyc_hdr + dp_main_code
+    game_main_pyc = pyc_hdr + game_main_code
+    launcher_pyc = pyc_hdr + launcher_code
+
+    update_zip = tmp_path / "BOP2-v1.21.zip"
+    with zipfile.ZipFile(update_zip, "w") as zf:
+        zf.writestr("1.21/config/machine.yaml", machine_yaml)
+        zf.writestr("1.21/start.exe", start_exe)
+        zf.writestr("1.21/pinmame/pinmamep.exe", pinmame_exe)
+        zf.writestr("1.21/assets/sfx/override.wav", update_asset)
+
+    # Full version 1.16 update zip (top-level 1.16/ folder, no cabinet /game structure)
+    full_ver_zip = tmp_path / "Bride_of_Pinbot_2.0-v1.16.zip"
+    with zipfile.ZipFile(full_ver_zip, "w") as zf:
+        zf.writestr("1.16/assets/sfx/override.wav", b"old-1.16-loses")
+        zf.writestr("1.16/assets/sfx/base_only.wav", b"from-1.16-full-version")
+        zf.writestr("1.16/fonts/bop2.ttf", b"font-from-1.16")
+
+    # Cabinet /game copy with NO shared /game/assets (allowed when shared_assets=False)
+    cab_no_shared_zip = tmp_path / "bop2_cabinet_no_shared.zip"
+    with zipfile.ZipFile(cab_no_shared_zip, "w") as zf:
+        zf.writestr("game/1.19/start.exe", b"cab-start-1.19")
+        zf.writestr("game/1.19/delta", b"1.16\n1.19\n")
+        zf.writestr("game/1.19/assets/sfx/override.wav", b"cab-1.19-loses")
+        zf.writestr("game/1.19/assets/sfx/cab_only.wav", b"from-cab-version-folder")
+
+    def _rec(name: str, data: bytes):
+        return (name, len(data), zlib.crc32(data) & 0xFFFFFFFF)
+
+    db = SimpleNamespace(
+        PROC_SETS=[
+            {
+                "set": "bop2_121",
+                "title": "Bride of Pinbot 2.0 (1.21)",
+                "code": "1.21",
+                "package": "BOP2-v1.21.zip",
+                "maker": "Dutch Pinball",
+                "folder": "code",
+                "more_kit": "dp_python27_more",
+                "update_folder": "1.21",
+                "program": "start.exe",
+                "modules": ["dp", "game", "requests"],
+                "cabinet_assets": True,
+                "shared_assets": False,
+                "full_version": "1.16",
+                "maker_pinmame": "pinmame/pinmamep.exe",
+                "files": [
+                    _rec("game/code/config/machine.yaml", machine_yaml),
+                    _rec("game/code/start.exe", start_exe),
+                    _rec("game/code/start.py", start_py_src),
+                    _rec("game/code/dp/main.pyc", dp_main_pyc),
+                    _rec("game/code/game/main.pyc", game_main_pyc),
+                    _rec("game/code/game/modes/launcher.pyc", launcher_pyc),
+                    _rec("game/code/pinmame/pinmamep.exe", pinmame_exe),
+                ],
+                "unity": None,
+                "family": "dutch_pinball",
+                "input_kind": "zip",
+                "key_required": False,
+                "parts": [{"kind": "python_kit", "detail": "Python 2.7 and its packages", "approx_mb": 42}],
+                "playable": {"windows": True, "macos": False, "linux": False},
+                "display_layout": [{"width": 1932, "height": 588}],
+            }
+        ],
+        SPOOKY_SETS=[],
+        SPIKE1_SETS=[],
+        SPIKE2_SETS=[],
+        CGC_SETS=[],
+        PEDRETTI_SETS=[],
+    )
+    return update_zip, full_ver_zip, cab_no_shared_zip, db
+
+
+def test_build_bop2_121_from_full_version_zip_and_no_shared_cabinet(tmp_path: Path):
+    update_zip, full_ver_zip, cab_no_shared_zip, db = _bop2_fixture(tmp_path)
+
+    # 1. Missing base zip offers full version 1.16's update (no em dashes)
+    out_missing = tmp_path / "out_missing"
+    out_missing.mkdir()
+    res_missing = set_builder.build_set(update_zip, out_missing, db=db)
+    assert res_missing["success"] is False
+    err = res_missing["error"] or ""
+    assert "full version 1.16's update" in err
+    assert "\u2014" not in err
+
+    # 2. Build using full-version 1.16 update zip as base (no cabinet /game structure)
+    out_fv = tmp_path / "out_fv"
+    out_fv.mkdir()
+    res_fv = set_builder.build_set(
+        update_zip, out_fv, db=db, cabinet_assets_path=full_ver_zip
+    )
+    assert res_fv["success"] is True, res_fv
+    assert res_fv["set"] == "bop2_121"
+    assert res_fv["system"] == "dutch_pinball"
+    with zipfile.ZipFile(out_fv / "bop2_121.zip") as zf:
+        assert zf.read("game/code/pinmame/pinmamep.exe") == b"MZ-fake-pinmamep-exe"
+        assert zf.read("game/code/assets/sfx/override.wav") == b"bop2-1.21-updated-sound"
+        assert zf.read("game/code/assets/sfx/base_only.wav") == b"from-1.16-full-version"
+        assert zf.read("game/code/fonts/bop2.ttf") == b"font-from-1.16"
+        assert "game/code/start.py" in zf.namelist()
+        assert "game/code/game/modes/launcher.pyc" in zf.namelist()
+
+    # 3. Build using cabinet copy with shared_assets=False and NO /game/assets
+    out_cab = tmp_path / "out_cab"
+    out_cab.mkdir()
+    res_cab = set_builder.build_set(
+        update_zip, out_cab, db=db, cabinet_assets_path=cab_no_shared_zip
+    )
+    assert res_cab["success"] is True, res_cab
+    with zipfile.ZipFile(out_cab / "bop2_121.zip") as zf:
+        assert zf.read("game/code/assets/sfx/override.wav") == b"bop2-1.21-updated-sound"
+        assert zf.read("game/code/assets/sfx/cab_only.wav") == b"from-cab-version-folder"

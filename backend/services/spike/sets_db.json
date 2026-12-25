@@ -1964,9 +1964,11 @@
       3449859412
      ]
     ],
+    "full_version": null,
     "input_kind": "pkg",
     "key_required": true,
     "maker": "Spooky Pinball",
+    "maker_pinmame": null,
     "package": "ac-gamecode.pkg",
     "parts": [
      {
@@ -1986,6 +1988,7 @@
      "windows": true
     },
     "set": "acnc_1105",
+    "shared_assets": true,
     "title": "Alice Cooper's Nightmare Castle (1.1.0.5)",
     "unity": {
      "changeset": "7955ac590a97",
@@ -2029,9 +2032,11 @@
      ]
     ],
     "folder": "RickAndMorty",
+    "full_version": null,
     "input_kind": "pkg",
     "key_required": true,
     "maker": "Spooky Pinball",
+    "maker_pinmame": null,
     "package": "rm-gamecode-20230322.pkg",
     "parts": [
      {
@@ -2046,6 +2051,7 @@
      "windows": true
     },
     "set": "rickmorty_230322",
+    "shared_assets": true,
     "title": "Rick and Morty (2023.03.22)",
     "unity": null
    },
@@ -2090,10 +2096,12 @@
      ]
     ],
     "folder": "houdini",
+    "full_version": null,
     "input_kind": "pkg",
     "key_required": true,
     "maker": "American Pinball",
-    "more_kit": "ap_python27_more",
+    "maker_pinmame": null,
+    "more_kit": "VPMU_AP_PYTHON27_MORE",
     "package": "houdini-gamecode_21.10.25.pkg",
     "parts": [
      {
@@ -2108,6 +2116,7 @@
      "windows": true
     },
     "set": "houdini_211025",
+    "shared_assets": true,
     "title": "Houdini (21.10.25)",
     "unity": null
    },
@@ -2148,10 +2157,12 @@
      ]
     ],
     "folder": "hw",
+    "full_version": null,
     "input_kind": "pkg",
     "key_required": true,
     "maker": "American Pinball",
-    "more_kit": "ap_python27_more",
+    "maker_pinmame": null,
+    "more_kit": "VPMU_AP_PYTHON27_MORE",
     "package": "hotwheels-gamecode_21.10.24.pkg",
     "parts": [
      {
@@ -2166,6 +2177,7 @@
      "windows": true
     },
     "set": "hotwheels_211024",
+    "shared_assets": true,
     "title": "Hot Wheels (21.10.24)",
     "unity": null
    },
@@ -2212,9 +2224,11 @@
      ]
     ],
     "folder": "code",
+    "full_version": null,
     "input_kind": "zip",
     "key_required": false,
     "maker": "Dutch Pinball",
+    "maker_pinmame": null,
     "modules": [
      "dp",
      "game",
@@ -2240,9 +2254,89 @@
     },
     "program": "start",
     "set": "tbl_115",
+    "shared_assets": true,
     "title": "The Big Lebowski (1.15)",
     "unity": null,
     "update_folder": "1.15"
+   },
+   {
+    "cabinet_assets": true,
+    "code": "1.21",
+    "display_layout": [
+     {
+      "height": 588,
+      "width": 1932
+     }
+    ],
+    "family": "dutch_pinball",
+    "files": [
+     [
+      "game/code/config/machine.yaml",
+      27472,
+      2165415658
+     ],
+     [
+      "game/code/start.exe",
+      4868217,
+      3202544355
+     ],
+     [
+      "game/code/start.py",
+      473,
+      2144201873
+     ],
+     [
+      "game/code/dp/main.pyc",
+      27772,
+      2257893460
+     ],
+     [
+      "game/code/game/main.pyc",
+      33290,
+      4157908449
+     ],
+     [
+      "game/code/game/modes/launcher.pyc",
+      12608,
+      260941521
+     ],
+     [
+      "game/code/pinmame/pinmamep.exe",
+      5711872,
+      3846041218
+     ]
+    ],
+    "folder": "code",
+    "full_version": "1.16",
+    "input_kind": "zip",
+    "key_required": false,
+    "maker": "Dutch Pinball",
+    "maker_pinmame": "pinmame/pinmamep.exe",
+    "modules": [
+     "dp",
+     "game",
+     "requests"
+    ],
+    "more_kit": "dp_python27_more",
+    "package": "BOP2-v1.21.zip",
+    "parts": [
+     {
+      "approx_mb": 42,
+      "detail": "Python 2.7 and its packages",
+      "kind": "python_kit"
+     }
+    ],
+    "playable": {
+     "linux": false,
+     "macos": false,
+     "windows": true
+    },
+    "program": "start.exe",
+    "set": "bop2_121",
+    "shared_assets": false,
+    "title": "Bride of Pinbot 2.0 (1.21)",
+    "unity": null,
+    "update_folder": "1.21"
    }
   ],
   "spike1_sets": [
@@ -9447,6 +9541,118 @@
      }
     ],
     "family": "spike2",
+    "folder": "jurassic_park_le",
+    "input_kind": "card_image",
+    "kernel": [
+     "boot/zImage",
+     6041256,
+     4005835886
+    ],
+    "key_required": false,
+    "own": [
+     [
+      "coil4node-LPC1112_101-1_19_0.hex",
+      34692,
+      813140566
+     ],
+     [
+      "coil4node-LPC1112_201-1_19_0.hex",
+      34692,
+      1565448312
+     ],
+     [
+      "coil4node-LPC1313-1_19_0.hex",
+      63545,
+      1315362638
+     ],
+     [
+      "conagent",
+      249004,
+      568764268
+     ],
+     [
+      "game",
+      6786496,
+      3338478390
+     ],
+     [
+      "hdmi_ws2812node-LPC1313-1_19_0.hex",
+      40460,
+      2757205619
+     ],
+     [
+      "hdminode-LPC1313-1_19_0.hex",
+      46228,
+      1136610942
+     ],
+     [
+      "lcdnode-LPC1113_302-1_19_0.hex",
+      49125,
+      3114092819
+     ],
+     [
+      "magsensornode-LPC812-1_19_0.hex",
+      34692,
+      3386522525
+     ],
+     [
+      "node4-LPC1124_303-1_19_0.hex",
+      40460,
+      2220489662
+     ],
+     [
+      "node4-LPC812-1_19_0.hex",
+      34692,
+      3417879790
+     ],
+     [
+      "pinnode-LPC1112_101-1_19_0.hex",
+      34692,
+      3959495801
+     ],
+     [
+      "pinnode-LPC1112_201-1_19_0.hex",
+      34692,
+      3078971201
+     ],
+     [
+      "pinnode-LPC1313-1_19_0.hex",
+      66429,
+      989988265
+     ],
+     [
+      "tmc2590node-LPC1313-1_19_0.hex",
+      34692,
+      2638217112
+     ],
+     [
+      "tmc5041node-LPC1313-1_19_0.hex",
+      40460,
+      2752938338
+     ],
+     [
+      "ws2812node-LPC1313-1_19_0.hex",
+      40460,
+      2428132164
+     ]
+    ],
+    "parts": [],
+    "playable": {
+     "linux": true,
+     "macos": true,
+     "windows": true
+    },
+    "set": "jpark_115hc",
+    "title": "Jurassic Park LE 1.15.0, custom assets MOD"
+   },
+   {
+    "display_layout": [
+     {
+      "height": 768,
+      "width": 1360
+     }
+    ],
+    "family": "spike2",
     "folder": "jurassic_park_pro",
     "input_kind": "card_image",
     "kernel": [
@@ -11146,6 +11352,230 @@
     },
     "set": "iron_118",
     "title": "Iron Maiden: Legacy of the Beast Pro 1.18.0"
+   },
+   {
+    "display_layout": [
+     {
+      "height": 768,
+      "width": 1360
+     }
+    ],
+    "family": "spike2",
+    "folder": "iron_maiden_le",
+    "input_kind": "card_image",
+    "kernel": [
+     "boot/zImage",
+     6041256,
+     4005835886
+    ],
+    "key_required": false,
+    "own": [
+     [
+      "coil4node-LPC1112_101-1_19_0.hex",
+      34692,
+      2778754327
+     ],
+     [
+      "coil4node-LPC1112_201-1_19_0.hex",
+      34692,
+      3001492422
+     ],
+     [
+      "coil4node-LPC1313-1_19_0.hex",
+      63545,
+      1306075020
+     ],
+     [
+      "conagent",
+      249004,
+      2617311006
+     ],
+     [
+      "game",
+      5667584,
+      4136535439
+     ],
+     [
+      "hdmi_ws2812node-LPC1313-1_19_0.hex",
+      40460,
+      1493117643
+     ],
+     [
+      "hdminode-LPC1313-1_19_0.hex",
+      46228,
+      3377604767
+     ],
+     [
+      "lcdnode-LPC1113_302-1_19_0.hex",
+      49125,
+      247404713
+     ],
+     [
+      "magsensornode-LPC812-1_19_0.hex",
+      34692,
+      228812309
+     ],
+     [
+      "node4-LPC1124_303-1_19_0.hex",
+      40460,
+      1408589858
+     ],
+     [
+      "node4-LPC812-1_19_0.hex",
+      34692,
+      43582467
+     ],
+     [
+      "pinnode-LPC1112_101-1_19_0.hex",
+      34692,
+      186357962
+     ],
+     [
+      "pinnode-LPC1112_201-1_19_0.hex",
+      34692,
+      3651422576
+     ],
+     [
+      "pinnode-LPC1313-1_19_0.hex",
+      66429,
+      1893382247
+     ],
+     [
+      "tmc2590node-LPC1313-1_19_0.hex",
+      34692,
+      2293344328
+     ],
+     [
+      "tmc5041node-LPC1313-1_19_0.hex",
+      40460,
+      1727698024
+     ],
+     [
+      "ws2812node-LPC1313-1_19_0.hex",
+      40460,
+      3732954206
+     ]
+    ],
+    "parts": [],
+    "playable": {
+     "linux": true,
+     "macos": true,
+     "windows": true
+    },
+    "set": "beastie_116h",
+    "title": "Beastie Boys (Iron Maiden: Legacy of the Beast LE 1.16.0 unofficial MOD)"
+   },
+   {
+    "display_layout": [
+     {
+      "height": 768,
+      "width": 1360
+     }
+    ],
+    "family": "spike2",
+    "folder": "iron_maiden_pro",
+    "input_kind": "card_image",
+    "kernel": [
+     "boot/zImage",
+     6041256,
+     4005835886
+    ],
+    "key_required": false,
+    "own": [
+     [
+      "coil4node-LPC1112_101-1_19_0.hex",
+      34692,
+      2778754327
+     ],
+     [
+      "coil4node-LPC1112_201-1_19_0.hex",
+      34692,
+      3001492422
+     ],
+     [
+      "coil4node-LPC1313-1_19_0.hex",
+      63545,
+      1306075020
+     ],
+     [
+      "conagent",
+      249004,
+      2033144106
+     ],
+     [
+      "game",
+      5570008,
+      1749983237
+     ],
+     [
+      "hdmi_ws2812node-LPC1313-1_19_0.hex",
+      40460,
+      1493117643
+     ],
+     [
+      "hdminode-LPC1313-1_19_0.hex",
+      46228,
+      3377604767
+     ],
+     [
+      "lcdnode-LPC1113_302-1_19_0.hex",
+      49125,
+      247404713
+     ],
+     [
+      "magsensornode-LPC812-1_19_0.hex",
+      34692,
+      228812309
+     ],
+     [
+      "node4-LPC1124_303-1_19_0.hex",
+      40460,
+      1408589858
+     ],
+     [
+      "node4-LPC812-1_19_0.hex",
+      34692,
+      43582467
+     ],
+     [
+      "pinnode-LPC1112_101-1_19_0.hex",
+      34692,
+      186357962
+     ],
+     [
+      "pinnode-LPC1112_201-1_19_0.hex",
+      34692,
+      3651422576
+     ],
+     [
+      "pinnode-LPC1313-1_19_0.hex",
+      66429,
+      1893382247
+     ],
+     [
+      "tmc2590node-LPC1313-1_19_0.hex",
+      34692,
+      2293344328
+     ],
+     [
+      "tmc5041node-LPC1313-1_19_0.hex",
+      40460,
+      1727698024
+     ],
+     [
+      "ws2812node-LPC1313-1_19_0.hex",
+      40460,
+      3732954206
+     ]
+    ],
+    "parts": [],
+    "playable": {
+     "linux": true,
+     "macos": true,
+     "windows": true
+    },
+    "set": "beastie_116",
+    "title": "Beastie Boys (Iron Maiden: Legacy of the Beast Pro 1.16.0 unofficial MOD)"
    },
    {
     "display_layout": [
@@ -15882,7 +16312,7 @@
      "macos": true,
      "windows": true
     },
-    "set": "uxm_098ch",
+    "set": "uxm_098hc",
     "title": "The Uncanny X-Men LE 0.98.0, Animated Series MOD"
    },
    {
@@ -16480,6 +16910,42 @@
     }
    },
    {
+    "code": "tcm-1_21",
+    "display_layout": [],
+    "family": "spooky",
+    "files": [
+     [
+      "game/code/version.txt",
+      41,
+      320834138
+     ],
+     [
+      "game/code/uptest/main.x86_64",
+      6272,
+      3960735395
+     ],
+     [
+      "game/code/uptest/main_Data/Managed/Assembly-CSharp.dll",
+      1249280,
+      2202392302
+     ]
+    ],
+    "input_kind": "pkg",
+    "key_required": true,
+    "parts": [],
+    "playable": {
+     "linux": false,
+     "macos": false,
+     "windows": true
+    },
+    "set": "tcm_121",
+    "title": "Texas Chainsaw Massacre (v1.21)",
+    "unity": {
+     "changeset": "7955ac590a97",
+     "version": "2019.3.0b10"
+    }
+   },
+   {
     "code": "v1.19",
     "display_layout": [
      {
@@ -16641,11 +17107,17 @@
    ]
   ]
  },
- "db_version": "2026-12-24",
+ "db_version": "2026-12-25",
  "format_version": 3,
- "quarantine": [],
+ "quarantine": [
+  {
+   "family": "spooky",
+   "reason": "data.spooky_sets[2].input_kind: expected one of ['ed', 'pkg', 'scooby'], got 'beetlejuice'",
+   "set": "beetlejuice_261119"
+  }
+ ],
  "upstream": {
-  "commit": "c725e287d8f8ff8c80f208ccb7b9277a91a693e8",
+  "commit": "3ee2e47d860ff37fc35dc185aec5198f860ffeb8",
   "repo": "VPMUnleashed/vpmu"
  }
 }

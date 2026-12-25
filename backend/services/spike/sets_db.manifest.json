@@ -4,19 +4,21 @@
   "cgc_sets": 7,
   "fh2_roms": 2,
   "pedretti_sets": 3,
-  "proc_sets": 5,
+  "proc_sets": 6,
   "spike1_sets": 18,
   "spike2_root": 25,
-  "spike2_sets": 77,
-  "spooky_sets": 4,
+  "spike2_sets": 80,
+  "spooky_sets": 5,
   "totan_files": 12,
   "ww_roms": 2
  },
  "data_file": "sets_db.json",
- "db_version": "2026-12-24",
+ "db_version": "2026-12-25",
  "format_version": 3,
- "quarantined": [],
- "sha256": "0ad5fc0f51e97b1ed32cd12bdbe6a1031e65c6daaa5b9a3489dc3d2e0dbc5ee0",
- "size": 284265,
- "upstream_commit": "c725e287d8f8ff8c80f208ccb7b9277a91a693e8"
+ "quarantined": [
+  "beetlejuice_261119"
+ ],
+ "sha256": "5262fa6c4cacb54f28960a73fda743ad579ed09246490bbb7dfdac14803e8c0a",
+ "size": 292679,
+ "upstream_commit": "3ee2e47d860ff37fc35dc185aec5198f860ffeb8"
 }
