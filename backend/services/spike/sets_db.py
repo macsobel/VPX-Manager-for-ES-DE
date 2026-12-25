@@ -500,6 +500,18 @@ def _partition_payload(obj) -> tuple[dict, list[dict]]:
                 entry["cabinet_assets"], bool
             ):
                 _fail(f"{where}.cabinet_assets: expected a bool")
+            if "shared_assets" in entry and not isinstance(
+                entry["shared_assets"], bool
+            ):
+                _fail(f"{where}.shared_assets: expected a bool")
+            if "full_version" in entry and entry["full_version"] is not None:
+                _validate_text_field(
+                    entry["full_version"], f"{where}.full_version"
+                )
+            if "maker_pinmame" in entry and entry["maker_pinmame"] is not None:
+                _validate_text_field(
+                    entry["maker_pinmame"], f"{where}.maker_pinmame"
+                )
             _validate_text_field(entry["title"], f"{where}.title")
             _validate_text_field(entry["code"], f"{where}.code")
             _validate_text_field(entry["package"], f"{where}.package")
@@ -710,6 +722,21 @@ class SetsDatabase:
                 **(
                     {"cabinet_assets": bool(s["cabinet_assets"])}
                     if "cabinet_assets" in s
+                    else {}
+                ),
+                **(
+                    {"shared_assets": bool(s["shared_assets"])}
+                    if "shared_assets" in s
+                    else {}
+                ),
+                **(
+                    {"full_version": s["full_version"]}
+                    if "full_version" in s
+                    else {}
+                ),
+                **(
+                    {"maker_pinmame": s["maker_pinmame"]}
+                    if "maker_pinmame" in s
                     else {}
                 ),
                 "title": s["title"],

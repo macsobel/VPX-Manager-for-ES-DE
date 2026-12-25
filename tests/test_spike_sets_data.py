@@ -93,8 +93,15 @@ def test_sets_data_shim_matches_loader():
     assert sets_data.PROC_SETS == db.PROC_SETS
 
 
+def _bundled_manifest_counts() -> dict:
+    manifest_path = Path(sets_db.__file__).with_name("sets_db.manifest.json")
+    return json.loads(manifest_path.read_text(encoding="utf-8"))["counts"]
+
+
 def test_cgc_sets_content():
-    assert len(db.CGC_SETS) == 7
+    counts = _bundled_manifest_counts()
+    assert len(db.CGC_SETS) == counts["cgc_sets"]
+    assert len(db.CGC_SETS) >= 7
     by_set = {s["set"]: s for s in db.CGC_SETS}
     assert by_set["mmr_300"]["roms"] == "mm"
     assert by_set["mmr_300"]["display_layout"] == [
@@ -107,7 +114,9 @@ def test_cgc_sets_content():
 
 
 def test_pedretti_sets_content():
-    assert len(db.PEDRETTI_SETS) == 3
+    counts = _bundled_manifest_counts()
+    assert len(db.PEDRETTI_SETS) == counts["pedretti_sets"]
+    assert len(db.PEDRETTI_SETS) >= 3
     by_set = {s["set"]: s for s in db.PEDRETTI_SETS}
     assert by_set["fh2_11"]["roms"] == "fh2_roms"
     assert by_set["fh2_11"]["display_layout"] == [
@@ -122,7 +131,9 @@ def test_pedretti_sets_content():
 
 
 def test_spooky_sets_content():
-    assert len(db.SPOOKY_SETS) == 4
+    counts = _bundled_manifest_counts()
+    assert len(db.SPOOKY_SETS) == counts["spooky_sets"]
+    assert len(db.SPOOKY_SETS) >= 4
     by_set = {s["set"]: s for s in db.SPOOKY_SETS}
     entry = by_set["evildead_261030"]
     assert entry["unity"] == {
@@ -185,7 +196,9 @@ def test_spooky_sets_content():
 
 
 def test_proc_sets_content():
-    assert len(db.PROC_SETS) == 5
+    counts = _bundled_manifest_counts()
+    assert len(db.PROC_SETS) == counts["proc_sets"]
+    assert len(db.PROC_SETS) >= 6
     by_set = {s["set"]: s for s in db.PROC_SETS}
     acnc = by_set["acnc_1105"]
     assert acnc["maker"] == "Spooky Pinball"
@@ -229,6 +242,9 @@ def test_proc_sets_content():
         "dp", "game", "requests", "urllib3", "chardet", "six", "backports"
     ]
     assert tbl["cabinet_assets"] is True
+    assert tbl["shared_assets"] is True
+    assert tbl["full_version"] is None
+    assert tbl["maker_pinmame"] is None
     assert tbl["unity"] is None
     assert tbl["playable"] == {
         "windows": True,
@@ -241,20 +257,114 @@ def test_proc_sets_content():
          "approx_mb": 42}
     ]
 
+    bop2 = by_set["bop2_121"]
+    assert bop2["maker"] == "Dutch Pinball"
+    assert bop2["family"] == "dutch_pinball"
+    assert bop2["package"] == "BOP2-v1.21.zip"
+    assert bop2["input_kind"] == "zip"
+    assert bop2["key_required"] is False
+    assert bop2["folder"] == "code"
+    assert bop2["more_kit"] == "dp_python27_more"
+    assert bop2["update_folder"] == "1.21"
+    assert bop2["program"] == "start.exe"
+    assert bop2["modules"] == ["dp", "game", "requests"]
+    assert bop2["cabinet_assets"] is True
+    assert bop2["shared_assets"] is False
+    assert bop2["full_version"] == "1.16"
+    assert bop2["maker_pinmame"] == "pinmame/pinmamep.exe"
+    assert bop2["unity"] is None
+    assert bop2["playable"] == {
+        "windows": True,
+        "macos": False,
+        "linux": False,
+    }
+    assert bop2["display_layout"] == [{"width": 1932, "height": 588}]
+    assert bop2["parts"] == [
+        {"kind": "python_kit", "detail": "Python 2.7 and its packages",
+         "approx_mb": 42}
+    ]
+    bop2_rom_names = [f[0] for f in bop2["files"]]
+    assert "game/code/pinmame/pinmamep.exe" in bop2_rom_names
+
 
 def test_proc_maker_family_single_source_of_truth():
     assert regen._proc_maker_family() == sets_db._PROC_MAKER_FAMILY
     assert sets_db._PROC_MAKER_FAMILY["Dutch Pinball"] == "dutch_pinball"
 
 
-def test_tbl_python_kit_includes_dp_more_parts():
+def test_tbl_and_bop2_python_kit_include_dp_more_parts():
     from backend.services.spike import family_recipes
 
-    tbl = next(s for s in db.PROC_SETS if s["set"] == "tbl_115")
-    win_kit = family_recipes.python_kit_for(tbl, "windows")
-    files = {p["file"] for p in win_kit}
-    assert "numpy-1.16.6-cp27-cp27m-win_amd64.whl" in files
-    assert "python-2.7.18.amd64.msi" in files
+    for set_name in ("tbl_115", "bop2_121"):
+        entry = next(s for s in db.PROC_SETS if s["set"] == set_name)
+        win_kit = family_recipes.python_kit_for(entry, "windows")
+        files = {p["file"] for p in win_kit}
+        assert "numpy-1.16.6-cp27-cp27m-win_amd64.whl" in files
+        assert "python-2.7.18.amd64.msi" in files
+
+
+def test_parser_strictness_quarantines_unrecognized_fields():
+    # 1. proc_games tail beyond index 10 quarantines with exact extra count
+    snippet_proc = r"""
+static const KnownFile ok_roms[] = { { "game/code/a", 1, 2 } };
+static const char* const ok_mods[] = { "dp" };
+const ProcGame proc_games[] = {
+   { "Good", "good_100", "Good (1.0)", "1.0", "good.zip", nullptr, nullptr, nullptr,
+     ok_roms, KIT, "code", "Dutch Pinball", dp_more, "1.0", "start", ok_mods, true, false, "0.9", "pm.exe" },
+   { "Future", "future_200", "Future (2.0)", "2.0", "future.zip", nullptr, nullptr, nullptr,
+     ok_roms, KIT, "code", "Dutch Pinball", dp_more, "2.0", "start", ok_mods, true, false, "1.0", "pm.exe", true, "extra_field" },
+};
+"""
+    parsed = regen.parse_sets_data(snippet_proc)
+    assert [g["set"] for g in parsed["proc_games"]] == ["good_100"]
+    assert len(parsed["quarantine"]) == 1
+    assert parsed["quarantine"][0]["set"] == "future_200"
+    assert "beyond index 10: 2 extra" in parsed["quarantine"][0]["reason"]
+
+    # 2. Malformed KnownFile array row quarantines referencing set (not silent drop)
+    snippet_kf = r"""
+static const KnownFile good_kf[] = { { "a", 1, 2 } };
+static const KnownFile bad_kf[] = { { "a", 1, 2 }, { "b", 3, 4, true } };
+const KnownSet spike1_sets[] = {
+   { "good_s1", "g", "Good", false, good_kf },
+   { "bad_s1", "b", "Bad", false, bad_kf },
+};
+"""
+    parsed_kf = regen.parse_sets_data(snippet_kf)
+    assert [s["set"] for s in parsed_kf["spike1_sets"]] == ["good_s1"]
+    assert len(parsed_kf["quarantine"]) == 1
+    assert parsed_kf["quarantine"][0]["set"] == "bad_s1"
+    assert "bad_kf" in parsed_kf["quarantine"][0]["reason"]
+
+    # 3. Malformed string array quarantines referencing proc set
+    snippet_sa = r"""
+static const KnownFile ok_roms[] = { { "game/code/a", 1, 2 } };
+static const char* const bad_mods[] = { "dp", 123 };
+const ProcGame proc_games[] = {
+   { "BadMods", "badmods_100", "BadMods (1.0)", "1.0", "bm.zip", nullptr, nullptr, nullptr,
+     ok_roms, KIT, "code", "Dutch Pinball", dp_more, "1.0", "start", bad_mods, true },
+};
+"""
+    parsed_sa = regen.parse_sets_data(snippet_sa)
+    assert parsed_sa["proc_games"] == []
+    assert len(parsed_sa["quarantine"]) == 1
+    assert parsed_sa["quarantine"][0]["set"] == "badmods_100"
+    assert "bad_mods" in parsed_sa["quarantine"][0]["reason"]
+
+    # 4. Extra declaration in namespace totan quarantines totan (not silent drop)
+    snippet_totan = r"""
+namespace totan {
+const char* const set = "totanr_0992";
+const char* const title = "TOTAN";
+const char* const version = "0.9.92";
+const bool extra_flag = true;
+}
+"""
+    parsed_totan = regen.parse_sets_cpp(snippet_totan)
+    assert parsed_totan["totan"]["set"] == ""
+    assert len(parsed_totan["quarantine"]) == 1
+    assert parsed_totan["quarantine"][0]["set"] == "totanr_0992"
+    assert "namespace totan" in parsed_totan["quarantine"][0]["reason"]
 
 
 def test_spike_metadata_present():
@@ -270,8 +380,9 @@ def test_spike_metadata_present():
 
 
 def test_ww_roms_and_totan_files():
-    assert len(db.WW_ROMS) == 2
-    assert len(db.TOTAN_FILES) == 12
+    counts = _bundled_manifest_counts()
+    assert len(db.WW_ROMS) == counts["ww_roms"]
+    assert len(db.TOTAN_FILES) == counts["totan_files"]
 
 
 # ── Parser (synthetic snippet) ──────────────────────────────────────

@@ -838,6 +838,8 @@ def set_entry(set_name, db=None):
                     "input_kind": entry.get("input_kind"),
                     "package": entry.get("package"),
                     "cabinet_assets": bool(entry.get("cabinet_assets", False)),
+                    "shared_assets": bool(entry.get("shared_assets", True)),
+                    "full_version": entry.get("full_version"),
                     "playable": (
                         dict(playable)
                         if isinstance(playable, dict)

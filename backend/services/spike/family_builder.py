@@ -1190,12 +1190,19 @@ def _assets_at(path: str) -> int:
         start = at + 1
 
 
-def _proc_cabinet_assets(program: str, members, cabinet_path: Path, cabinet_file: str):
+def _proc_cabinet_assets(
+    program: str,
+    members,
+    cabinet_path: Path,
+    cabinet_file: str,
+    shared_assets: bool = True,
+):
     """Select assets from a cabinet /game zip, mirroring VPMU's proc_cabinet_assets.
 
     Returns ``(assets, version_folder)`` where ``assets`` is a list of
     ``(rel_below_assets, ZipMember)`` ordered with the newest version
-    folder's assets first, then shared /game/assets.
+    folder's assets first, then shared /game/assets. When
+    ``shared_assets`` is False, no shared /game/assets layer is required.
     """
     by_path = {}
     for m in members:
@@ -1227,7 +1234,7 @@ def _proc_cabinet_assets(program: str, members, cabinet_path: Path, cabinet_file
     version_folder = max(versions.items(), key=lambda kv: kv[1])[0]
 
     version_assets = []
-    shared_assets = []
+    shared_assets_list = []
     for p, m in by_path.items():
         at = _assets_at(p)
         if at < 0:
@@ -1237,14 +1244,14 @@ def _proc_cabinet_assets(program: str, members, cabinet_path: Path, cabinet_file
         if parent == version_folder:
             version_assets.append((rel, m))
         elif parent not in versions:
-            shared_assets.append((rel, m))
+            shared_assets_list.append((rel, m))
 
-    if not shared_assets:
+    if not shared_assets_list and shared_assets:
         raise BuildError(
             f"{cabinet_file} holds no shared assets (the cabinet's "
             "/game/assets): the game's set needs them too."
         )
-    return version_assets + shared_assets, version_folder
+    return version_assets + shared_assets_list, version_folder
 
 
 def identify_proc_package(package_path, db=None, key=None):
@@ -1478,6 +1485,8 @@ def build_proc_package(
             update_folder = chosen.get("update_folder")
             in_zip = f"{update_folder}/" if update_folder else ""
             needs_cabinet = bool(chosen.get("cabinet_assets"))
+            shared_assets = bool(chosen.get("shared_assets", True))
+            full_version = chosen.get("full_version")
             game_name = (chosen.get("title") or set_name).split(" (")[0]
 
             if cabinet_assets_path is not None and not needs_cabinet:
@@ -1486,11 +1495,16 @@ def build_proc_package(
                     f"{game_name}'s set."
                 )
             if cabinet_assets_path is None and needs_cabinet:
+                full_ver_clause = (
+                    f", or the full version {full_version}'s update"
+                    if full_version
+                    else ""
+                )
                 raise BuildError(
                     f"{game_name}'s updates hold only the files that changed: "
                     "choose a copy of a cabinet's /game too (a zip of it, "
-                    "with its version folder and assets/), which the set "
-                    "takes the rest of the game's assets from."
+                    f"with its version folder and assets/){full_ver_clause}, "
+                    "which the set takes the rest of the game's assets from."
                 )
 
             if platform == "linux" and chosen.get("unity") is not None:
@@ -1660,22 +1674,50 @@ def build_proc_package(
                 cab_path = Path(cabinet_assets_path)
                 cab_name = cab_path.name
                 cab_members = pkg.list_plain_zip(cab_path)
-                assets, _version_folder = _proc_cabinet_assets(
-                    program_name or "start", cab_members, cab_path, cab_name
-                )
-                for rel, m in assets:
-                    dest_name = prefix + "assets/" + rel
-                    key_lower = dest_name.lower()
-                    if key_lower in taken_lower:
-                        continue
-                    taken_lower.add(key_lower)
-                    write_entries.append(
-                        (
-                            dest_name,
-                            m.size,
-                            (lambda mem=m, p=cab_path: pkg.read_plain_member(p, mem)),
+                full_prefix = f"{full_version}/" if full_version else ""
+                full_ver_entries = []
+                if full_prefix:
+                    for m in cab_members:
+                        if m.name.endswith("/"):
+                            continue
+                        p = pkg.package_path(m.name)
+                        if p.startswith(full_prefix) and len(p) > len(full_prefix):
+                            full_ver_entries.append((p[len(full_prefix) :], m))
+                if full_ver_entries:
+                    for rel, m in full_ver_entries:
+                        dest_name = prefix + rel
+                        key_lower = dest_name.lower()
+                        if key_lower in taken_lower:
+                            continue
+                        taken_lower.add(key_lower)
+                        write_entries.append(
+                            (
+                                dest_name,
+                                m.size,
+                                (lambda mem=m, p=cab_path: pkg.read_plain_member(p, mem)),
+                            )
                         )
+                else:
+                    assets, _version_folder = _proc_cabinet_assets(
+                        program_name or "start",
+                        cab_members,
+                        cab_path,
+                        cab_name,
+                        shared_assets=shared_assets,
                     )
+                    for rel, m in assets:
+                        dest_name = prefix + "assets/" + rel
+                        key_lower = dest_name.lower()
+                        if key_lower in taken_lower:
+                            continue
+                        taken_lower.add(key_lower)
+                        write_entries.append(
+                            (
+                                dest_name,
+                                m.size,
+                                (lambda mem=m, p=cab_path: pkg.read_plain_member(p, mem)),
+                            )
+                        )
 
             crc_expect = {
                 name: crc for name, _size, crc in chosen.get("files", [])

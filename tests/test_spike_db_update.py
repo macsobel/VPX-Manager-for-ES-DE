@@ -332,6 +332,7 @@ def _write_downloaded_db(tmp_path, mutate):
 
 def test_current_db_info_waiting_sets_from_skipped(tmp_path):
     def mutate(obj):
+        obj["quarantine"] = []
         clone = dict(obj["data"]["spooky_sets"][0])
         clone["set"] = "waiting_skip_100"
         clone["input_kind"] = "hologram"
@@ -375,6 +376,11 @@ def test_current_db_info_waiting_sets_union_dedupes(tmp_path):
 
 
 def test_current_db_info_waiting_sets_empty_when_none(tmp_path):
+    def mutate(obj):
+        obj["quarantine"] = []
+        obj["data"]["spooky_sets"][0]["title"] += " (fixture)"
+
+    _write_downloaded_db(tmp_path, mutate)
     assert db_update.current_db_info(tmp_path)["waiting_sets"] == []
 
 
