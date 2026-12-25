@@ -103,11 +103,13 @@ def test_triggers_schedule_and_dispatch(workflow):
 # ── Permissions and failure behavior ────────────────────────────────
 
 
-def test_permissions_contents_write_only(workflow):
-    # Least privilege, and exactly this mapping: in particular there
-    # must be NO pull-requests permission — publishing is a direct
-    # commit, not a PR.
-    assert workflow.get("permissions") == {"contents": "write"}
+def test_permissions_contents_and_issues_write_only(workflow):
+    # Least privilege, and exactly this mapping: contents for the
+    # direct-commit publish, issues for the triage issue. In
+    # particular there must be NO pull-requests permission —
+    # publishing is a direct commit, not a PR.
+    assert workflow.get("permissions") == {
+        "contents": "write", "issues": "write"}
 
 
 def test_no_step_may_fail_silently(steps, workflow_text):
