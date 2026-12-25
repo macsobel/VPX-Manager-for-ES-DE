@@ -3,12 +3,12 @@
     <channel>
         <title>VPX Manager for ES-DE</title>
         <item>
-            <title>94</title>
-            <pubDate>Thu, 24 Dec 2026 02:00:25 +0000</pubDate>
-            <sparkle:version>94</sparkle:version>
-            <sparkle:shortVersionString>94</sparkle:shortVersionString>
+            <title>95</title>
+            <pubDate>Fri, 25 Dec 2026 21:15:24 +0000</pubDate>
+            <sparkle:version>95</sparkle:version>
+            <sparkle:shortVersionString>95</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases/download/v94/VPX_Manager_macOS_Intel.dmg" length="147628889" type="application/octet-stream" sparkle:edSignature="lZUyJtULd1eYvtOt1Woqdh2t1V9KAZoyuLoFDKyeX8yQ9D5+K8eUJZkrtKYO4uZljYy+jVGuwmeHW9JIEqsyBw=="/>
+            <enclosure url="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases/download/v95/VPX_Manager_macOS_Intel.dmg" length="146609154" type="application/octet-stream" sparkle:edSignature="QC78AI3lDWxZDqtF5GMLcV5XTRWuz28r44m3+ODLG6xXwSoGVRcLr5bi5mZNseJu5QfIKeELS07flJ6BGjH5Bw=="/>
         </item>
     </channel>
 </rss>
