@@ -41,10 +41,23 @@
 # regeneration, gates, diff check, change summary — stays as is; only
 # the final publish step changes.
 #
+# Triage issues
+# -------------
+# When upstream VPMU changes shape (a set struct gains or loses a
+# field, a new struct appears, a set lands in quarantine) or a run
+# fails, a triage step diffs the published database and sets.h
+# against the regenerated ones and opens (or updates) a GitHub
+# issue labelled `vpmu-triage` with the diagnosis attached, so the
+# parity work starts classified instead of discovered. Purely
+# additive rows of known shapes open no issue. Triage is advisory:
+# it never gates publishing, and a failure to file the issue is a
+# loud warning, not a failed run.
+#
 # Security notes
 # --------------
 # - Least privilege: the job's GITHUB_TOKEN gets `contents: write`
-#   only — no pull-requests or other permissions.
+#   (publishing the database) and `issues: write` (the triage
+#   issue) — no pull-requests or other permissions.
 # - License gate: regen_sets_data.py refuses to run (exit 1) unless
 #   every VPMU source file's first line is exactly
 #   `// license:BSD-3-Clause`. A gate trip fails this job and nothing
@@ -69,6 +82,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 concurrency:
   group: ${{ github.workflow }}
@@ -99,16 +113,83 @@ jobs:
         python -m pip install --upgrade pip
         pip install pytest pycryptodome httpx
 
+    # Triage baseline: capture the currently published upstream
+    # commit and its sets.h before regeneration overwrites the
+    # manifest, so the triage step can diff shapes afterwards.
+    - name: Snapshot pre-regeneration upstream state
+      id: baseline
+      run: |
+        OLD_COMMIT=$(python3 -c "import json; print(json.load(open('backend/services/spike/sets_db.manifest.json')).get('upstream_commit') or '')")
+        echo "old_commit=$OLD_COMMIT" >> "$GITHUB_OUTPUT"
+        if [ -n "$OLD_COMMIT" ]; then
+          curl -sL "https://raw.githubusercontent.com/VPMUnleashed/vpmu/$OLD_COMMIT/src/vpmu-app/rombuild/sets.h" -o "$RUNNER_TEMP/old-sets.h" || true
+        fi
+
     # License gate lives inside the regen script: if any VPMU source
     # file lacks the exact BSD-3-Clause first line, this step exits
     # non-zero, the job fails, and nothing below runs.
     - name: Regenerate sets database from VPMU
+      id: regen
       run: python3 backend/services/spike/regen_sets_data.py
 
     # Test gate: a failure here fails the job and nothing is published.
     - name: Run database test subset
+      id: tests
       run: |
-        python -m pytest tests/test_spike_sets_data.py tests/test_spike_db_loader.py tests/test_spike_set_builder.py -q
+        python -m pytest tests/test_spike_sets_data.py tests/test_spike_db_loader.py tests/test_spike_set_builder.py tests/test_spike_triage.py -q
+
+    # Triage: diff the published database and sets.h against the
+    # regenerated ones and write the report the issue step files.
+    # Advisory only — this step runs even when the gates above
+    # failed, and its own failure never blocks publishing.
+    - name: Build upstream triage report
+      id: triage
+      if: always()
+      env:
+        TESTS_OUTCOME: ${{ steps.tests.outcome }}
+        REGEN_OUTCOME: ${{ steps.regen.outcome }}
+      run: |
+        NEW_COMMIT=$(python3 -c "import json; print(json.load(open('backend/services/spike/sets_db.manifest.json')).get('upstream_commit') or '')")
+        echo "new_commit=$NEW_COMMIT" >> "$GITHUB_OUTPUT"
+        if [ -n "$NEW_COMMIT" ]; then
+          curl -sL "https://raw.githubusercontent.com/VPMUnleashed/vpmu/$NEW_COMMIT/src/vpmu-app/rombuild/sets.h" -o "$RUNNER_TEMP/new-sets.h" || true
+        fi
+        git show HEAD:backend/services/spike/sets_db.json > "$RUNNER_TEMP/old-sets-db.json" || echo '{}' > "$RUNNER_TEMP/old-sets-db.json"
+        FAILED_FLAG=""
+        if [ "$TESTS_OUTCOME" = "failure" ] || [ "$REGEN_OUTCOME" = "failure" ]; then FAILED_FLAG="--tests-failed"; fi
+        python3 backend/services/spike/triage_upstream.py \
+          --old-db "$RUNNER_TEMP/old-sets-db.json" \
+          --new-db backend/services/spike/sets_db.json \
+          --old-sets-h "$RUNNER_TEMP/old-sets.h" \
+          --new-sets-h "$RUNNER_TEMP/new-sets.h" \
+          --old-commit "${{ steps.baseline.outputs.old_commit }}" \
+          --new-commit "$NEW_COMMIT" \
+          $FAILED_FLAG \
+          --out-md "$RUNNER_TEMP/triage.md" \
+          --out-json "$RUNNER_TEMP/triage.json"
+        NEEDS=$(python3 -c "import json; print(str(json.load(open('$RUNNER_TEMP/triage.json'))['needs_triage']).lower())")
+        echo "needs_triage=$NEEDS" >> "$GITHUB_OUTPUT"
+
+    # File the triage report as an issue (or a comment on the open
+    # issue for the same upstream commit) whenever classification
+    # is needed. Best-effort: a filing failure warns loudly but
+    # does not fail the run or block the publish below.
+    - name: Open or update the triage issue
+      if: always() && (steps.triage.outputs.needs_triage == 'true' || steps.tests.outcome == 'failure' || steps.regen.outcome == 'failure')
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        NEW_COMMIT: ${{ steps.triage.outputs.new_commit }}
+      run: |
+        [ -f "$RUNNER_TEMP/triage.md" ] || echo "Triage report unavailable; see the workflow run log." > "$RUNNER_TEMP/triage.md"
+        SHORT="${NEW_COMMIT:0:8}"
+        TITLE="VPMU triage: upstream ${SHORT} needs classification"
+        gh label list --json name --jq '.[].name' | grep -qx vpmu-triage || gh label create vpmu-triage --description "Upstream VPMU changes waiting for classification" --color FBCA04 || echo "::warning::could not ensure the vpmu-triage label"
+        EXISTING=$(gh issue list --label vpmu-triage --state open --search "in:title \"upstream ${SHORT}\"" --json number --jq '.[0].number // empty' || true)
+        if [ -n "$EXISTING" ]; then
+          gh issue comment "$EXISTING" --body-file "$RUNNER_TEMP/triage.md" || echo "::warning::triage issue comment failed"
+        else
+          gh issue create --title "$TITLE" --label vpmu-triage --body-file "$RUNNER_TEMP/triage.md" || echo "::warning::triage issue creation failed"
+        fi
 
     # The diff gate is purely content-based (git status on the two
     # data files), so a same-day republication — same db_version date,
