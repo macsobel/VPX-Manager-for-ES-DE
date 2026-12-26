@@ -13,12 +13,13 @@
   "ww_roms": 2
  },
  "data_file": "sets_db.json",
- "db_version": "2026-12-25",
+ "db_version": "2026-12-26",
  "format_version": 3,
  "quarantined": [
-  "beetlejuice_261119"
+  "beetlejuice_261119",
+  "tank_260727b"
  ],
- "sha256": "5262fa6c4cacb54f28960a73fda743ad579ed09246490bbb7dfdac14803e8c0a",
- "size": 292679,
- "upstream_commit": "3ee2e47d860ff37fc35dc185aec5198f860ffeb8"
+ "sha256": "4d62a9675e1565925f107e7539efaac5b9876dda49ebb375bce0d95d3d520848",
+ "size": 292827,
+ "upstream_commit": "990d1ff3e70699be5ba27440a718ee3705d7c691"
 }

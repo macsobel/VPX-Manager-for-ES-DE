@@ -17107,9 +17107,14 @@
    ]
   ]
  },
- "db_version": "2026-12-25",
+ "db_version": "2026-12-26",
  "format_version": 3,
  "quarantine": [
+  {
+   "family": "american_pinball",
+   "reason": "proc_games tail has unrecognized fields beyond index 10: 1 extra",
+   "set": "tank_260727b"
+  },
   {
    "family": "spooky",
    "reason": "data.spooky_sets[2].input_kind: expected one of ['ed', 'pkg', 'scooby'], got 'beetlejuice'",
@@ -17117,7 +17122,7 @@
   }
  ],
  "upstream": {
-  "commit": "3ee2e47d860ff37fc35dc185aec5198f860ffeb8",
+  "commit": "990d1ff3e70699be5ba27440a718ee3705d7c691",
   "repo": "VPMUnleashed/vpmu"
  }
 }
