@@ -630,6 +630,119 @@ def test_windows_zip_install(tmp_path):
     assert ini_value(user_dir, "Enable") == "1"
 
 
+# ── macOS v0.0.55+ app bundle tarball (root demo symlink) ───────────
+
+
+def test_macos_tar_with_demo_symlink_installs_cleanly(tmp_path):
+    """Upstream v0.0.55+ macOS packages include a root symlink
+    ``headtracking-demo -> Headtracking Demo.app/Contents/MacOS/headtracking-demo``.
+    Extraction must skip symlinks and install plugin.cfg + libheadtracking.dylib."""
+    home = tmp_path / "mhome"
+    user_dir = home / "Library" / "Application Support" / "VPinballX" / "10.9"
+    user_dir.mkdir(parents=True)
+    (user_dir / "VPinballX.ini").write_text("[Frontend]\n", encoding="utf-8")
+    support = tmp_path / "msupport"
+    overrides = {
+        "home": home,
+        "os_name": "Darwin",
+        "machine": "arm64",
+        "support_dir": support,
+    }
+
+    package = tmp_path / "headtracking-0.0.56-preview-app-macos-aarch64.tar.gz"
+    with tarfile.open(package, "w:gz") as tar:
+        cfg_bytes = _plugin_cfg().encode("utf-8")
+        info = tarfile.TarInfo("./plugin.cfg")
+        info.size = len(cfg_bytes)
+        tar.addfile(info, io.BytesIO(cfg_bytes))
+
+        lib_bytes = b"synthetic macos dylib 0.0.56"
+        info = tarfile.TarInfo("./libheadtracking.dylib")
+        info.size = len(lib_bytes)
+        tar.addfile(info, io.BytesIO(lib_bytes))
+
+        demo_bytes = b"synthetic demo binary"
+        info = tarfile.TarInfo("./Headtracking Demo.app/Contents/MacOS/headtracking-demo")
+        info.size = len(demo_bytes)
+        tar.addfile(info, io.BytesIO(demo_bytes))
+
+        link = tarfile.TarInfo("./headtracking-demo")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "Headtracking Demo.app/Contents/MacOS/headtracking-demo"
+        tar.addfile(link)
+
+    result = headtracking_setup.install_package(
+        package, version="0.0.56", **overrides
+    )
+    assert result["success"], result
+    target = user_dir / "plugins" / "headtracking"
+    assert sorted(p.name for p in target.iterdir()) == [
+        "libheadtracking.dylib", "plugin.cfg",
+    ]
+    assert (target / "libheadtracking.dylib").read_bytes() == lib_bytes
+    assert ini_value(user_dir, "Enable") == "1"
+
+
+def test_select_asset_matches_macos_app_archive_name():
+    release = {
+        "tag_name": "v0.0.56-preview",
+        "assets": [
+            _asset(
+                "headtracking-0.0.56-preview-app-macos-aarch64.tar.gz",
+                "v0.0.56-preview",
+                digest="b" * 64,
+            ),
+        ],
+    }
+    asset = headtracking_update.select_asset(
+        release, os_name="Darwin", machine="arm64"
+    )
+    assert asset is not None
+    assert asset["name"] == "headtracking-0.0.56-preview-app-macos-aarch64.tar.gz"
+
+
+def test_tar_still_rejects_hardlinks_and_symlinked_plugin_cfg(tmp_path):
+    _home, _user_dir, _support, overrides = make_home(tmp_path)
+
+    # Hardlink entry must still be rejected.
+    hardlink_pkg = tmp_path / "hardlink.tar.gz"
+    with tarfile.open(hardlink_pkg, "w:gz") as tar:
+        cfg_bytes = _plugin_cfg().encode("utf-8")
+        info = tarfile.TarInfo("plugin.cfg")
+        info.size = len(cfg_bytes)
+        tar.addfile(info, io.BytesIO(cfg_bytes))
+
+        link = tarfile.TarInfo("link.cfg")
+        link.type = tarfile.LNKTYPE
+        link.linkname = "plugin.cfg"
+        tar.addfile(link)
+
+    result = headtracking_setup.install_package(
+        hardlink_pkg, version=NEW_VERSION, **overrides
+    )
+    assert result["success"] is False
+    assert "unsupported link or special entry" in result["error"]
+
+    # A symlink posing as plugin.cfg is skipped, so package validation fails.
+    symlink_cfg_pkg = tmp_path / "symlink_cfg.tar.gz"
+    with tarfile.open(symlink_cfg_pkg, "w:gz") as tar:
+        link = tarfile.TarInfo("plugin.cfg")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "/etc/passwd"
+        tar.addfile(link)
+
+        lib_bytes = b"synthetic library"
+        info = tarfile.TarInfo(LIB_NAME)
+        info.size = len(lib_bytes)
+        tar.addfile(info, io.BytesIO(lib_bytes))
+
+    result = headtracking_setup.install_package(
+        symlink_cfg_pkg, version=NEW_VERSION, **overrides
+    )
+    assert result["success"] is False
+    assert "does not look like a Head Tracking release" in result["error"]
+
+
 # ── Rollback ────────────────────────────────────────────────────────
 
 
