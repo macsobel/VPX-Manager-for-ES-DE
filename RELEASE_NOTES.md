@@ -1,3 +1,7 @@
+## What's New in v98
+
+- **PinOne & DragonRise USB detection on macOS 26/27**: Fixed USB controller detection in the PinOne SDL Patch tool on macOS 26 (Tahoe) and newer, where `system_profiler SPUSBDataType` no longer returns USB devices. VPX Manager now falls back to `SPUSBHostDataType` and `ioreg` so connected PinOne Ultra, original PinOne, and DragonRise encoders are detected reliably.
+
 ## What's New in v97
 
 - **PinOne SDL Patch on newer VPX builds**: The PinOne SDL Patch tool now verifies the Mach-O code payload before Apple's code signature, so newer VPX 10.9 Release Candidate builds (like RC4) that re-sign the same SDL 3.4.22 library are recognized and patchable automatically.
