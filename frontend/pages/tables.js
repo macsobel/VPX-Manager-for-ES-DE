@@ -1184,12 +1184,18 @@ const TablesPage = {
             spooky: 'Spooky (VPMU)',
             american_pinball: 'American Pinball (VPMU)',
             dutch_pinball: 'Dutch Pinball (VPMU)',
+            barrels_of_fun: 'Barrels of Fun (VPMU)',
+            pinball_brothers: 'Pinball Brothers (VPMU)',
         };
         const rawSystem = (status.set_info && status.set_info.family) || status.system;
         const systemLabel = rawSystem ? (familyLabels[rawSystem] || rawSystem) : '';
         const showPlayLaterNote = Boolean(
             status.set_info
-            && (status.set_info.family === 'spooky' || status.set_info.family === 'american_pinball' || status.set_info.family === 'dutch_pinball')
+            && (status.set_info.family === 'spooky'
+                || status.set_info.family === 'american_pinball'
+                || status.set_info.family === 'dutch_pinball'
+                || status.set_info.family === 'barrels_of_fun'
+                || status.set_info.family === 'pinball_brothers')
             && status.set_info.playable_here === false
         );
         return `
@@ -1338,7 +1344,11 @@ const TablesPage = {
         const action = this._spikeActionFor(status);
         const autoFix = this._spikeAutoFixFor(status);
         const showKeyField = Boolean(status.set_info && status.set_info.key_required && status.set_status !== 'present');
-        const isPassphraseKey = Boolean(status.set_info && status.set_info.family === 'spooky' && status.set_info.input_kind === 'pkg');
+        const isPassphraseKey = Boolean(
+            status.set_info
+            && ((status.set_info.family === 'spooky' && status.set_info.input_kind === 'pkg')
+                || status.set_info.input_kind === 'fun')
+        );
         const showVideoKeyField = Boolean(
             status.system === 'spike1'
             && status.video_key

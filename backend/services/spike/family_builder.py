@@ -1147,11 +1147,16 @@ def _match_proc_code_map(code_map, proc_sets):
         entry_files = entry.get("files", [])
         if not entry_files:
             continue
-        first_parts = entry_files[0][0].split("/")
-        if len(first_parts) < 3 or first_parts[0] != "game":
-            continue
-        folder = first_parts[1]
-        prefix = f"game/{folder}/"
+        explicit_folder = entry.get("folder")
+        if explicit_folder == "":
+            folder = ""
+            prefix = "game/"
+        else:
+            first_parts = entry_files[0][0].split("/")
+            if len(first_parts) < 3 or first_parts[0] != "game":
+                continue
+            folder = first_parts[1]
+            prefix = f"game/{folder}/"
         update_folder = entry.get("update_folder")
         in_zip = f"{update_folder}/" if update_folder else ""
         program = entry.get("program")
@@ -1481,7 +1486,7 @@ def build_proc_package(
                 result["error"] = f"{set_name}.zip already exists in {out_dir}"
                 return result
 
-            prefix = f"game/{chosen_folder}/"
+            prefix = f"game/{chosen_folder}/" if chosen_folder else "game/"
             update_folder = chosen.get("update_folder")
             in_zip = f"{update_folder}/" if update_folder else ""
             needs_cabinet = bool(chosen.get("cabinet_assets"))

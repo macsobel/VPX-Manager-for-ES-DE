@@ -741,11 +741,12 @@ def parse_sets_data(text: str) -> dict:
                 shared_assets = _tail_bool(8, True)
                 full_version = _tail_str(9)
                 maker_pinmame = _tail_str(10)
-                if len(tail_items) > 11:
-                    extra = len(tail_items) - 11
+                python_ver = _tail_str(11)
+                if len(tail_items) > 12:
+                    extra = len(tail_items) - 12
                     raise ValueError(
                         "proc_games tail has unrecognized fields beyond "
-                        f"index 10: {extra} extra"
+                        f"index 11: {extra} extra"
                     )
 
                 proc_games.append({
@@ -768,6 +769,7 @@ def parse_sets_data(text: str) -> dict:
                     "shared_assets": shared_assets,
                     "full_version": full_version,
                     "maker_pinmame": maker_pinmame,
+                    "python": python_ver,
                 })
                 family = maker_map.get(maker or "Spooky Pinball", "spooky")
                 rows_seen[family] = rows_seen.get(family, 0) + 1
@@ -784,6 +786,127 @@ def parse_sets_data(text: str) -> dict:
                 f"({len(proc_games)}) + quarantined ({block_quarantined})"
             )
 
+    # FastGame rows: spooky_godot_game_rows[] (Spooky Godot, .looney, no key)
+    # and fast_games[] (Barrels of Fun, .fun, OpenPGP passphrase).
+    fast_games = []
+    fast_re = re.compile(
+        r"\{\s*"
+        + r"\s*,\s*".join([_STR] * 6)
+        + r"\s*,\s*\{\s*" + _STR + r"\s*,\s*" + _NUM + r"\s*,\s*" + _NUM + r"\s*\}"
+        + r"\s*,\s*(\{\s*\}|\w+)\s*\}",
+        re.DOTALL,
+    )
+    for decl_pat, table_name, family, input_kind, key_req in (
+        (
+            r"const\s+FastGame\s+spooky_godot_game_rows\s*\[\s*\]",
+            "spooky_godot_game_rows",
+            "spooky",
+            "looney",
+            False,
+        ),
+        (
+            r"const\s+FastGame\s+fast_games\s*\[\s*\]",
+            "fast_games",
+            "barrels_of_fun",
+            "fun",
+            True,
+        ),
+    ):
+        block = _block(text, decl_pat)
+        if block is None:
+            continue
+        chunks = _row_chunks(block)
+        rows_seen[family] = rows_seen.get(family, 0) + len(chunks)
+        block_parsed = 0
+        block_quarantined = 0
+        for chunk in chunks:
+            r = fast_re.fullmatch(chunk)
+            if r is None:
+                quarantine.append(_quarantine_entry(
+                    chunk, 1, family,
+                    f"{table_name} row did not match expected shape",
+                    table_name,
+                ))
+                block_quarantined += 1
+                continue
+            try:
+                roms_tok = r.group(10).strip()
+                files = [] if roms_tok.startswith("{") else resolve(roms_tok)
+                fast_games.append({
+                    "name": _unescape(r.group(1)),
+                    "set": _unescape(r.group(2)),
+                    "title": _unescape(r.group(3)),
+                    "code": _unescape(r.group(4)),
+                    "godot": _unescape(r.group(5)),
+                    "package": _unescape(r.group(6)),
+                    "program": (
+                        _unescape(r.group(7)),
+                        int(r.group(8), 0),
+                        int(r.group(9), 0),
+                    ),
+                    "files": files,
+                    "family": family,
+                    "input_kind": input_kind,
+                    "key_required": key_req,
+                })
+                block_parsed += 1
+            except ValueError as exc:
+                quarantine.append(_quarantine_entry(
+                    chunk, 1, family, str(exc), table_name,
+                ))
+                block_quarantined += 1
+        if len(chunks) != block_parsed + block_quarantined:
+            raise ValueError(
+                f"{table_name}: chunks ({len(chunks)}) != parsed "
+                f"({block_parsed}) + quarantined ({block_quarantined})"
+            )
+
+    # Pinball Brothers games (pb_games[])
+    pb_games = []
+    block = _block(text, r"const\s+PbGame\s+pb_games\s*\[\s*\]")
+    if block is not None:
+        pb_re = re.compile(
+            r"\{\s*"
+            + r"\s*,\s*".join([_STR] * 6)
+            + r"\s*,\s*(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*\}",
+            re.DOTALL,
+        )
+        chunks = _row_chunks(block)
+        rows_seen["pinball_brothers"] = (
+            rows_seen.get("pinball_brothers", 0) + len(chunks)
+        )
+        block_quarantined = 0
+        for chunk in chunks:
+            r = pb_re.fullmatch(chunk)
+            if r is None:
+                quarantine.append(_quarantine_entry(
+                    chunk, 1, "pinball_brothers",
+                    "pb_games row did not match expected shape",
+                    "pb_games",
+                ))
+                block_quarantined += 1
+                continue
+            try:
+                pb_games.append({
+                    "name": _unescape(r.group(1)),
+                    "set": _unescape(r.group(2)),
+                    "title": _unescape(r.group(3)),
+                    "version": _unescape(r.group(4)),
+                    "image": _unescape(r.group(5)),
+                    "backup": _unescape(r.group(6)),
+                    "files": resolve(r.group(9)),
+                })
+            except ValueError as exc:
+                quarantine.append(_quarantine_entry(
+                    chunk, 1, "pinball_brothers", str(exc), "pb_games",
+                ))
+                block_quarantined += 1
+        if len(chunks) != len(pb_games) + block_quarantined:
+            raise ValueError(
+                f"pb_games: chunks ({len(chunks)}) != parsed "
+                f"({len(pb_games)}) + quarantined ({block_quarantined})"
+            )
+
     return {
         "arrays": arrays,
         "singles": singles,
@@ -796,6 +919,8 @@ def parse_sets_data(text: str) -> dict:
         "totan_files": totan_files,
         "spooky_games": spooky_games,
         "proc_games": proc_games,
+        "fast_games": fast_games,
+        "pb_games": pb_games,
         "quarantine": quarantine,
         "rows_seen": rows_seen,
     }
@@ -1017,6 +1142,12 @@ PARTS_BY_SET = {
     "scooby_260930": [
         {"kind": "unity_player", "detail": "Unity 2022.3.36f1", "approx_mb": 18},
     ],
+    "beetlejuice_261119": [
+        {"kind": "unity_player", "detail": "Unity 2022.3.36f1", "approx_mb": 18},
+    ],
+    "tcm_121": [
+        {"kind": "unity_player", "detail": "Unity 2019.3.0b10", "approx_mb": 11},
+    ],
     "halloween_119": [
         {"kind": "unity_player", "detail": "Unity 2022.3.36f1", "approx_mb": 18},
     ],
@@ -1036,11 +1167,20 @@ PARTS_BY_SET = {
     "hotwheels_211024": [
         {"kind": "python_kit", "detail": "Python 2.7 and its packages", "approx_mb": 32},
     ],
+    "tank_260727b": [
+        {"kind": "python_kit", "detail": "Python 3.14 and its packages", "approx_mb": 15},
+    ],
     "tbl_115": [
         {"kind": "python_kit", "detail": "Python 2.7 and its packages", "approx_mb": 42},
     ],
     "bop2_121": [
         {"kind": "python_kit", "detail": "Python 2.7 and its packages", "approx_mb": 42},
+    ],
+    "looney_261016": [
+        {"kind": "godot_engine", "detail": "Godot 4.1.2", "approx_mb": 26},
+    ],
+    "labyrinth_260130": [
+        {"kind": "godot_engine", "detail": "Godot 4.4.1", "approx_mb": 33},
     ],
 }
 
@@ -1069,8 +1209,11 @@ DISPLAY_LAYOUT_BY_SET = {
         {"width": 1280, "height": 720},
         {"width": 540, "height": 960},
     ],
+    "beetlejuice_261119": [{"width": 1280, "height": 720}],
+    "tcm_121": [{"width": 1280, "height": 720}],
     "halloween_119": [{"width": 1280, "height": 720}],
     "ultraman_119": [{"width": 1280, "height": 720}],
+    "looney_261016": [{"width": 1280, "height": 720}],
     # P-ROC (Spooky / American Pinball / Dutch Pinball)
     "acnc_1105": [{"width": 1368, "height": 768}],
     "rickmorty_230322": [{"width": 1368, "height": 768}],
@@ -1079,8 +1222,19 @@ DISPLAY_LAYOUT_BY_SET = {
         {"width": 640, "height": 480},
     ],
     "hotwheels_211024": [{"width": 1368, "height": 768}],
+    "tank_260727b": [{"width": 1368, "height": 768}],
     "tbl_115": [{"width": 1366, "height": 512}],
     "bop2_121": [{"width": 1932, "height": 588}],
+    # Barrels of Fun (FAST / Godot)
+    "labyrinth_260130": [
+        {"width": 1280, "height": 720},
+        {"width": 1280, "height": 390},
+    ],
+    # Pinball Brothers
+    "alien_40": [
+        {"width": 1366, "height": 768},
+        {"width": 800, "height": 480},
+    ],
 }
 
 
@@ -1211,7 +1365,7 @@ def build_payload(parsed: dict, db_version: str,
             ),
             "family": "spooky",
             "input_kind": ext_kind,
-            "key_required": bool(package) or ext_kind.lower() == "pkg",
+            "key_required": bool(package),
             "parts": _parts_for_set(g["set"], g["unity"]),
             "playable": dict(PLAYABLE_WINDOWS_ONLY),
             "display_layout": _display_layout_for_set(g["set"]),
@@ -1267,7 +1421,43 @@ def build_payload(parsed: dict, db_version: str,
         entry["shared_assets"] = bool(g.get("shared_assets", True))
         entry["full_version"] = g.get("full_version")
         entry["maker_pinmame"] = g.get("maker_pinmame")
+        if g.get("python") is not None:
+            entry["python"] = g["python"]
         proc_sets.append(entry)
+
+    fast_sets = []
+    for g in parsed.get("fast_games", ()):
+        fast_sets.append({
+            "set": g["set"],
+            "title": g["title"],
+            "code": g["code"],
+            "godot": g["godot"],
+            "package": g["package"],
+            "program": list(g["program"]),
+            "files": _file_list(g["files"]),
+            "family": g["family"],
+            "input_kind": g["input_kind"],
+            "key_required": bool(g["key_required"]),
+            "parts": _parts_for_set(g["set"]),
+            "playable": dict(PLAYABLE_WINDOWS_ONLY),
+            "display_layout": _display_layout_for_set(g["set"]),
+        })
+
+    pb_sets = []
+    for g in parsed.get("pb_games", ()):
+        pb_sets.append({
+            "set": g["set"],
+            "title": g["title"],
+            "version": g["version"],
+            "image": g["image"],
+            "files": _file_list(g["files"]),
+            "family": "pinball_brothers",
+            "input_kind": "iso",
+            "key_required": False,
+            "parts": _parts_for_set(g["set"]),
+            "playable": dict(PLAYABLE_WINDOWS_ONLY),
+            "display_layout": _display_layout_for_set(g["set"]),
+        })
 
     data = {
         "spike2_root": _file_list(parsed.get("spike2_root", ())),
@@ -1314,6 +1504,8 @@ def build_payload(parsed: dict, db_version: str,
         "pedretti_sets": pedretti_sets,
         "spooky_sets": spooky_sets,
         "proc_sets": proc_sets,
+        "fast_sets": fast_sets,
+        "pb_sets": pb_sets,
     }
     quarantine = [
         {
@@ -1360,6 +1552,8 @@ def counts_of(payload: dict) -> dict:
         "pedretti_sets": len(data["pedretti_sets"]),
         "spooky_sets": len(data["spooky_sets"]),
         "proc_sets": len(data["proc_sets"]),
+        "fast_sets": len(data.get("fast_sets", ())),
+        "pb_sets": len(data.get("pb_sets", ())),
     }
 
 
@@ -1420,6 +1614,8 @@ _SET_LIST_KEYS = (
     "pedretti_sets",
     "spooky_sets",
     "proc_sets",
+    "fast_sets",
+    "pb_sets",
 )
 
 

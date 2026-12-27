@@ -452,6 +452,33 @@ def inspect_spike_file(path):
         info["detail"] = "a Spooky .scooby game software package"
         return info
 
+    if path.suffix.lower() == ".beetlejuice":
+        info["kind"] = "vpmu_package"
+        info["system"] = "spooky"
+        info["detail"] = "a Spooky .beetlejuice game software package"
+        return info
+
+    if path.suffix.lower() == ".looney":
+        info["kind"] = "vpmu_package"
+        info["system"] = "spooky"
+        info["detail"] = "a Spooky .looney game software package (processed via VPMU --build)"
+        return info
+
+    if path.suffix.lower() == ".fun":
+        info["kind"] = "vpmu_package"
+        info["system"] = "barrels_of_fun"
+        info["detail"] = "a Barrels of Fun .fun game software package (processed via VPMU --build)"
+        return info
+
+    if path.suffix.lower() == ".iso":
+        lower_iso = path.name.lower()
+        pb_sets = getattr(set_builder._load_db(None), "PB_SETS", None) or []
+        if any((e.get("image") or "").lower() == lower_iso for e in pb_sets):
+            info["kind"] = "vpmu_package"
+            info["system"] = "pinball_brothers"
+            info["detail"] = "a Pinball Brothers .iso restore image (processed via VPMU --build)"
+            return info
+
     if path.suffix.lower() == ".img":
         info["kind"] = "vpmu_package"
         info["detail"] = "a raw disk image (processed via VPMU --build)"
@@ -1282,6 +1309,10 @@ def classify_game_code_file(path, required_set):
                 ".pkg": "pkg",
                 ".ed": "ed",
                 ".scooby": "scooby",
+                ".beetlejuice": "beetlejuice",
+                ".looney": "looney",
+                ".fun": "fun",
+                ".iso": "iso",
                 ".code": "code_package",
                 ".img": "card_image",
                 ".zip": "zip",
@@ -1490,7 +1521,8 @@ def _scan_spike_files(table_folder: Path):
             continue
         for entry in sorted(folder.iterdir()):
             if not entry.is_file() or entry.suffix.lower() not in (
-                    ".zip", ".raw", ".iso", ".spk", ".pkg", ".ed", ".scooby", ".code"):
+                    ".zip", ".raw", ".iso", ".spk", ".pkg", ".ed", ".scooby",
+                    ".beetlejuice", ".looney", ".fun", ".code"):
                 continue
             info = inspect_spike_file(entry)
             matched_set = None
@@ -2397,7 +2429,7 @@ def _ensure_set_placed(
             )
             if c["kind"] == "vpmu_package" or _system_for_set(required) in ("cgc", "pedretti"):
                 suffix = Path(c["path"]).suffix.lower()
-                if c["kind"] == "vpmu_package" and suffix in (".pkg", ".ed", ".scooby", ".code", ".zip"):
+                if c["kind"] == "vpmu_package" and suffix in (".pkg", ".ed", ".scooby", ".beetlejuice", ".code", ".zip"):
                     built = set_builder.build_set(
                         c["path"],
                         out_dir=roms_dir,
