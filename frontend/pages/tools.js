@@ -1247,6 +1247,8 @@ const ToolsPage = {
         this._closeAllPanels();
         const panel = document.getElementById('pinone-panel');
         if (panel) panel.classList.add('open');
+        const outcome = document.getElementById('pinone-sdl-outcome');
+        if (outcome) outcome.textContent = '';
         this.loadPinoneSdlStatus();
     },
 
@@ -1613,7 +1615,7 @@ const ToolsPage = {
 
     async loadPinoneSdlStatus() {
         try {
-            const res = await fetch('/api/tools/pinone-sdl/status');
+            const res = await fetch('/api/tools/pinone-sdl/status', { cache: 'no-store' });
             if (!res.ok) return;
             const data = await res.json();
             // macOS only: on any other platform the card is never built.
@@ -2030,6 +2032,7 @@ const ToolsPage = {
                 }
                 Toast.success('VPX Standalone installed');
                 this.loadVpxStandaloneStatus();
+                this.loadPinoneSdlStatus();
             } catch (e) {
                 if (outcome) {
                     outcome.style.color = '#ef4444';
@@ -2324,6 +2327,7 @@ const ToolsPage = {
                     }
                 }
                 this.loadVpxStandaloneStatus();
+                this.loadPinoneSdlStatus();
             } catch (e) {
                 finish();
             }
@@ -2374,6 +2378,7 @@ const ToolsPage = {
         } finally {
             if (btn) btn.disabled = false;
             this.loadVpxStandaloneStatus();
+            this.loadPinoneSdlStatus();
         }
     },
 
@@ -2404,6 +2409,7 @@ const ToolsPage = {
                 } finally {
                     if (btn) btn.disabled = false;
                     this.loadVpxStandaloneStatus();
+                    this.loadPinoneSdlStatus();
                 }
             }
         );
