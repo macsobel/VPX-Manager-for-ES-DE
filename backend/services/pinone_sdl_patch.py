@@ -61,6 +61,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -88,11 +89,13 @@ ISSUE_URL = "https://github.com/vpinball/vpinball/issues/4658"
 
 # ── Known patch sets ────────────────────────────────────────────────
 # Each set: the stock library's size + SHA-256, the SHA-256 after the
-# six byte patches (before re-signing), and the sites as
-# (file offset, stock bytes, patched bytes). Derived and verified
-# byte-for-byte against the libraries VPX 10.9 (SDL 3.4.22) and the
-# previous build (SDL 3.4.20) shipped; exactly 15 bytes differ, all
-# inside the six sites.
+# six byte patches (before re-signing), optional signature-independent
+# Mach-O unsigned payload hashes (everything before LC_CODE_SIGNATURE,
+# so re-signed copies from newer VPX RCs with identical SDL code match
+# automatically), and the sites as (file offset, stock bytes, patched
+# bytes). Derived and verified byte-for-byte against the libraries VPX
+# 10.9 (SDL 3.4.22) and the previous build (SDL 3.4.20) shipped;
+# exactly 15 bytes differ, all inside the six sites.
 
 _NOP = bytes.fromhex("1f2003d5")
 
@@ -117,6 +120,8 @@ PATCH_SETS = {
         "size": 2871984,
         "stock_sha256": "38586926db530fe00468385d34d83b1b25fc0056ae8e999b5360db5529d24cac",
         "patched_sha256": "0f7713eb0bbba42fbaaea0b467f8aa839a32ffdb18c42739287dae9676d6761e",
+        "unsigned_stock_sha256": "53a1c31073ed6a4b0f2f742207c4a84f2c6492e7fd3f52fdaa5841e6398e8906",
+        "unsigned_patched_sha256": "7bf2ddc9be8710b75481790d1683e0374797a10b0d5f9608e42392382ce7dc2c",
         "sites": _sites((0x165CF4, 0x1663DC, 0x16A714, 0x16A740, 0x16A754, 0x16AD3C)),
     },
     "3.4.20": {
@@ -281,15 +286,56 @@ def _sites_match(data, patch_set, patched):
     return True
 
 
+_MH_MAGIC_64 = 0xFEEDFACF
+_LC_CODE_SIGNATURE = 0x1D
+
+
+def _macho_unsigned_payload(data):
+    """Return the Mach-O 64-bit bytes before LC_CODE_SIGNATURE, or None.
+
+    VPX CI re-signs libSDL3.0.dylib on every build, changing only the
+    LC_CODE_SIGNATURE blob at the tail of the file. Hashing everything
+    before ``dataoff`` verifies every byte of code, data, and linkedit
+    metadata while ignoring the build's code signature.
+    """
+    if len(data) < 32:
+        return None
+    magic, _cpu, _sub, _ft, ncmds, sizeofcmds, _flags, _res = struct.unpack_from(
+        "<IIIIIIII", data, 0
+    )
+    if magic != _MH_MAGIC_64:
+        return None
+    end_cmds = 32 + sizeofcmds
+    if end_cmds > len(data):
+        return None
+    off = 32
+    for _ in range(ncmds):
+        if off + 8 > end_cmds:
+            return None
+        cmd, cmdsize = struct.unpack_from("<II", data, off)
+        if cmdsize < 8 or off + cmdsize > end_cmds:
+            return None
+        if cmd == _LC_CODE_SIGNATURE:
+            if cmdsize < 16:
+                return None
+            dataoff, datasize = struct.unpack_from("<II", data, off + 8)
+            if dataoff == 0 or dataoff + datasize > len(data):
+                return None
+            return data[:dataoff]
+        off += cmdsize
+    return None
+
+
 def _identify(data):
     """Classify library bytes against the known patch sets.
 
     Returns ``(state, sdl_version)`` where state is one of
     ``"patched"``, ``"stock_supported"`` or ``"unknown"``.
-    Identification is by SHA-256 first; a library whose code sites
-    all hold the patched bytes but whose whole-file hash differs
-    (e.g. it was ad hoc re-signed after patching, which rewrites
-    the signature area) still counts as patched.
+    Identification checks whole-file SHA-256 first, then the Mach-O
+    unsigned payload SHA-256 (everything before LC_CODE_SIGNATURE, so
+    re-signed copies from newer VPX builds carrying the exact same SDL
+    code are recognized), and finally the six patched code sites (for
+    libraries ad hoc re-signed after patching).
     """
     digest = _sha256(data)
     for version, patch_set in PATCH_SETS.items():
@@ -297,6 +343,23 @@ def _identify(data):
             return "stock_supported", version
         if patch_set["patched_sha256"] and digest == patch_set["patched_sha256"]:
             return "patched", version
+    unsigned = _macho_unsigned_payload(data)
+    if unsigned is not None:
+        unsigned_digest = _sha256(unsigned)
+        for version, patch_set in PATCH_SETS.items():
+            last_site_end = max(o + len(p) for o, _s, p in patch_set["sites"])
+            if len(data) <= last_site_end:
+                continue
+            if (
+                patch_set.get("unsigned_stock_sha256") == unsigned_digest
+                and _sites_match(data, patch_set, patched=False)
+            ):
+                return "stock_supported", version
+            if (
+                patch_set.get("unsigned_patched_sha256") == unsigned_digest
+                and _sites_match(data, patch_set, patched=True)
+            ):
+                return "patched", version
     # Site-based patched check: re-signing rewrites (and can resize)
     # the signature area, so no whole-file size is required here —
     # 24 specific bytes at six exact offsets cannot match by chance.
@@ -504,14 +567,15 @@ def apply_patch(**overrides):
     backup = library.parent / BACKUP_NAME
     try:
         if backup.is_file():
-            backup_state, backup_version = _identify(backup.read_bytes())
+            backup_bytes = backup.read_bytes()
+            backup_state, backup_version = _identify(backup_bytes)
             if backup_state != "stock_supported":
                 return _refusal(
                     "A backup from an earlier patch is present but is not a "
                     "recognizable stock library, so nothing was changed. "
                     f"Review {backup.name} manually before continuing."
                 )
-            if backup_version != version:
+            if backup_version != version or _sha256(backup_bytes) != _sha256(data):
                 _replace_file(backup, data, stat_from=library)
         else:
             _replace_file(backup, data, stat_from=library)
@@ -524,7 +588,15 @@ def apply_patch(**overrides):
     for offset, _stock, patched_bytes in patch_set["sites"]:
         patched[offset : offset + len(patched_bytes)] = patched_bytes
     patched = bytes(patched)
-    if patch_set["patched_sha256"] and _sha256(patched) != patch_set["patched_sha256"]:
+    unsigned_patched = _macho_unsigned_payload(patched)
+    if unsigned_patched is not None and patch_set.get("unsigned_patched_sha256"):
+        if _sha256(unsigned_patched) != patch_set["unsigned_patched_sha256"]:
+            return _refusal("The patched library failed verification, so nothing was changed.")
+    elif (
+        patch_set["patched_sha256"]
+        and _sha256(data) == patch_set["stock_sha256"]
+        and _sha256(patched) != patch_set["patched_sha256"]
+    ):
         return _refusal("The patched library failed verification, so nothing was changed.")
     if not _sites_match(patched, patch_set, patched=True):
         return _refusal("The patched library failed verification, so nothing was changed.")

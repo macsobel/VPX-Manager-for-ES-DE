@@ -404,3 +404,100 @@ def test_real_patch_set_sizes():
         svc.PATCH_SETS["3.4.22"]["patched_sha256"]
         == "0f7713eb0bbba42fbaaea0b467f8aa839a32ffdb18c42739287dae9676d6761e"
     )
+    assert len(svc.PATCH_SETS["3.4.22"]["unsigned_stock_sha256"]) == 64
+    assert len(svc.PATCH_SETS["3.4.22"]["unsigned_patched_sha256"]) == 64
+
+
+# ── Signature-independent Mach-O matching & VPX update refresh ───────
+
+
+def _make_macho_lib(sites, patched=False, sig_bytes=b"SIG-RC1-" * 4):
+    """Build a minimal valid 64-bit Mach-O with LC_CODE_SIGNATURE at tail."""
+    import struct
+
+    code_size = 256
+    header_size = 32
+    lc_size = 16
+    dataoff = code_size
+    buf = bytearray(code_size + len(sig_bytes))
+    # Mach-O 64-bit header: magic, cputype, cpusubtype, filetype, ncmds=1, sizeofcmds=16
+    struct.pack_into("<IIIIIIII", buf, 0, 0xFEEDFACF, 0x0100000C, 0, 6, 1, lc_size, 0, 0)
+    # LC_CODE_SIGNATURE (0x1d), cmdsize=16, dataoff, datasize
+    struct.pack_into("<IIII", buf, header_size, 0x1D, lc_size, dataoff, len(sig_bytes))
+    for offset, stock, pat in sites:
+        buf[offset : offset + len(stock)] = pat if patched else stock
+    buf[dataoff:] = sig_bytes
+    return bytes(buf)
+
+
+def test_resigned_macho_stock_library_recognized_and_patched(monkeypatch, tmp_path):
+    sites = svc._sites((64, 80, 96, 112, 128, 144))
+    rc1 = _make_macho_lib(sites, patched=False, sig_bytes=b"RC1-SIGN" * 4)
+    rc1_patched = _make_macho_lib(sites, patched=True, sig_bytes=b"RC1-SIGN" * 4)
+    rc4 = _make_macho_lib(sites, patched=False, sig_bytes=b"RC4-NEW!" * 4)
+
+    unsigned_stock = svc._sha256(svc._macho_unsigned_payload(rc1))
+    unsigned_patched = svc._sha256(svc._macho_unsigned_payload(rc1_patched))
+
+    monkeypatch.setattr(
+        svc,
+        "PATCH_SETS",
+        {
+            "3.4.22": {
+                "size": len(rc1),
+                "stock_sha256": svc._sha256(rc1),
+                "patched_sha256": svc._sha256(rc1_patched),
+                "unsigned_stock_sha256": unsigned_stock,
+                "unsigned_patched_sha256": unsigned_patched,
+                "sites": sites,
+            }
+        },
+    )
+
+    # RC4 has a different whole-file SHA-256 due to a fresh code signature,
+    # but identical unsigned Mach-O payload: must be recognized and patchable.
+    assert svc._sha256(rc4) != svc._sha256(rc1)
+    app, library = make_bundle(tmp_path, rc4)
+    runner = make_runner([PINONE])
+
+    status = svc.patch_status(**overrides(app, runner))
+    assert status["library_state"] == "stock_supported"
+    assert status["sdl_version"] == "3.4.22"
+    assert status["can_apply"] is True
+
+    res = svc.apply_patch(**overrides(app, runner))
+    assert res["success"] is True, res
+    assert svc.patch_status(**overrides(app, runner))["library_state"] == "patched"
+
+    # Simulate installing a newer VPX build (RC5) over the patched bundle:
+    # status must immediately flip back to stock_supported and re-apply
+    # must refresh the backup to RC5's stock signature.
+    rc5 = _make_macho_lib(sites, patched=False, sig_bytes=b"RC5-NEWS" * 4)
+    library.write_bytes(rc5)
+    status2 = svc.patch_status(**overrides(app, runner))
+    assert status2["library_state"] == "stock_supported"
+    assert status2["can_apply"] is True
+
+    res2 = svc.apply_patch(**overrides(app, runner))
+    assert res2["success"] is True, res2
+    assert (library.parent / svc.BACKUP_NAME).read_bytes() == rc5
+
+    # Changing even one byte in the unsigned code area must be rejected.
+    tampered = bytearray(rc5)
+    tampered[200] ^= 0xFF
+    library.write_bytes(bytes(tampered))
+    assert svc.patch_status(**overrides(app, runner))["library_state"] == "unknown"
+
+
+def test_tools_js_refreshes_pinone_after_vpx_updates():
+    from pathlib import Path
+
+    tools_js = (
+        Path(__file__).resolve().parents[1] / "frontend" / "pages" / "tools.js"
+    ).read_text(encoding="utf-8")
+    assert "fetch('/api/tools/pinone-sdl/status', { cache: 'no-store' })" in tools_js
+    # All four VPX Standalone mutation paths (drop, update, rollback, remove)
+    # refresh PinOne SDL status right after loadVpxStandaloneStatus().
+    assert tools_js.count("this.loadVpxStandaloneStatus();\n                this.loadPinoneSdlStatus();") >= 2
+    assert tools_js.count("this.loadPinoneSdlStatus();") >= 6
+
