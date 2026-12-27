@@ -1,3 +1,9 @@
+## What's New in v96
+
+- **Head Tracking updates on macOS**: Fixed Head Tracking 0.0.55+ installation and updates on macOS, where the upstream release tarball now includes a `headtracking-demo` symlink alongside `Headtracking Demo.app`.
+
+- **VPMU 1.4.2 & 1.4.3 games and families**: Wired up **Beetlejuice** (`.beetlejuice`), **Texas Chainsaw Massacre** (plain `.pkg` with no passphrase prompt), **Galactic Tank Force** (Python 3.14 / root `game/` layout), **Looney Tunes** (`.looney`), **Labyrinth** (Barrels of Fun, `.fun`), and **Alien 4.0** (Pinball Brothers, `.iso`). All quarantined sets are now cleared from the game database.
+
 ## What's New in v95
 
 - **Bride of Pinbot 2.0**: The VPMU tool now builds Dutch Pinball's Bride of Pinbot 2.0. Its updates hold only the files that changed, and the set can take the rest from a copy of a cabinet's game files or from the full version 1.16 update, whichever you have.
