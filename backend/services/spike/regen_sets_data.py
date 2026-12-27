@@ -1073,12 +1073,20 @@ def parse_sets_cpp(text: str) -> dict:
             f"({len(pedretti_kits)}) + quarantined ({pedretti_quarantined})"
         )
 
-    totan = {"set": "", "title": "", "version": ""}
+    # The totan namespace gained a `name` declaration upstream
+    # (1b067f54): the game's plain name, used only by VPMU's
+    # choices.cpp for the game-picker entry and the file-picker
+    # prompt. The build itself (machines.cpp) reads set, title, and
+    # version only, and the database's pedretti entry schema has no
+    # name field (the title carries the display string), so `name`
+    # is accounted for here and deliberately not carried into the
+    # entry.
+    totan = {"name": "", "set": "", "title": "", "version": ""}
     m = re.search(r"namespace\s+totan\s*\{(.*?)\}", text, re.DOTALL)
     if m:
         ns_body = _strip_cpp_comments(m.group(1))
         totan_field_re = re.compile(
-            r"const\s+char\s*\*\s*const\s+(set|title|version)\s*=\s*"
+            r"const\s+char\s*\*\s*const\s+(name|set|title|version)\s*=\s*"
             + _STR + r"\s*;"
         )
         for field_m in totan_field_re.finditer(ns_body):
@@ -1095,7 +1103,7 @@ def parse_sets_cpp(text: str) -> dict:
                     f"{leftover[:120]}"
                 ),
             })
-            totan = {"set": "", "title": "", "version": ""}
+            totan = {"name": "", "set": "", "title": "", "version": ""}
     if totan.get("set"):
         rows_seen["pedretti"] += 1
 

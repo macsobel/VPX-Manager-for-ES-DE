@@ -688,6 +688,7 @@ const PedrettiKit fh2_kit = {
    fh2_roms
 };
 namespace totan {
+const char* const name = "Tales of the Arabian Nights";
 const char* const set = "totanr_0992";
 const char* const title = "Tales of the Arabian Nights (0.992)";
 const char* const version = "0.992";
@@ -713,6 +714,7 @@ def test_parse_sets_cpp_snippet():
     assert kit["classic_crc"] == 0xCAFEBABE
     assert isinstance(kit["classic_crc"], int)
     assert parsed["totan"] == {
+        "name": "Tales of the Arabian Nights",
         "set": "totanr_0992",
         "title": "Tales of the Arabian Nights (0.992)",
         "version": "0.992",
