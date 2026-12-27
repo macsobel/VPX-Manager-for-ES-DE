@@ -480,7 +480,9 @@ def test_graceful_degradation_unknown_spooky_input_kind_skips_only_that_entry(
     }
     assert expected_pkg
 
-    monkeypatch.setattr(sets_db, "_SPOOKY_INPUT_KINDS", {"ed", "scooby"})
+    monkeypatch.setattr(
+        sets_db, "_SPOOKY_INPUT_KINDS", sets_db._SPOOKY_INPUT_KINDS - {"pkg"}
+    )
     db = sets_db.parse_database_bytes(raw, "downloaded")
     assert {s["set"] for s in db.SPOOKY_SETS} == (
         {s["set"] for s in baseline.SPOOKY_SETS} - expected_pkg

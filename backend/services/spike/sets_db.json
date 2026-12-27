@@ -1846,6 +1846,86 @@
     "title": "Monster Bash 1.0.3 B6 (Chicago Gaming remake)"
    }
   ],
+  "fast_sets": [
+   {
+    "code": "2026.10.16",
+    "display_layout": [
+     {
+      "height": 720,
+      "width": 1280
+     }
+    ],
+    "family": "spooky",
+    "files": [
+     [
+      "version.txt",
+      11,
+      1417899599
+     ]
+    ],
+    "godot": "4.1.2",
+    "input_kind": "looney",
+    "key_required": false,
+    "package": "2026.10.16",
+    "parts": [
+     {
+      "approx_mb": 26,
+      "detail": "Godot 4.1.2",
+      "kind": "godot_engine"
+     }
+    ],
+    "playable": {
+     "linux": false,
+     "macos": false,
+     "windows": true
+    },
+    "program": [
+     "main.x86_64",
+     1837641760,
+     3902842224
+    ],
+    "set": "looney_261016",
+    "title": "Looney Tunes (2026.10.16)"
+   },
+   {
+    "code": "2026.01.30",
+    "display_layout": [
+     {
+      "height": 720,
+      "width": 1280
+     },
+     {
+      "height": 390,
+      "width": 1280
+     }
+    ],
+    "family": "barrels_of_fun",
+    "files": [],
+    "godot": "4.4.1",
+    "input_kind": "fun",
+    "key_required": true,
+    "package": "lab",
+    "parts": [
+     {
+      "approx_mb": 33,
+      "detail": "Godot 4.4.1",
+      "kind": "godot_engine"
+     }
+    ],
+    "playable": {
+     "linux": false,
+     "macos": false,
+     "windows": true
+    },
+    "program": [
+     "GDCraze_linux_20260130.x86_64",
+     4271247624,
+     2582427932
+    ],
+    "set": "labyrinth_260130",
+    "title": "Labyrinth (2026.01.30)"
+   }
+  ],
   "fh2_roms": [
    [
     "/opt/pinterface",
@@ -1857,6 +1937,45 @@
     182332,
     1485234817
    ]
+  ],
+  "pb_sets": [
+   {
+    "display_layout": [
+     {
+      "height": 768,
+      "width": 1366
+     },
+     {
+      "height": 480,
+      "width": 800
+     }
+    ],
+    "family": "pinball_brothers",
+    "files": [
+     [
+      "game/root/game/alien/pinprog",
+      801752,
+      1428782630
+     ],
+     [
+      "game/root/game/alien/vidprog",
+      438296,
+      711461494
+     ]
+    ],
+    "image": "clonezilla-live-alien40.iso",
+    "input_kind": "iso",
+    "key_required": false,
+    "parts": [],
+    "playable": {
+     "linux": false,
+     "macos": false,
+     "windows": true
+    },
+    "set": "alien_40",
+    "title": "Alien (4.0)",
+    "version": "4.0"
+   }
   ],
   "pedretti_sets": [
    {
@@ -2179,6 +2298,67 @@
     "set": "hotwheels_211024",
     "shared_assets": true,
     "title": "Hot Wheels (21.10.24)",
+    "unity": null
+   },
+   {
+    "code": "26.07.27B",
+    "display_layout": [
+     {
+      "height": 768,
+      "width": 1368
+     }
+    ],
+    "family": "american_pinball",
+    "files": [
+     [
+      "game/tank/config/tank.yaml",
+      53061,
+      2805185772
+     ],
+     [
+      "game/tank/config/version.txt",
+      9,
+      1111682689
+     ],
+     [
+      "game/tank/tank_main.py",
+      34830,
+      675790943
+     ],
+     [
+      "game/launcher.py",
+      363,
+      3589180631
+     ],
+     [
+      "game/procgame/game/skeletongame.py",
+      69530,
+      3440496753
+     ]
+    ],
+    "folder": "",
+    "full_version": null,
+    "input_kind": "pkg",
+    "key_required": true,
+    "maker": "American Pinball",
+    "maker_pinmame": null,
+    "package": "tank-gamecode_26.07.27B.pkg",
+    "parts": [
+     {
+      "approx_mb": 15,
+      "detail": "Python 3.14 and its packages",
+      "kind": "python_kit"
+     }
+    ],
+    "playable": {
+     "linux": false,
+     "macos": false,
+     "windows": true
+    },
+    "python": "3.14",
+    "set": "tank_260727b",
+    "shared_assets": true,
+    "title": "Galactic Tank Force (26.07.27B)",
     "unity": null
    },
    {
@@ -16910,8 +17090,61 @@
     }
    },
    {
+    "code": "v2026.11.19.11",
+    "display_layout": [
+     {
+      "height": 720,
+      "width": 1280
+     }
+    ],
+    "family": "spooky",
+    "files": [
+     [
+      "game/code/uptest/version.txt",
+      15,
+      412682338
+     ],
+     [
+      "game/code/uptest/main.x86_64",
+      14720,
+      2366221745
+     ],
+     [
+      "game/code/uptest/main_Data/Managed/Assembly-CSharp.dll",
+      2135552,
+      3054103565
+     ]
+    ],
+    "folder": "uptest",
+    "input_kind": "beetlejuice",
+    "key_required": false,
+    "parts": [
+     {
+      "approx_mb": 18,
+      "detail": "Unity 2022.3.36f1",
+      "kind": "unity_player"
+     }
+    ],
+    "playable": {
+     "linux": false,
+     "macos": false,
+     "windows": true
+    },
+    "set": "beetlejuice_261119",
+    "title": "Beetlejuice (2026.11.19)",
+    "unity": {
+     "changeset": "95a4219250e5",
+     "version": "2022.3.36f1"
+    }
+   },
+   {
     "code": "tcm-1_21",
-    "display_layout": [],
+    "display_layout": [
+     {
+      "height": 720,
+      "width": 1280
+     }
+    ],
     "family": "spooky",
     "files": [
      [
@@ -16931,8 +17164,14 @@
      ]
     ],
     "input_kind": "pkg",
-    "key_required": true,
-    "parts": [],
+    "key_required": false,
+    "parts": [
+     {
+      "approx_mb": 11,
+      "detail": "Unity 2019.3.0b10",
+      "kind": "unity_player"
+     }
+    ],
     "playable": {
      "linux": false,
      "macos": false,
@@ -17107,20 +17346,9 @@
    ]
   ]
  },
- "db_version": "2026-12-26",
+ "db_version": "2026-12-27",
  "format_version": 3,
- "quarantine": [
-  {
-   "family": "american_pinball",
-   "reason": "proc_games tail has unrecognized fields beyond index 10: 1 extra",
-   "set": "tank_260727b"
-  },
-  {
-   "family": "spooky",
-   "reason": "data.spooky_sets[2].input_kind: expected one of ['ed', 'pkg', 'scooby'], got 'beetlejuice'",
-   "set": "beetlejuice_261119"
-  }
- ],
+ "quarantine": [],
  "upstream": {
   "commit": "990d1ff3e70699be5ba27440a718ee3705d7c691",
   "repo": "VPMUnleashed/vpmu"

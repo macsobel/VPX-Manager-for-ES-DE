@@ -304,22 +304,22 @@ def test_tbl_and_bop2_python_kit_include_dp_more_parts():
 
 
 def test_parser_strictness_quarantines_unrecognized_fields():
-    # 1. proc_games tail beyond index 10 quarantines with exact extra count
+    # 1. proc_games tail beyond index 11 quarantines with exact extra count
     snippet_proc = r"""
 static const KnownFile ok_roms[] = { { "game/code/a", 1, 2 } };
 static const char* const ok_mods[] = { "dp" };
 const ProcGame proc_games[] = {
    { "Good", "good_100", "Good (1.0)", "1.0", "good.zip", nullptr, nullptr, nullptr,
-     ok_roms, KIT, "code", "Dutch Pinball", dp_more, "1.0", "start", ok_mods, true, false, "0.9", "pm.exe" },
+     ok_roms, KIT, "code", "Dutch Pinball", dp_more, "1.0", "start", ok_mods, true, false, "0.9", "pm.exe", "3.14" },
    { "Future", "future_200", "Future (2.0)", "2.0", "future.zip", nullptr, nullptr, nullptr,
-     ok_roms, KIT, "code", "Dutch Pinball", dp_more, "2.0", "start", ok_mods, true, false, "1.0", "pm.exe", true, "extra_field" },
+     ok_roms, KIT, "code", "Dutch Pinball", dp_more, "2.0", "start", ok_mods, true, false, "1.0", "pm.exe", "3.14", true, "extra_field" },
 };
 """
     parsed = regen.parse_sets_data(snippet_proc)
     assert [g["set"] for g in parsed["proc_games"]] == ["good_100"]
     assert len(parsed["quarantine"]) == 1
     assert parsed["quarantine"][0]["set"] == "future_200"
-    assert "beyond index 10: 2 extra" in parsed["quarantine"][0]["reason"]
+    assert "beyond index 11: 2 extra" in parsed["quarantine"][0]["reason"]
 
     # 2. Malformed KnownFile array row quarantines referencing set (not silent drop)
     snippet_kf = r"""

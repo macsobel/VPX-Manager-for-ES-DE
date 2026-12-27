@@ -569,9 +569,18 @@ def _spike1_no_match_error(coll, candidates, expected_set):
 # ── Public API ──────────────────────────────────────────────────────
 
 
+def _is_gzip_file(path) -> bool:
+    """True when path begins with the gzip magic bytes (0x1f 0x8b)."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(2) == b"\x1f\x8b"
+    except OSError:
+        return False
+
+
 def identify_source(source_path, db=None, key=None):
     """Identify the game/set in a Stern or family source (SD-card image,
-    .spk, .ed, .pkg, or .code).
+    .spk, .ed, .scooby, .beetlejuice, .looney, .fun, .pkg, .iso, or .code).
 
     The system is dispatched structurally (see :func:`_dispatch_system`).
     Returns {"system", "source", "game_folder", "matched_set",
@@ -580,12 +589,13 @@ def identify_source(source_path, db=None, key=None):
     """
     db = _load_db(db)
     lower_name = Path(source_path).name.lower()
-    if lower_name.endswith(".ed") or lower_name.endswith(".scooby"):
+    if lower_name.endswith((".ed", ".scooby", ".beetlejuice")):
         from . import family_builder
         info = family_builder.identify_spooky_ed(source_path, db)
+        ext = Path(source_path).suffix.lower().lstrip(".")
         return {
             "system": "spooky",
-            "source": "scooby" if lower_name.endswith(".scooby") else "ed",
+            "source": ext,
             "game_folder": None,
             "matched_set": info["matched_set"],
             "candidate_sets": info["candidate_sets"],
@@ -593,9 +603,52 @@ def identify_source(source_path, db=None, key=None):
             "root_partition_found": False,
             "game_file_count": info["file_count"],
         }
+    if lower_name.endswith((".looney", ".fun")):
+        ext = Path(source_path).suffix.lower().lstrip(".")
+        fast_sets = [
+            e for e in (getattr(db, "FAST_SETS", None) or [])
+            if e.get("input_kind") == ext
+        ]
+        matched = None
+        system = "spooky" if ext == "looney" else "barrels_of_fun"
+        stem = lower_name[: -(len(ext) + 1)]
+        for entry in fast_sets:
+            pkg_prefix = (entry.get("package") or "").lower()
+            if pkg_prefix and (stem == pkg_prefix or stem.startswith(pkg_prefix)):
+                matched = entry["set"]
+                system = entry.get("family") or system
+                break
+        if matched is None and len(fast_sets) == 1:
+            matched = fast_sets[0]["set"]
+            system = fast_sets[0].get("family") or system
+        return {
+            "system": system,
+            "source": ext,
+            "game_folder": None,
+            "matched_set": matched,
+            "candidate_sets": [e["set"] for e in fast_sets],
+            "kernel_found": False,
+            "root_partition_found": False,
+            "game_file_count": 0,
+        }
+    if lower_name.endswith(".iso"):
+        pb_sets = list(getattr(db, "PB_SETS", None) or [])
+        for entry in pb_sets:
+            img_name = (entry.get("image") or "").lower()
+            if img_name and img_name == lower_name:
+                return {
+                    "system": entry.get("family") or "pinball_brothers",
+                    "source": "iso",
+                    "game_folder": None,
+                    "matched_set": entry["set"],
+                    "candidate_sets": [e["set"] for e in pb_sets],
+                    "kernel_found": False,
+                    "root_partition_found": False,
+                    "game_file_count": 0,
+                }
     if lower_name.endswith(".pkg"):
         from . import family_builder, pkg
-        if pkg.openpgp_is_passphrase_file(source_path):
+        if pkg.openpgp_is_passphrase_file(source_path) or _is_gzip_file(source_path):
             info = family_builder.identify_spooky_ed(source_path, db, key=key)
             return {
                 "system": "spooky",
@@ -825,6 +878,8 @@ def set_entry(set_name, db=None):
         ("PEDRETTI_SETS", None),
         ("SPOOKY_SETS", None),
         ("PROC_SETS", None),
+        ("FAST_SETS", None),
+        ("PB_SETS", None),
     )
     default_playable = {"windows": True, "macos": True, "linux": True}
     for attr, fallback_family in lists:
@@ -1017,14 +1072,14 @@ def build_set(image_path, out_dir, expected_set=None, db=None,
             "so no set can be built for it.")
         return result
     lower_name = Path(image_path).name.lower()
-    if lower_name.endswith(".ed") or lower_name.endswith(".scooby"):
+    if lower_name.endswith((".ed", ".scooby", ".beetlejuice")):
         from . import family_builder
         return family_builder.build_spooky_ed(
             image_path, out_dir, expected_set=expected_set,
             db=db, progress=progress)
     if lower_name.endswith(".pkg"):
         from . import family_builder, pkg
-        if pkg.openpgp_is_passphrase_file(image_path):
+        if pkg.openpgp_is_passphrase_file(image_path) or _is_gzip_file(image_path):
             return family_builder.build_spooky_ed(
                 image_path, out_dir, expected_set=expected_set,
                 db=db, key=key, progress=progress)

@@ -2,24 +2,23 @@
  "counts": {
   "cgc_lists": 7,
   "cgc_sets": 7,
+  "fast_sets": 2,
   "fh2_roms": 2,
+  "pb_sets": 1,
   "pedretti_sets": 3,
-  "proc_sets": 6,
+  "proc_sets": 7,
   "spike1_sets": 18,
   "spike2_root": 25,
   "spike2_sets": 80,
-  "spooky_sets": 5,
+  "spooky_sets": 6,
   "totan_files": 12,
   "ww_roms": 2
  },
  "data_file": "sets_db.json",
- "db_version": "2026-12-26",
+ "db_version": "2026-12-27",
  "format_version": 3,
- "quarantined": [
-  "beetlejuice_261119",
-  "tank_260727b"
- ],
- "sha256": "4d62a9675e1565925f107e7539efaac5b9876dda49ebb375bce0d95d3d520848",
- "size": 292827,
+ "quarantined": [],
+ "sha256": "49e14b2588fe7668fbe9d925a7ca5400067da664bd9a36e2fcd98836b4bc52d6",
+ "size": 296785,
  "upstream_commit": "990d1ff3e70699be5ba27440a718ee3705d7c691"
 }

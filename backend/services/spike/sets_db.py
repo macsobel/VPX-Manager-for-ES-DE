@@ -113,12 +113,18 @@ _METADATA_KEYS = {
     "playable",
     "display_layout",
 }
-_PART_KINDS = {"unity_player", "python_kit"}
+_PART_KINDS = {"unity_player", "python_kit", "godot_engine"}
 _PLAYABLE_KEYS = {"windows", "macos", "linux"}
 _PEDRETTI_ROMS = {"fh2_roms", "ww_roms", "totan_files"}
 _PEDRETTI_INPUT_KINDS = {"code_package", "card_image"}
-_SPOOKY_INPUT_KINDS = {"ed", "scooby", "pkg"}
+_SPOOKY_INPUT_KINDS = {"ed", "scooby", "beetlejuice", "pkg"}
 _PROC_INPUT_KINDS = {"pkg", "zip"}
+_FAST_INPUT_KINDS = {"looney", "fun"}
+_FAST_FAMILY_BY_KIND = {
+    "looney": "spooky",
+    "fun": "barrels_of_fun",
+}
+_PB_INPUT_KINDS = {"iso"}
 _PROC_MAKER_FAMILY = {
     "Spooky Pinball": "spooky",
     "American Pinball": "american_pinball",
@@ -481,7 +487,10 @@ def _partition_payload(obj) -> tuple[dict, list[dict]]:
             _check_required_keys(entry, proc_keys, where)
             _validate_path_segment(entry["set"], f"{where}.set")
             if "folder" in entry:
-                _validate_path_segment(entry["folder"], f"{where}.folder")
+                if not isinstance(entry["folder"], str):
+                    _fail(f"{where}.folder: expected a string")
+                if entry["folder"] != "":
+                    _validate_path_segment(entry["folder"], f"{where}.folder")
             if "more_kit" in entry:
                 _validate_text_field(entry["more_kit"], f"{where}.more_kit")
             if "update_folder" in entry:
@@ -512,6 +521,8 @@ def _partition_payload(obj) -> tuple[dict, list[dict]]:
                 _validate_text_field(
                     entry["maker_pinmame"], f"{where}.maker_pinmame"
                 )
+            if "python" in entry and entry["python"] is not None:
+                _validate_text_field(entry["python"], f"{where}.python")
             _validate_text_field(entry["title"], f"{where}.title")
             _validate_text_field(entry["code"], f"{where}.code")
             _validate_text_field(entry["package"], f"{where}.package")
@@ -537,6 +548,67 @@ def _partition_payload(obj) -> tuple[dict, list[dict]]:
                 "family": family,
                 "reason": str(exc),
             })
+
+    clean_fast_sets = []
+    if "fast_sets" in data:
+        fast_sets = data["fast_sets"]
+        _validate_set_list_container(fast_sets, "data.fast_sets")
+        fast_keys = (
+            {"set", "title", "code", "godot", "package", "program", "files"}
+            | _METADATA_KEYS
+        )
+        for i, entry in enumerate(fast_sets):
+            where = f"data.fast_sets[{i}]"
+            try:
+                _check_required_keys(entry, fast_keys, where)
+                _validate_path_segment(entry["set"], f"{where}.set")
+                _validate_text_field(entry["title"], f"{where}.title")
+                _validate_text_field(entry["code"], f"{where}.code")
+                _validate_text_field(entry["godot"], f"{where}.godot")
+                _validate_text_field(entry["package"], f"{where}.package")
+                _validate_file_entry(entry["program"], f"{where}.program")
+                _validate_file_list(entry["files"], f"{where}.files")
+                kind = entry.get("input_kind")
+                expected_family = _FAST_FAMILY_BY_KIND.get(kind, "barrels_of_fun")
+                _validate_metadata(entry, where, expected_family, _FAST_INPUT_KINDS)
+                clean_fast_sets.append(entry)
+            except SetsDBError as exc:
+                family = (
+                    entry.get("family")
+                    if isinstance(entry, dict) and isinstance(entry.get("family"), str)
+                    else "barrels_of_fun"
+                )
+                skipped_records.append({
+                    "set": _entry_set_name(entry),
+                    "family": family,
+                    "reason": str(exc),
+                })
+
+    clean_pb_sets = []
+    if "pb_sets" in data:
+        pb_sets = data["pb_sets"]
+        _validate_set_list_container(pb_sets, "data.pb_sets")
+        pb_keys = (
+            {"set", "title", "version", "image", "files"}
+            | _METADATA_KEYS
+        )
+        for i, entry in enumerate(pb_sets):
+            where = f"data.pb_sets[{i}]"
+            try:
+                _check_required_keys(entry, pb_keys, where)
+                _validate_path_segment(entry["set"], f"{where}.set")
+                _validate_text_field(entry["title"], f"{where}.title")
+                _validate_text_field(entry["version"], f"{where}.version")
+                _validate_text_field(entry["image"], f"{where}.image")
+                _validate_file_list(entry["files"], f"{where}.files")
+                _validate_metadata(entry, where, "pinball_brothers", _PB_INPUT_KINDS)
+                clean_pb_sets.append(entry)
+            except SetsDBError as exc:
+                skipped_records.append({
+                    "set": _entry_set_name(entry),
+                    "family": "pinball_brothers",
+                    "reason": str(exc),
+                })
 
     clean_quarantine = []
     if "quarantine" in obj:
@@ -579,6 +651,10 @@ def _partition_payload(obj) -> tuple[dict, list[dict]]:
         "spooky_sets": clean_spooky_sets,
         "proc_sets": clean_proc_sets,
     }
+    if "fast_sets" in data:
+        clean_data["fast_sets"] = clean_fast_sets
+    if "pb_sets" in data:
+        clean_data["pb_sets"] = clean_pb_sets
     clean_payload = {
         "format_version": obj["format_version"],
         "db_version": obj["db_version"],
@@ -739,6 +815,11 @@ class SetsDatabase:
                     if "maker_pinmame" in s
                     else {}
                 ),
+                **(
+                    {"python": s["python"]}
+                    if "python" in s
+                    else {}
+                ),
                 "title": s["title"],
                 "code": s["code"],
                 "package": s["package"],
@@ -748,6 +829,30 @@ class SetsDatabase:
                 **_copy_metadata(s),
             }
             for s in data["proc_sets"]
+        ]
+        self.FAST_SETS = [
+            {
+                "set": s["set"],
+                "title": s["title"],
+                "code": s["code"],
+                "godot": s["godot"],
+                "package": s["package"],
+                "program": tuple(s["program"]),
+                "files": _tuples(s["files"]),
+                **_copy_metadata(s),
+            }
+            for s in data.get("fast_sets", [])
+        ]
+        self.PB_SETS = [
+            {
+                "set": s["set"],
+                "title": s["title"],
+                "version": s["version"],
+                "image": s["image"],
+                "files": _tuples(s["files"]),
+                **_copy_metadata(s),
+            }
+            for s in data.get("pb_sets", [])
         ]
         self.data = data
         self.db_version = payload["db_version"]

@@ -673,7 +673,7 @@ const UploadPage = {
         const prevKey = existingKeyEl ? existingKeyEl.value : '';
         const parts = [];
         if (info && info.key_required) {
-            const isPassphraseKey = info.family === 'spooky' && info.input_kind === 'pkg';
+            const isPassphraseKey = (info.family === 'spooky' && info.input_kind === 'pkg') || info.input_kind === 'fun';
             parts.push(`
                 <div class="input-group" style="margin-top: var(--space-sm);">
                     <label class="input-label" for="rom-spike-key">${isPassphraseKey ? 'Game software passphrase' : 'Game software key'}</label>
@@ -682,7 +682,7 @@ const UploadPage = {
                 </div>
             `);
         }
-        if (info && (info.family === 'spooky' || info.family === 'american_pinball' || info.family === 'dutch_pinball') && info.playable_here === false) {
+        if (info && (info.family === 'spooky' || info.family === 'american_pinball' || info.family === 'dutch_pinball' || info.family === 'barrels_of_fun' || info.family === 'pinball_brothers') && info.playable_here === false) {
             parts.push(`
                 <div style="margin-top: var(--space-sm); font-size: 0.82rem; color: var(--text-muted); line-height: 1.45;">
                     This set builds now, and it will play when VPMU support for this platform ships.
