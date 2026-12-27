@@ -18,7 +18,7 @@
  "db_version": "2026-12-27",
  "format_version": 3,
  "quarantined": [],
- "sha256": "49e14b2588fe7668fbe9d925a7ca5400067da664bd9a36e2fcd98836b4bc52d6",
+ "sha256": "e300be07e7d9aa6deda2127e66f5b343434cc5b7ed03a2d3eefdb202dcc89a07",
  "size": 296785,
- "upstream_commit": "990d1ff3e70699be5ba27440a718ee3705d7c691"
+ "upstream_commit": "1b067f547614b6e239d0c164340dbd33acd324ec"
 }
