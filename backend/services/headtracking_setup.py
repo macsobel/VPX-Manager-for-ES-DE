@@ -461,15 +461,23 @@ def _extract_package(package_path, tmp_dir):
         return
     with tarfile.open(package_path, "r:*") as tar:
         members = tar.getmembers()
+        extract = []
         for member in members:
             if _unsafe_name(member.name):
                 raise ValueError("unsafe path in package")
+            if member.issym():
+                # Upstream macOS packages (v0.0.55+) ship a root symlink
+                # `headtracking-demo -> Headtracking Demo.app/...` alongside
+                # the .app bundle. We only install plugin.cfg + the platform
+                # library, so skip symlinks rather than creating them on disk.
+                continue
             if not (member.isfile() or member.isdir()):
                 raise ValueError("unsupported link or special entry in package")
+            extract.append(member)
         try:
-            tar.extractall(tmp_dir, members=members, filter="data")
+            tar.extractall(tmp_dir, members=extract, filter="data")
         except TypeError:
-            tar.extractall(tmp_dir, members=members)
+            tar.extractall(tmp_dir, members=extract)
 
 
 def _find_package_root(extract_dir, os_name=None, machine=None):
