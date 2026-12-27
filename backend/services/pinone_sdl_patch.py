@@ -59,6 +59,7 @@ import json
 import logging
 import os
 import platform
+import plistlib
 import re
 import shutil
 import struct
@@ -163,29 +164,39 @@ def _hex_id(value):
     return None
 
 
-def parse_usb_devices(json_text):
-    """Flatten ``system_profiler SPUSBDataType -json`` output.
+def _extract_device_from_node(node):
+    """Return {"name", "vendor_id", "product_id"} for a USB dict node, or None."""
+    vid = None
+    for key in ("vendor_id", "idVendor", "USBDeviceVendorID"):
+        if key in node:
+            vid = _hex_id(node.get(key))
+            if vid is not None:
+                break
+    if vid is None:
+        return None
+    pid = None
+    for key in ("product_id", "idProduct", "USBDeviceProductID"):
+        if key in node:
+            pid = _hex_id(node.get(key))
+            if pid is not None:
+                break
+    name = ""
+    for key in ("_name", "USB Product Name", "kUSBProductString", "IORegistryEntryName"):
+        val = node.get(key)
+        if val:
+            name = str(val)
+            break
+    return {"name": name, "vendor_id": vid, "product_id": pid}
 
-    Returns a list of ``{"name", "vendor_id", "product_id"}`` for
-    every node in the (nested hub) tree that carries a vendor id.
-    """
-    try:
-        data = json.loads(json_text)
-    except (ValueError, TypeError):
-        return []
+
+def _walk_usb_tree(data):
     devices = []
 
     def walk(node):
         if isinstance(node, dict):
-            vid = _hex_id(node.get("vendor_id"))
-            if vid is not None:
-                devices.append(
-                    {
-                        "name": str(node.get("_name") or ""),
-                        "vendor_id": vid,
-                        "product_id": _hex_id(node.get("product_id")),
-                    }
-                )
+            dev = _extract_device_from_node(node)
+            if dev is not None:
+                devices.append(dev)
             for value in node.values():
                 walk(value)
         elif isinstance(node, list):
@@ -196,11 +207,48 @@ def parse_usb_devices(json_text):
     return devices
 
 
+def parse_usb_devices(json_text):
+    """Flatten ``system_profiler SPUSB[Host]DataType -json`` output.
+
+    Returns a list of ``{"name", "vendor_id", "product_id"}`` for
+    every node in the (nested hub) tree that carries a vendor id.
+    """
+    try:
+        data = json.loads(json_text)
+    except (ValueError, TypeError):
+        return []
+    return _walk_usb_tree(data)
+
+
+def parse_ioreg_usb_devices(plist_text):
+    """Flatten ``ioreg -r -c IOUSBHostDevice -a`` XML plist output."""
+    if not plist_text:
+        return []
+    try:
+        raw = plist_text.encode("utf-8") if isinstance(plist_text, str) else plist_text
+        data = plistlib.loads(raw)
+    except Exception:
+        return []
+    return _walk_usb_tree(data)
+
+
 def _default_runner(argv):
     try:
         proc = subprocess.run(argv, capture_output=True, text=True)
         return proc.returncode, proc.stdout, proc.stderr
-    except (FileNotFoundError, OSError) as exc:
+    except FileNotFoundError as exc:
+        # Finder-launched macOS .app bundles can have a minimal PATH;
+        # retry /usr/sbin for system_profiler / ioreg.
+        if argv and "/" not in argv[0]:
+            candidate = os.path.join("/usr/sbin", argv[0])
+            if os.path.isfile(candidate):
+                try:
+                    proc = subprocess.run([candidate, *argv[1:]], capture_output=True, text=True)
+                    return proc.returncode, proc.stdout, proc.stderr
+                except OSError as inner:
+                    return 127, "", str(inner)
+        return 127, "", str(exc)
+    except OSError as exc:
         return 127, "", str(exc)
 
 
@@ -208,18 +256,30 @@ def detect_devices(runner=None, os_name=None):
     """Look for a PinOne Ultra / original PinOne / DragonRise on USB.
 
     Returns ``{"pinone": bool, "dragonrise": bool, "found": [names],
-    "devices": [...]}``. Detection is a read of the macOS USB tree
-    via system_profiler; on other platforms (or any failure) both
-    flags are False.
+    "devices": [...]}``. On macOS, tries ``system_profiler SPUSBDataType``
+    (macOS <= 15), then ``SPUSBHostDataType`` (macOS 26/27 Tahoe+, where
+    ``SPUSBDataType`` returns empty), and finally ``ioreg -r -c
+    IOUSBHostDevice -a``. On other platforms (or any failure) both flags
+    are False.
     """
     result = {"pinone": False, "dragonrise": False, "found": [], "devices": []}
     if vpmu_setup._norm_os(os_name) != "Darwin":
         return result
     runner = runner or _default_runner
-    rc, stdout, _stderr = runner(["system_profiler", "SPUSBDataType", "-json"])
-    if rc != 0 or not stdout:
-        return result
-    for dev in parse_usb_devices(stdout):
+
+    devices = []
+    for dtype in ("SPUSBDataType", "SPUSBHostDataType"):
+        rc, stdout, _stderr = runner(["system_profiler", dtype, "-json"])
+        if rc == 0 and stdout:
+            devices = parse_usb_devices(stdout)
+            if devices:
+                break
+    if not devices:
+        rc, stdout, _stderr = runner(["ioreg", "-r", "-c", "IOUSBHostDevice", "-a"])
+        if rc == 0 and stdout:
+            devices = parse_ioreg_usb_devices(stdout)
+
+    for dev in devices:
         result["devices"].append(dev)
         if dev["vendor_id"] == PINONE_VENDOR_ID and dev["product_id"] in PINONE_PRODUCT_IDS:
             result["pinone"] = True
