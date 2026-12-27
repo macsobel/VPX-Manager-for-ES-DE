@@ -3,13 +3,13 @@
     <channel>
         <title>VPX Manager for ES-DE</title>
         <item>
-            <title>97</title>
-            <pubDate>Sun, 27 Dec 2026 05:37:09 +0000</pubDate>
-            <sparkle:version>97</sparkle:version>
-            <sparkle:shortVersionString>97</sparkle:shortVersionString>
+            <title>98</title>
+            <pubDate>Sun, 27 Dec 2026 19:21:46 +0000</pubDate>
+            <sparkle:version>98</sparkle:version>
+            <sparkle:shortVersionString>98</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases/download/v97/VPX_Manager_macOS_Apple_Silicon.dmg" length="138974051" type="application/octet-stream" sparkle:edSignature="fYMEOFOw1Zg1K3i3fPmK9BRKrgBDzECiaLMsvUk21xe/X6p+6qqsGCKJ7L8w5quX6ngr40vWdhhFhhTMuv1SCg=="/>
+            <enclosure url="https://github.com/macsobel/VPX-Manager-for-ES-DE/releases/download/v98/VPX_Manager_macOS_Apple_Silicon.dmg" length="138991009" type="application/octet-stream" sparkle:edSignature="iwA6SUbgJv3xmsdKgCz5qyp0OF7FYu7D1RHTG38hMvQANy+AOr16d0PKimfrLAgD68ESPaHCiejmzpPHeqdgDQ=="/>
         </item>
     </channel>
 </rss>
