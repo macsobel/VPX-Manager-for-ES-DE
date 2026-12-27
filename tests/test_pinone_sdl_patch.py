@@ -98,6 +98,8 @@ def make_runner(devices=(), codesign_rc=0):
         calls.append(list(argv))
         if argv[0] == "system_profiler":
             return 0, usb_json(list(devices)), ""
+        if argv[0] == "ioreg":
+            return 0, '<?xml version="1.0"?><plist version="1.0"><array/></plist>', ""
         if argv[0] == "codesign":
             return codesign_rc, "", "codesign failed" if codesign_rc else ""
         raise AssertionError(f"unexpected command: {argv}")
@@ -500,4 +502,85 @@ def test_tools_js_refreshes_pinone_after_vpx_updates():
     # refresh PinOne SDL status right after loadVpxStandaloneStatus().
     assert tools_js.count("this.loadVpxStandaloneStatus();\n                this.loadPinoneSdlStatus();") >= 2
     assert tools_js.count("this.loadPinoneSdlStatus();") >= 6
+
+
+def test_detect_devices_falls_back_to_spusbhostdatatype_on_macos26():
+    """On macOS 26/27 (Tahoe+), SPUSBDataType returns empty; SPUSBHostDataType
+    must be queried next and find both PinOne Ultra and DragonRise."""
+    calls = []
+
+    def runner(argv):
+        calls.append(argv)
+        if argv == ["system_profiler", "SPUSBDataType", "-json"]:
+            return 0, json.dumps({"SPUSBDataType": []}), ""
+        if argv == ["system_profiler", "SPUSBHostDataType", "-json"]:
+            return (
+                0,
+                json.dumps(
+                    {
+                        "SPUSBHostDataType": [
+                            {
+                                "_name": "USB Bus",
+                                "_items": [
+                                    {
+                                        "_name": "PinOne Ultra",
+                                        "USBDeviceVendorID": "0x39f5",
+                                        "USBDeviceProductID": "0x9208",
+                                    },
+                                    {
+                                        "_name": "Generic USB Joystick",
+                                        "vendor_id": "0x0079",
+                                        "product_id": "0x0006",
+                                    },
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                "",
+            )
+        return 1, "", "unexpected"
+
+    result = svc.detect_devices(runner=runner, os_name="Darwin")
+    assert result["pinone"] is True
+    assert result["dragonrise"] is True
+    assert "PinOne Ultra" in result["found"]
+    assert "Generic USB Joystick" in result["found"]
+    assert calls == [
+        ["system_profiler", "SPUSBDataType", "-json"],
+        ["system_profiler", "SPUSBHostDataType", "-json"],
+    ]
+
+
+def test_detect_devices_falls_back_to_ioreg_plist():
+    """When both system_profiler data types return empty, ioreg XML plist is used."""
+    import plistlib
+
+    plist_xml = plistlib.dumps(
+        [
+            {
+                "USB Product Name": "PinOne Ultra",
+                "idVendor": 0x39F5,
+                "idProduct": 0x9208,
+            },
+            {
+                "IORegistryEntryName": "DragonRise Inc. Generic USB Joystick",
+                "idVendor": 0x0079,
+                "idProduct": 0x0006,
+            },
+        ]
+    ).decode("utf-8")
+
+    def runner(argv):
+        if argv[0] == "system_profiler":
+            return 0, "{}", ""
+        if argv == ["ioreg", "-r", "-c", "IOUSBHostDevice", "-a"]:
+            return 0, plist_xml, ""
+        return 1, "", "unexpected"
+
+    result = svc.detect_devices(runner=runner, os_name="Darwin")
+    assert result["pinone"] is True
+    assert result["dragonrise"] is True
+    assert result["found"] == ["PinOne Ultra", "DragonRise Inc. Generic USB Joystick"]
+
 
