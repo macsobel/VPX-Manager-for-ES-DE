@@ -1,3 +1,9 @@
+## What's New in v97
+
+- **PinOne SDL Patch on newer VPX builds**: The PinOne SDL Patch tool now verifies the Mach-O code payload before Apple's code signature, so newer VPX 10.9 Release Candidate builds (like RC4) that re-sign the same SDL 3.4.22 library are recognized and patchable automatically.
+
+- **Automatic PinOne refresh after VPX updates**: Installing, updating, rolling back, or removing VPX Standalone in VPX Manager now immediately refreshes the PinOne SDL Patch card and drawer so it reflects the new VPX build's stock SDL library right away.
+
 ## What's New in v96
 
 - **Head Tracking updates on macOS**: Fixed Head Tracking 0.0.55+ installation and updates on macOS, where the upstream release tarball now includes a `headtracking-demo` symlink alongside `Headtracking Demo.app`.
