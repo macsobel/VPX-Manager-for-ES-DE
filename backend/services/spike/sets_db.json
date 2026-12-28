@@ -9731,6 +9731,128 @@
     "key_required": false,
     "own": [
      [
+      "coil4_lednode-LPC1313-1_33_0.hex",
+      69313,
+      3521534040
+     ],
+     [
+      "coil4node-LPC1112_101-1_33_0.hex",
+      34692,
+      3405266577
+     ],
+     [
+      "coil4node-LPC1112_201-1_33_0.hex",
+      34692,
+      88654780
+     ],
+     [
+      "coil4node-LPC1313-1_33_0.hex",
+      69313,
+      3258250786
+     ],
+     [
+      "conagent",
+      249224,
+      2507891625
+     ],
+     [
+      "game",
+      7929856,
+      1486758205
+     ],
+     [
+      "hdmi_ws2812node-LPC1313-1_33_0.hex",
+      40460,
+      3639577200
+     ],
+     [
+      "hdminode-LPC1313-1_33_0.hex",
+      37576,
+      4198812064
+     ],
+     [
+      "lcdnode-LPC1113_302-1_33_0.hex",
+      49125,
+      690146114
+     ],
+     [
+      "magsensornode-LPC812-1_33_0.hex",
+      34692,
+      3698471742
+     ],
+     [
+      "node4-LPC1124_303-1_33_0.hex",
+      40460,
+      1881503063
+     ],
+     [
+      "node4-LPC812-1_33_0.hex",
+      34692,
+      1813722471
+     ],
+     [
+      "pinnode-LPC1112_101-1_33_0.hex",
+      34692,
+      1875283209
+     ],
+     [
+      "pinnode-LPC1112_201-1_33_0.hex",
+      34692,
+      2097937385
+     ],
+     [
+      "pinnode-LPC1313-1_33_0.hex",
+      72210,
+      1237898422
+     ],
+     [
+      "tmc2590node-LPC1313-1_33_0.hex",
+      37576,
+      3212842962
+     ],
+     [
+      "tmc5041node-LPC1313-1_33_0.hex",
+      43344,
+      91687967
+     ],
+     [
+      "ws2812node-LPC1313-1_33_0.hex",
+      40460,
+      3573785821
+     ],
+     [
+      "ws2812pinnode-LPC1313-1_33_0.hex",
+      52009,
+      3749675291
+     ]
+    ],
+    "parts": [],
+    "playable": {
+     "linux": true,
+     "macos": true,
+     "windows": true
+    },
+    "set": "jpark_116hc",
+    "title": "Jurassic Park LE 1.16.0, director's cut MOD"
+   },
+   {
+    "display_layout": [
+     {
+      "height": 768,
+      "width": 1360
+     }
+    ],
+    "family": "spike2",
+    "folder": "jurassic_park_le",
+    "input_kind": "card_image",
+    "kernel": [
+     "boot/zImage",
+     6041256,
+     4005835886
+    ],
+    "key_required": false,
+    "own": [
+     [
       "coil4node-LPC1112_101-1_19_0.hex",
       34692,
       813140566
@@ -17346,11 +17468,22 @@
    ]
   ]
  },
- "db_version": "2026-12-27",
+ "db_version": "2026-12-28",
  "format_version": 3,
- "quarantine": [],
+ "quarantine": [
+  {
+   "family": "barrels_of_fun",
+   "reason": "fast_games row did not match expected shape",
+   "set": "dune_261117"
+  },
+  {
+   "family": "barrels_of_fun",
+   "reason": "fast_games row did not match expected shape",
+   "set": "winchester_261112"
+  }
+ ],
  "upstream": {
-  "commit": "1b067f547614b6e239d0c164340dbd33acd324ec",
+  "commit": "667c25b39b197d48b6d7c204a04bf85a6df9487b",
   "repo": "VPMUnleashed/vpmu"
  }
 }
