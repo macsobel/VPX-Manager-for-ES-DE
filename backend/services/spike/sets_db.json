@@ -14551,128 +14551,6 @@
      }
     ],
     "family": "spike2",
-    "folder": "batman",
-    "input_kind": "card_image",
-    "kernel": [
-     "boot/zImage",
-     6041256,
-     4005835886
-    ],
-    "key_required": false,
-    "own": [
-     [
-      "coil4_lednode-LPC1313-1_33_0.hex",
-      69313,
-      3721882333
-     ],
-     [
-      "coil4node-LPC1112_101-1_33_0.hex",
-      34692,
-      1923183947
-     ],
-     [
-      "coil4node-LPC1112_201-1_33_0.hex",
-      34692,
-      3613555285
-     ],
-     [
-      "coil4node-LPC1313-1_33_0.hex",
-      69313,
-      378322800
-     ],
-     [
-      "conagent",
-      249224,
-      164816145
-     ],
-     [
-      "game",
-      8190932,
-      2841948768
-     ],
-     [
-      "hdmi_ws2812node-LPC1313-1_33_0.hex",
-      40460,
-      344745299
-     ],
-     [
-      "hdminode-LPC1313-1_33_0.hex",
-      37576,
-      902200371
-     ],
-     [
-      "lcdnode-LPC1113_302-1_33_0.hex",
-      49125,
-      3351744341
-     ],
-     [
-      "magsensornode-LPC812-1_33_0.hex",
-      34692,
-      1522339632
-     ],
-     [
-      "node4-LPC1124_303-1_33_0.hex",
-      40460,
-      4153038956
-     ],
-     [
-      "node4-LPC812-1_33_0.hex",
-      34692,
-      730325590
-     ],
-     [
-      "pinnode-LPC1112_101-1_33_0.hex",
-      34692,
-      1997144453
-     ],
-     [
-      "pinnode-LPC1112_201-1_33_0.hex",
-      34692,
-      2285819771
-     ],
-     [
-      "pinnode-LPC1313-1_33_0.hex",
-      72210,
-      738643940
-     ],
-     [
-      "tmc2590node-LPC1313-1_33_0.hex",
-      37576,
-      4092350816
-     ],
-     [
-      "tmc5041node-LPC1313-1_33_0.hex",
-      43344,
-      3034417724
-     ],
-     [
-      "ws2812node-LPC1313-1_33_0.hex",
-      40460,
-      1860349744
-     ],
-     [
-      "ws2812pinnode-LPC1313-1_33_0.hex",
-      52009,
-      300935366
-     ]
-    ],
-    "parts": [],
-    "playable": {
-     "linux": true,
-     "macos": true,
-     "windows": true
-    },
-    "set": "bm66_114h",
-    "title": "Batman 66 LE 1.14.0"
-   },
-   {
-    "display_layout": [
-     {
-      "height": 768,
-      "width": 1360
-     }
-    ],
-    "family": "spike2",
     "folder": "avengers_infinity_le",
     "input_kind": "card_image",
     "kernel": [
@@ -17468,9 +17346,14 @@
    ]
   ]
  },
- "db_version": "2026-12-28",
+ "db_version": "2026-12-29",
  "format_version": 3,
  "quarantine": [
+  {
+   "family": "spike2",
+   "reason": "spike2_sets row did not match expected shape",
+   "set": "bm66_114h"
+  },
   {
    "family": "barrels_of_fun",
    "reason": "fast_games row did not match expected shape",
@@ -17480,10 +17363,30 @@
    "family": "barrels_of_fun",
    "reason": "fast_games row did not match expected shape",
    "set": "winchester_261112"
+  },
+  {
+   "family": "pinball_brothers",
+   "reason": "pb_games row did not match expected shape",
+   "set": "alien_414"
+  },
+  {
+   "family": "pinball_brothers",
+   "reason": "pb_games row did not match expected shape",
+   "set": "alienh_14"
+  },
+  {
+   "family": "pinball_brothers",
+   "reason": "pb_games row did not match expected shape",
+   "set": "alienh_18"
+  },
+  {
+   "family": "pinball_brothers",
+   "reason": "pb_games row did not match expected shape",
+   "set": "predator_102"
   }
  ],
  "upstream": {
-  "commit": "667c25b39b197d48b6d7c204a04bf85a6df9487b",
+  "commit": "e148147c7e47562285aeb72f1256db75453109ad",
   "repo": "VPMUnleashed/vpmu"
  }
 }

@@ -9,19 +9,24 @@
   "proc_sets": 7,
   "spike1_sets": 18,
   "spike2_root": 25,
-  "spike2_sets": 81,
+  "spike2_sets": 80,
   "spooky_sets": 6,
   "totan_files": 12,
   "ww_roms": 2
  },
  "data_file": "sets_db.json",
- "db_version": "2026-12-28",
+ "db_version": "2026-12-29",
  "format_version": 3,
  "quarantined": [
+  "alien_414",
+  "alienh_14",
+  "alienh_18",
+  "bm66_114h",
   "dune_261117",
+  "predator_102",
   "winchester_261112"
  ],
- "sha256": "2a094ebffd0494cbc26fb002e9100370de0c7d1c662e4ad7a3e73ec9496ac09f",
- "size": 299093,
- "upstream_commit": "667c25b39b197d48b6d7c204a04bf85a6df9487b"
+ "sha256": "3c62e6c726759aea078c38ad4c2e150411476c35ca41f9f65c03875f56ea347d",
+ "size": 297684,
+ "upstream_commit": "e148147c7e47562285aeb72f1256db75453109ad"
 }
