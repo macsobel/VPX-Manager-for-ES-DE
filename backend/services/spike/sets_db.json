@@ -2240,6 +2240,71 @@
     "unity": null
    },
    {
+    "code": "22.09.19",
+    "display_layout": [],
+    "family": "american_pinball",
+    "files": [
+     [
+      "game/oktoberfest/config/oktoberfest.yaml",
+      47529,
+      1184908790
+     ],
+     [
+      "game/oktoberfest/config/version.txt",
+      9,
+      2650408047
+     ],
+     [
+      "game/oktoberfest/config.yaml",
+      2655,
+      198979720
+     ],
+     [
+      "game/oktoberfest/oktoberfest.py",
+      258,
+      1974616279
+     ],
+     [
+      "game/oktoberfest/oktoberfest_main.pyc",
+      40100,
+      100476543
+     ],
+     [
+      "game/oktoberfest/steppers.pyc",
+      24051,
+      875735532
+     ],
+     [
+      "game/ApiLib/apiGame.pyc",
+      36206,
+      1621553240
+     ],
+     [
+      "game/procgame/game/skeletongame.pyc",
+      60444,
+      2655713908
+     ]
+    ],
+    "folder": "",
+    "full_version": null,
+    "input_kind": "pkg",
+    "key_required": true,
+    "maker": "American Pinball",
+    "maker_pinmame": null,
+    "more_kit": "VPMU_AP_PYTHON27_MORE",
+    "package": "okto-gamecode_22.09.19.pkg",
+    "parts": [],
+    "playable": {
+     "linux": false,
+     "macos": false,
+     "windows": true
+    },
+    "set": "okto_220919",
+    "shared_assets": true,
+    "title": "Oktoberfest (22.09.19)",
+    "unity": null
+   },
+   {
     "code": "21.10.24",
     "display_layout": [
      {
@@ -2298,6 +2363,66 @@
     "set": "hotwheels_211024",
     "shared_assets": true,
     "title": "Hot Wheels (21.10.24)",
+    "unity": null
+   },
+   {
+    "code": "25.08.27",
+    "display_layout": [],
+    "family": "american_pinball",
+    "files": [
+     [
+      "game/legends/config/machine.yaml",
+      25652,
+      2949319103
+     ],
+     [
+      "game/legends/config/version.txt",
+      10,
+      386935313
+     ],
+     [
+      "game/legends/launcher.py",
+      397,
+      2294450964
+     ],
+     [
+      "game/legends/legend_main.pyc",
+      40548,
+      107649212
+     ],
+     [
+      "game/legends/my_modes/Axe.pyc",
+      25317,
+      1256893654
+     ],
+     [
+      "game/legends/attractLegend.pyc",
+      4970,
+      1442394818
+     ],
+     [
+      "game/legends/procgame/game/skeletongame.pyc",
+      57231,
+      1954092729
+     ]
+    ],
+    "folder": "legends",
+    "full_version": null,
+    "input_kind": "pkg",
+    "key_required": true,
+    "maker": "American Pinball",
+    "maker_pinmame": null,
+    "more_kit": "VPMU_AP_PYTHON27_MORE",
+    "package": "lov-gamecode_25.08.27.pkg",
+    "parts": [],
+    "playable": {
+     "linux": false,
+     "macos": false,
+     "windows": true
+    },
+    "set": "lov_250827",
+    "shared_assets": true,
+    "title": "Legends of Valhalla (25.08.27)",
     "unity": null
    },
    {
@@ -17346,7 +17471,7 @@
    ]
   ]
  },
- "db_version": "2026-12-29",
+ "db_version": "2026-12-30",
  "format_version": 3,
  "quarantine": [
   {
@@ -17386,7 +17511,7 @@
   }
  ],
  "upstream": {
-  "commit": "e148147c7e47562285aeb72f1256db75453109ad",
+  "commit": "aba66ba50392667ff3e3726d6f992e5ac4e3b323",
   "repo": "VPMUnleashed/vpmu"
  }
 }
