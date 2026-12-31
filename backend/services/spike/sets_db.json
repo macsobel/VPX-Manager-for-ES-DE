@@ -2487,6 +2487,56 @@
     "unity": null
    },
    {
+    "code": "24.07.04",
+    "display_layout": [],
+    "family": "american_pinball",
+    "files": [
+     [
+      "game/bbq/config/bbq.yaml",
+      51760,
+      2885995403
+     ],
+     [
+      "game/bbq/config/version.txt",
+      9,
+      1355393011
+     ],
+     [
+      "game/bbq/bbq_main.py",
+      38688,
+      33469946
+     ],
+     [
+      "game/launcher.py",
+      628,
+      1643364382
+     ],
+     [
+      "game/procgame/game/skeletongame.py",
+      69530,
+      3440496753
+     ]
+    ],
+    "folder": "",
+    "full_version": null,
+    "input_kind": "pkg",
+    "key_required": true,
+    "maker": "American Pinball",
+    "maker_pinmame": null,
+    "package": "bbq-gamecode_24.07.04.pkg",
+    "parts": [],
+    "playable": {
+     "linux": false,
+     "macos": false,
+     "windows": true
+    },
+    "python": "3.14",
+    "set": "bbq_240704",
+    "shared_assets": true,
+    "title": "Barry O's BBQ Challenge (24.07.04)",
+    "unity": null
+   },
+   {
     "cabinet_assets": true,
     "code": "1.15",
     "display_layout": [
@@ -17471,7 +17521,7 @@
    ]
   ]
  },
- "db_version": "2026-12-30",
+ "db_version": "2026-12-31",
  "format_version": 3,
  "quarantine": [
   {
@@ -17511,7 +17561,7 @@
   }
  ],
  "upstream": {
-  "commit": "aba66ba50392667ff3e3726d6f992e5ac4e3b323",
+  "commit": "ee0640a2e5923a1c439ce7ebfc9fb17466783f9b",
   "repo": "VPMUnleashed/vpmu"
  }
 }

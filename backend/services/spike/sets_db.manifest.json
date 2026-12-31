@@ -6,7 +6,7 @@
   "fh2_roms": 2,
   "pb_sets": 1,
   "pedretti_sets": 3,
-  "proc_sets": 9,
+  "proc_sets": 10,
   "spike1_sets": 18,
   "spike2_root": 25,
   "spike2_sets": 80,
@@ -15,7 +15,7 @@
   "ww_roms": 2
  },
  "data_file": "sets_db.json",
- "db_version": "2026-12-30",
+ "db_version": "2026-12-31",
  "format_version": 3,
  "quarantined": [
   "alien_414",
@@ -26,7 +26,7 @@
   "predator_102",
   "winchester_261112"
  ],
- "sha256": "657685c0601a0bfad0013b1c422a92fea97e37ddab23ddc89fa26863bbf20ead",
- "size": 300123,
- "upstream_commit": "aba66ba50392667ff3e3726d6f992e5ac4e3b323"
+ "sha256": "d79aed45b8dd9663a169ad58214df7f2e84ff6581d6c946f12e16e2337e29e00",
+ "size": 301074,
+ "upstream_commit": "ee0640a2e5923a1c439ce7ebfc9fb17466783f9b"
 }
