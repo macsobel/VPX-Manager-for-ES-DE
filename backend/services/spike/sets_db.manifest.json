@@ -2,7 +2,7 @@
  "counts": {
   "cgc_lists": 7,
   "cgc_sets": 7,
-  "fast_sets": 2,
+  "fast_sets": 3,
   "fh2_roms": 2,
   "pb_sets": 1,
   "pedretti_sets": 3,
@@ -15,18 +15,22 @@
   "ww_roms": 2
  },
  "data_file": "sets_db.json",
- "db_version": "2026-12-31",
+ "db_version": "2027-01-02",
  "format_version": 3,
  "quarantined": [
+  "alien_411",
   "alien_414",
   "alienh_14",
   "alienh_18",
   "bm66_114h",
   "dune_261117",
   "predator_102",
+  "queen_20",
+  "queen_204",
+  "queen_210",
   "winchester_261112"
  ],
- "sha256": "d79aed45b8dd9663a169ad58214df7f2e84ff6581d6c946f12e16e2337e29e00",
- "size": 301074,
- "upstream_commit": "ee0640a2e5923a1c439ce7ebfc9fb17466783f9b"
+ "sha256": "c28653b748d4ec91769b0b2fbc631696244c71d241bfdc02548bc395356ec83b",
+ "size": 302089,
+ "upstream_commit": "f573a0124c1b52d65718ad7b19f98d32d77e1271"
 }

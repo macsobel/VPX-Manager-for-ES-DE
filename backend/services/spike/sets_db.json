@@ -1888,6 +1888,35 @@
     "title": "Looney Tunes (2026.10.16)"
    },
    {
+    "code": "2026.11.24",
+    "display_layout": [],
+    "family": "spooky",
+    "files": [
+     [
+      "version.txt",
+      11,
+      1502845732
+     ]
+    ],
+    "godot": "4.1.2",
+    "input_kind": "looney",
+    "key_required": false,
+    "package": "2026.11.24",
+    "parts": [],
+    "playable": {
+     "linux": false,
+     "macos": false,
+     "windows": true
+    },
+    "program": [
+     "main.x86_64",
+     1839199312,
+     2231699711
+    ],
+    "set": "looney_261124",
+    "title": "Looney Tunes (2026.11.24)"
+   },
+   {
     "code": "2026.01.30",
     "display_layout": [
      {
@@ -17521,7 +17550,7 @@
    ]
   ]
  },
- "db_version": "2026-12-31",
+ "db_version": "2027-01-02",
  "format_version": 3,
  "quarantine": [
   {
@@ -17542,6 +17571,11 @@
   {
    "family": "pinball_brothers",
    "reason": "pb_games row did not match expected shape",
+   "set": "alien_411"
+  },
+  {
+   "family": "pinball_brothers",
+   "reason": "pb_games row did not match expected shape",
    "set": "alien_414"
   },
   {
@@ -17557,11 +17591,26 @@
   {
    "family": "pinball_brothers",
    "reason": "pb_games row did not match expected shape",
+   "set": "queen_20"
+  },
+  {
+   "family": "pinball_brothers",
+   "reason": "pb_games row did not match expected shape",
+   "set": "queen_204"
+  },
+  {
+   "family": "pinball_brothers",
+   "reason": "pb_games row did not match expected shape",
+   "set": "queen_210"
+  },
+  {
+   "family": "pinball_brothers",
+   "reason": "pb_games row did not match expected shape",
    "set": "predator_102"
   }
  ],
  "upstream": {
-  "commit": "ee0640a2e5923a1c439ce7ebfc9fb17466783f9b",
+  "commit": "f573a0124c1b52d65718ad7b19f98d32d77e1271",
   "repo": "VPMUnleashed/vpmu"
  }
 }
